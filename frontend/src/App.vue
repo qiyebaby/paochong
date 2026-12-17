@@ -24,7 +24,7 @@ const auth = useAuthStore(); const route = useRoute(); const router = useRouter(
 const isAdmin=computed(()=>auth.status?.user?.role==='ADMIN');const home=computed(()=>accountHome(auth.status));const accountScope=computed(()=>auth.status?.user?auth.status.user.id+':'+(auth.status.user.role??'USER'):'anonymous');
 const title = computed(() => String(route.meta.title ?? '跑虫'));
 const signedIn = computed(() => auth.status?.authenticated && !['/login','/register'].includes(route.path));
-const antConfig = computed(() => ({ algorithm: appearance.theme === 'dark' ? antTheme.darkAlgorithm : antTheme.defaultAlgorithm, token: { colorPrimary: visual.settings.primary, colorTextLightSolid:visual.buttonText, colorBgContainer:visual.surface, colorBgLayout:visual.background, colorText:visual.text, colorTextSecondary:visual.muted, colorBorder:visual.border, borderRadius:visual.settings.radius, fontSize:15,fontSizeSM:13,fontFamily: 'Segoe UI, Microsoft YaHei UI, Microsoft YaHei, sans-serif' } }));
+const antConfig = computed(() => ({ algorithm: appearance.theme === 'dark' ? antTheme.darkAlgorithm : antTheme.defaultAlgorithm, token: { colorPrimary: visual.settings.primary, colorTextLightSolid:visual.buttonText, colorBgContainer:visual.surface, colorBgElevated:visual.surface, colorBgLayout:visual.background, colorText:visual.text, colorTextSecondary:visual.muted, colorTextPlaceholder:visual.placeholder, colorBorder:visual.border, borderRadius:visual.settings.radius, fontSize:15,fontSizeSM:13,fontFamily: 'Segoe UI, Microsoft YaHei UI, Microsoft YaHei, sans-serif' } }));
 const permissionScope=computed(()=>auth.status?.user?.permissions?.join('|')??'');
 function registerCurrentTab(){if(auth.status?.authenticated&&route.meta.requiresAuth&&canVisit(auth.status,route.path))tabs.open(route.path,String(route.meta.title??'页面'));}
 watch(()=>[accountScope.value,home.value,permissionScope.value],()=>{if(auth.status?.authenticated){tabs.configure(accountScope.value,home.value,path=>canVisit(auth.status,path));registerCurrentTab();}},{immediate:true});
@@ -41,7 +41,7 @@ onMounted(()=>{window.addEventListener('studio-session-expired',sessionExpired);
 </script>
 <template>
  <ConfigProvider :theme="antConfig" :locale="zhCN">
-  <div v-if="signedIn" class="studio-app">
+  <div v-if="signedIn" class="studio-app" :class="{'records-workspace':route.path==='/activities'}">
    <aside class="sidebar" aria-label="主导航">
     <RouterLink :to="home" class="brand"><StudioLogo/><div><strong>跑虫</strong><small>{{isAdmin?'平台管理端':'跑步数据中心'}}</small></div></RouterLink>
     <div v-if="isAdmin" class="nav-section">平台管理</div><template v-if="isAdmin"><RouterLink v-if="auth.can('user:read')" to="/admin/users" class="nav-link"><StudioIcon name="dashboard"/>用户管理</RouterLink><RouterLink v-if="auth.can('platform:read')" to="/admin/platforms" class="nav-link"><StudioIcon name="server"/>设备平台</RouterLink><RouterLink v-if="auth.can('permission:manage')" to="/admin/permissions" class="nav-link"><StudioIcon name="settings"/>权限管理</RouterLink><RouterLink v-if="auth.can('settings:read')" to="/admin/settings" class="nav-link"><StudioIcon name="settings"/>系统配置</RouterLink></template><div v-else class="nav-section">我的跑步</div>
@@ -51,9 +51,8 @@ onMounted(()=>{window.addEventListener('studio-session-expired',sessionExpired);
     <RouterLink v-if="!isAdmin&&auth.can('device:manage')" to="/devices" class="nav-link"><StudioIcon name="server" />设备管理</RouterLink>
     <div class="sidebar-note runner-note"><StudioIcon name="run" /><p>{{isAdmin?'让每一位跑者安心出发':'小小跑虫，坚持向前。'}}</p></div>
    </aside>
-   <aside class="appearance-floating" aria-label="外观快捷设置"><button class="studio-button" type="button" aria-label="外观设置" title="外观设置" @click="themePanelOpen=true"><StudioIcon name="settings"/></button><button class="studio-button" id="theme-toggle" type="button" :aria-label="appearance.theme==='dark'?'切换到亮色模式':'切换到暗色模式'" :title="appearance.theme==='dark'?'切换到亮色模式':'切换到暗色模式'" :aria-pressed="appearance.theme==='dark'" @click="appearance.toggle"><StudioIcon :name="appearance.theme==='dark'?'sun':'moon'"/></button></aside>
    <div class="workspace">
-    <header class="topbar"><div class="breadcrumb"><span>跑虫</span><span>/</span><strong>{{title}}</strong></div><div class="top-actions"><ProfileAccount :key="accountScope" @logout="logout"/></div></header>
+    <header class="topbar"><div class="breadcrumb"><span>跑虫</span><span>/</span><strong>{{title}}</strong></div><div class="top-actions"><div class="appearance-tools" role="group" aria-label="外观快捷设置"><button class="studio-button" type="button" aria-label="外观设置" title="外观设置" @click="themePanelOpen=true"><StudioIcon name="settings"/></button><button class="studio-button" id="theme-toggle" type="button" :aria-label="appearance.theme==='dark'?'切换到亮色模式':'切换到暗色模式'" :title="appearance.theme==='dark'?'切换到亮色模式':'切换到暗色模式'" :aria-pressed="appearance.theme==='dark'" @click="appearance.toggle"><StudioIcon :name="appearance.theme==='dark'?'sun':'moon'"/></button></div><ProfileAccount :key="accountScope" @logout="logout"/></div></header>
     <WorkspaceTabs />
     <main><WorkspaceView :key="accountScope"/></main>
     <footer><span>跑虫</span><span>保持热爱，跑好每一步。</span></footer>
@@ -65,5 +64,14 @@ onMounted(()=>{window.addEventListener('studio-session-expired',sessionExpired);
 </template>
 
 <style scoped>
-.appearance-floating{position:fixed;right:12px;top:48%;transform:translateY(-50%);z-index:900;display:flex;flex-direction:column;gap:4px;padding:5px;border:1px solid var(--border);border-radius:12px;background:var(--surface);box-shadow:0 4px 18px #14284a12}.appearance-floating .studio-button{display:grid;place-items:center;width:34px;height:34px;padding:0;border:0;background:transparent}.appearance-floating .studio-button:hover{background:var(--blue-soft)}.appearance-floating svg{width:18px;height:18px}@media(max-width:760px){.appearance-floating{top:auto;bottom:88px;transform:none}}
+.appearance-tools{display:flex;align-items:center;gap:4px;padding-right:10px;border-right:1px solid var(--border);flex-shrink:0}.appearance-tools .studio-button{display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--muted);cursor:pointer}.appearance-tools .studio-button:hover{background:var(--blue-soft);color:var(--blue)}.appearance-tools svg{width:18px;height:18px}
+@media(min-width:761px){
+ .records-workspace .workspace{height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+ .records-workspace .workspace>main{flex:1;min-height:0;display:flex;flex-direction:column;padding:10px 14px;overflow:hidden}
+ .records-workspace .workspace>footer{flex-shrink:0;padding:5px 14px;font-size:12px;line-height:18px}
+ .records-workspace .topbar{height:44px;flex-shrink:0;padding:0 16px}
+ .records-workspace :deep(.workspace-tabs.workspace-tabs-modern){height:36px;min-height:36px;top:44px;flex-shrink:0;padding:0 14px;gap:8px}
+ .records-workspace :deep(.workspace-tabs-modern .workspace-tab){height:32px}.records-workspace :deep(.tabs-tools){margin:3px 0;padding-left:8px}.records-workspace :deep(.tabs-error){max-width:120px}
+}
+@media(max-width:760px){.appearance-tools{padding-right:6px;gap:2px}.appearance-tools .studio-button{width:30px;height:32px}.top-actions{gap:8px}}
 </style>

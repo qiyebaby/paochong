@@ -66,6 +66,8 @@ onMounted(start); onActivated(start); onDeactivated(stop); onBeforeUnmount(stop)
                         </button></div><label class="sport-filter"><span>运动类型</span><Select
                             v-model:value="form.sportType" aria-label="运动类型" placeholder="全部类型" allow-clear
                             :options="sports" /></label>
+                    <label class="source-filter"><span>数据来源</span><Select v-model:value="form.provider"
+                        aria-label="数据来源" placeholder="全部来源" allow-clear :options="sources" /></label>
                     <DatePicker.RangePicker v-if="period === 'CUSTOM'" class="records-date-range" aria-label="自定义日期范围"
                         :value="form.range ?? undefined" @update:value="updateRange" value-format="YYYY-MM-DD"
                         format="YYYY-MM-DD" :placeholder="['开始日期', '结束日期']" />
@@ -76,8 +78,7 @@ onMounted(start); onActivated(start); onDeactivated(stop); onBeforeUnmount(stop)
                             placeholder="最小" :controls="false" /><span>–</span>
                         <InputNumber v-model:value="form.maxDistance" aria-label="最大距离（km）" :min="0" :precision="2"
                             placeholder="最大" :controls="false" /><small>km</small>
-                    </div><label class="source-filter"><span>数据来源</span><Select v-model:value="form.provider"
-                            aria-label="数据来源" placeholder="全部来源" allow-clear :options="sources" /></label><Input
+                    </div><Input
                         v-model:value="form.keyword" class="record-search" aria-label="搜索运动名称" placeholder="搜索运动名称…"
                         :maxlength="100" allow-clear><template #prefix><svg viewBox="0 0 24 24" aria-hidden="true">
                                 <circle cx="10.5" cy="10.5" r="6.5" />
