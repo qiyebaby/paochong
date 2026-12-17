@@ -1,0 +1,185 @@
+CREATE TABLE IF NOT EXISTS sys_user (
+  id BIGINT PRIMARY KEY,
+  username VARCHAR(64) NOT NULL,
+  nickname VARCHAR(100) NOT NULL,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT uq_sys_user_username UNIQUE (username)
+);
+CREATE TABLE IF NOT EXISTS sys_setting (
+  id BIGINT PRIMARY KEY,
+  setting_key VARCHAR(100) NOT NULL,
+  setting_value VARCHAR(2000) NOT NULL,
+  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT uq_sys_setting_key UNIQUE (setting_key)
+);
+ALTER TABLE sys_user ADD COLUMN IF NOT EXISTS password_hash VARCHAR(100);
+CREATE TABLE IF NOT EXISTS user_device_config (
+  id BIGINT PRIMARY KEY,
+  user_id BIGINT NOT NULL,
+  provider_code VARCHAR(32) NOT NULL,
+  display_name VARCHAR(100) NOT NULL,
+  device_model VARCHAR(120),
+  notes VARCHAR(500),
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  version INTEGER NOT NULL DEFAULT 0,
+  deleted BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMP(3) NOT NULL,
+  updated_at TIMESTAMP(3) NOT NULL,
+  deleted_at TIMESTAMP(3),
+  CONSTRAINT fk_device_user FOREIGN KEY (user_id) REFERENCES sys_user(id),
+  CONSTRAINT uq_device_owner UNIQUE (id,user_id),
+  CONSTRAINT ck_device_provider CHECK (provider_code IN ('COROS','GARMIN','FIT_FILE','LOCAL_IMPORT'))
+);
+CREATE INDEX IF NOT EXISTS idx_device_owner ON user_device_config(user_id,deleted,provider_code,updated_at);
+CREATE TABLE IF NOT EXISTS device_authorization (
+  id BIGINT PRIMARY KEY,
+  device_config_id BIGINT NOT NULL,
+  user_id BIGINT NOT NULL,
+  provider_code VARCHAR(32) NOT NULL,
+  authorization_status VARCHAR(32) NOT NULL DEFAULT 'NOT_AUTHORIZED',
+  platform_account_id VARCHAR(200),
+  account_label VARCHAR(200),
+  access_token_ciphertext CLOB,
+  refresh_token_ciphertext CLOB,
+  key_id VARCHAR(64),
+  crypto_version INTEGER,
+  expires_at TIMESTAMP(3),
+  scopes CLOB,
+  created_at TIMESTAMP(3) NOT NULL,
+  updated_at TIMESTAMP(3) NOT NULL,
+  CONSTRAINT uq_authorization_device UNIQUE(device_config_id),
+  CONSTRAINT fk_authorization_owner FOREIGN KEY(device_config_id,user_id) REFERENCES user_device_config(id,user_id),
+  CONSTRAINT ck_authorization_status CHECK(authorization_status IN ('NOT_AUTHORIZED','AUTHORIZED','EXPIRED','REVOKED'))
+);
+CREATE TABLE IF NOT EXISTS provider_sync_log (
+  id BIGINT PRIMARY KEY,
+  device_config_id BIGINT NOT NULL,
+  user_id BIGINT NOT NULL,
+  provider_code VARCHAR(32) NOT NULL,
+  device_name_snapshot VARCHAR(100) NOT NULL,
+  operation_kind VARCHAR(32) NOT NULL,
+  request_id VARCHAR(64) NOT NULL,
+  idempotency_key VARCHAR(100) NOT NULL,
+  trigger_type VARCHAR(20) NOT NULL,
+  status VARCHAR(20) NOT NULL,
+  started_at TIMESTAMP(3) NOT NULL,
+  ended_at TIMESTAMP(3),
+  total_count INTEGER,
+  success_count INTEGER,
+  failure_count INTEGER,
+  error_code VARCHAR(64),
+  error_message VARCHAR(500),
+  CONSTRAINT fk_sync_owner FOREIGN KEY(device_config_id,user_id) REFERENCES user_device_config(id,user_id),
+  CONSTRAINT uq_sync_request UNIQUE(user_id,idempotency_key),
+  CONSTRAINT ck_sync_operation CHECK(operation_kind IN ('READINESS_CHECK','ACTIVITY_SYNC')),
+  CONSTRAINT ck_sync_status CHECK(status IN ('NOT_STARTED','PENDING','RUNNING','SUCCEEDED','FAILED','BLOCKED','CANCELLED'))
+);
+CREATE INDEX IF NOT EXISTS idx_sync_owner ON provider_sync_log(user_id,device_config_id,started_at);
+CREATE TABLE IF NOT EXISTS running_activity (
+  id BIGINT PRIMARY KEY,
+  user_id BIGINT NOT NULL,
+  provider_code VARCHAR(32) NOT NULL,
+  external_activity_id VARCHAR(128) NOT NULL,
+  sport_type VARCHAR(32) NOT NULL,
+  activity_name VARCHAR(100) NOT NULL,
+  start_time TIMESTAMP(3) NOT NULL,
+  distance_m DECIMAL(12,3),
+  duration_s INTEGER,
+  moving_duration_s INTEGER,
+  average_heart_rate INTEGER,
+  max_heart_rate INTEGER,
+  average_cadence INTEGER,
+  total_ascent DECIMAL(12,3),
+  calories DECIMAL(12,3),
+  vo2max DECIMAL(6,3),
+  training_load_value DECIMAL(12,3),
+  notes VARCHAR(500),
+  version INTEGER NOT NULL DEFAULT 0,
+  deleted BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMP(3) NOT NULL,
+  updated_at TIMESTAMP(3) NOT NULL,
+  deleted_at TIMESTAMP(3),
+  CONSTRAINT fk_activity_user FOREIGN KEY(user_id) REFERENCES sys_user(id),
+  CONSTRAINT uq_activity_source UNIQUE(user_id,provider_code,external_activity_id),
+  CONSTRAINT ck_activity_distance CHECK(distance_m>=0),
+  CONSTRAINT ck_activity_duration CHECK(duration_s>=0 AND moving_duration_s>=0)
+);
+CREATE INDEX IF NOT EXISTS idx_activity_user_time ON running_activity(user_id,deleted,start_time,id);
+CREATE INDEX IF NOT EXISTS idx_activity_user_source ON running_activity(user_id,provider_code,start_time);
+ALTER TABLE device_authorization ADD COLUMN IF NOT EXISTS client_id VARCHAR(200);
+ALTER TABLE device_authorization ADD COLUMN IF NOT EXISTS issuer VARCHAR(200);
+ALTER TABLE device_authorization ADD COLUMN IF NOT EXISTS mcp_url VARCHAR(300);
+CREATE TABLE IF NOT EXISTS coros_login_session (
+  id VARCHAR(64) PRIMARY KEY,user_id BIGINT NOT NULL,device_config_id BIGINT NOT NULL,
+  encrypted_payload CLOB,browser_login_url VARCHAR(4000),expires_at TIMESTAMP(3) NOT NULL,
+  interval_seconds INTEGER NOT NULL,status VARCHAR(32) NOT NULL,message VARCHAR(500),
+  created_at TIMESTAMP(3) NOT NULL,updated_at TIMESTAMP(3) NOT NULL,
+  CONSTRAINT fk_coros_login_owner FOREIGN KEY(device_config_id,user_id) REFERENCES user_device_config(id,user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_coros_login_owner ON coros_login_session(user_id,device_config_id,expires_at);
+CREATE TABLE IF NOT EXISTS coros_data_snapshot (
+  id VARCHAR(64) PRIMARY KEY,user_id BIGINT NOT NULL,device_config_id BIGINT NOT NULL,
+  tool_name VARCHAR(100) NOT NULL,arguments_json CLOB NOT NULL,response_json CLOB NOT NULL,
+  mapping_status VARCHAR(32) NOT NULL,captured_at TIMESTAMP(3) NOT NULL,
+  CONSTRAINT fk_coros_snapshot_owner FOREIGN KEY(device_config_id,user_id) REFERENCES user_device_config(id,user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_coros_snapshot_owner ON coros_data_snapshot(user_id,device_config_id,captured_at);
+ALTER TABLE running_activity ADD COLUMN IF NOT EXISTS device_config_id BIGINT;
+ALTER TABLE running_activity ADD COLUMN IF NOT EXISTS external_sport_type INTEGER;
+ALTER TABLE running_activity ADD CONSTRAINT IF NOT EXISTS uq_activity_owner UNIQUE(id,user_id);
+CREATE INDEX IF NOT EXISTS idx_activity_device ON running_activity(user_id,device_config_id,deleted,start_time);
+CREATE TABLE IF NOT EXISTS coros_sync_state (
+  device_config_id BIGINT PRIMARY KEY,user_id BIGINT NOT NULL,auto_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  interval_minutes INTEGER NOT NULL DEFAULT 15,history_days INTEGER NOT NULL DEFAULT 90,
+  state_json CLOB NOT NULL,status VARCHAR(32) NOT NULL,next_run_at TIMESTAMP(3),
+  revision INTEGER NOT NULL DEFAULT 0,updated_at TIMESTAMP(3) NOT NULL,
+  CONSTRAINT fk_coros_sync_owner FOREIGN KEY(device_config_id,user_id) REFERENCES user_device_config(id,user_id)
+);
+CREATE TABLE IF NOT EXISTS coros_activity_detail (
+  activity_id BIGINT PRIMARY KEY,user_id BIGINT NOT NULL,device_config_id BIGINT NOT NULL,
+  payload_json CLOB NOT NULL,status VARCHAR(32) NOT NULL,fetched_at TIMESTAMP(3) NOT NULL,
+  next_attempt_at TIMESTAMP(3),
+  CONSTRAINT fk_coros_detail_activity FOREIGN KEY(activity_id,user_id) REFERENCES running_activity(id,user_id) ON DELETE CASCADE,
+  CONSTRAINT fk_coros_detail_device FOREIGN KEY(device_config_id,user_id) REFERENCES user_device_config(id,user_id)
+);
+
+-- schema6: independent administration and user roles. Existing owners stay unchanged.
+ALTER TABLE sys_user ADD COLUMN IF NOT EXISTS role VARCHAR(16) NOT NULL DEFAULT 'USER';
+ALTER TABLE sys_user ADD COLUMN IF NOT EXISTS enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE sys_user ADD COLUMN IF NOT EXISTS auth_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sys_user ADD COLUMN IF NOT EXISTS permissions_custom BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE sys_user ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMP(3);
+ALTER TABLE sys_user ADD CONSTRAINT IF NOT EXISTS ck_user_role CHECK(role IN ('ADMIN','USER'));
+CREATE INDEX IF NOT EXISTS idx_user_admin ON sys_user(role,enabled,created_at);
+CREATE TABLE IF NOT EXISTS sys_role_permission(role_code VARCHAR(16) NOT NULL,permission_code VARCHAR(64) NOT NULL,PRIMARY KEY(role_code,permission_code));
+CREATE TABLE IF NOT EXISTS sys_user_permission(user_id BIGINT NOT NULL,permission_code VARCHAR(64) NOT NULL,PRIMARY KEY(user_id,permission_code),CONSTRAINT fk_user_permission FOREIGN KEY(user_id) REFERENCES sys_user(id));
+CREATE TABLE IF NOT EXISTS sys_platform(code VARCHAR(32) PRIMARY KEY,name VARCHAR(100) NOT NULL,enabled BOOLEAN NOT NULL,version INTEGER NOT NULL DEFAULT 0,updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS sys_admin_audit(id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,actor_id BIGINT NOT NULL,operation VARCHAR(64) NOT NULL,target VARCHAR(100) NOT NULL,created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,CONSTRAINT fk_admin_actor FOREIGN KEY(actor_id) REFERENCES sys_user(id));
+
+-- schema7: normalized training labels and persistent route/supplement queue.
+ALTER TABLE running_activity ADD COLUMN IF NOT EXISTS training_code VARCHAR(40);
+ALTER TABLE running_activity ADD COLUMN IF NOT EXISTS training_kind VARCHAR(12);
+ALTER TABLE running_activity ADD COLUMN IF NOT EXISTS training_label VARCHAR(80);
+ALTER TABLE running_activity ADD COLUMN IF NOT EXISTS training_label_en VARCHAR(80);
+ALTER TABLE running_activity ADD COLUMN IF NOT EXISTS route_status VARCHAR(32) DEFAULT 'NOT_FETCHED' NOT NULL;
+CREATE TABLE IF NOT EXISTS running_activity_route (
+  activity_id BIGINT PRIMARY KEY,user_id BIGINT NOT NULL,status VARCHAR(32) NOT NULL,
+  payload_json CLOB NOT NULL,point_count INTEGER NOT NULL DEFAULT 0,
+  fetched_at TIMESTAMP(3),next_attempt_at TIMESTAMP(3),attempts INTEGER NOT NULL DEFAULT 0,
+  CONSTRAINT fk_route_activity FOREIGN KEY(activity_id,user_id) REFERENCES running_activity(id,user_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_route_retry ON running_activity_route(user_id,status,next_attempt_at);
+
+-- schema8: private personal profiles, manual preferences, and per-device refresh leases.
+CREATE TABLE IF NOT EXISTS user_profile (
+  user_id BIGINT PRIMARY KEY,avatar CLOB,age INTEGER,birth_date DATE,weight_kg DECIMAL(6,2),signature VARCHAR(200),
+  manual_fields CLOB NOT NULL DEFAULT '[]',sources_json CLOB NOT NULL DEFAULT '{}',
+  version INTEGER NOT NULL DEFAULT 0,last_prompt_date DATE,updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_profile_owner FOREIGN KEY(user_id) REFERENCES sys_user(id) ON DELETE CASCADE,
+  CONSTRAINT ck_profile_age CHECK(age BETWEEN 1 AND 120),CONSTRAINT ck_profile_weight CHECK(weight_kg BETWEEN 20 AND 500)
+);
+CREATE TABLE IF NOT EXISTS user_profile_sync (
+  device_config_id BIGINT PRIMARY KEY,user_id BIGINT NOT NULL,status VARCHAR(32) NOT NULL DEFAULT 'PENDING',
+  next_attempt_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_profile_sync_owner FOREIGN KEY(device_config_id,user_id) REFERENCES user_device_config(id,user_id) ON DELETE CASCADE
+);

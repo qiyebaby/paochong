@@ -1,0 +1,7 @@
+logging:
+  level:
+    com.running.studio: INFO
+spring:
+  h2:
+    console:
+      enabled: false

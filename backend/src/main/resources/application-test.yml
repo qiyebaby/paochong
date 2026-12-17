@@ -1,0 +1,12 @@
+studio:
+  profile:
+    auto-sync-enabled: false
+  backup-enabled: false
+  accounts:
+    bootstrap-enabled: false
+    legacy-setup-enabled: true
+  coros:
+    auto-sync-enabled: false
+logging:
+  level:
+    root: WARN

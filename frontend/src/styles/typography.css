@@ -1,0 +1,5 @@
+/* Readable Windows/system typography; avoid 9–10px text for normal UI labels. */
+body{font-size:15px;font-family:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;-webkit-font-smoothing:auto}
+.nav-link{font-size:15px}.brand strong{font-size:15px}.brand small,.nav-section{font-size:12px}.breadcrumb{font-size:14px}.theme-button,.account-identity{font-size:13px}
+.page-heading p{font-size:14px}.panel-heading p,.admin-heading p{font-size:13px}.metric-caption,.stat-footer,.sidebar-note small,.status-foot,footer{font-size:12px}
+.source-brand{font-size:13px}.cell-muted,.form-note{font-size:12px}.admin-user-name small{font-size:12px}

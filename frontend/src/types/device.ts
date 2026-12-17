@@ -1,0 +1,10 @@
+export interface LocalUser { id:string;username:string;nickname:string;role:'ADMIN'|'USER';permissions:string[] }
+export interface AuthStatus { setupRequired:boolean;authenticated:boolean;localUsername:string;user:LocalUser|null }
+export interface Provider { code:string;name:string;category:string;capabilities:{implementationStatus:string;officialSupport:Record<string,string>;canAuthorize:boolean;canSync:boolean;canImport:boolean} }
+export interface DeviceConfig { id:string;providerCode:string;providerName:string;category:string;displayName:string;deviceModel:string|null;notes:string|null;enabled:boolean;version:number;connectionStatus:string;authorizationStatus:string;lastSuccessfulSyncAt:string|null;lastCheckAt:string|null;createdAt:string;updatedAt:string }
+export interface DevicePage { records:DeviceConfig[];total:number;page:number;pageSize:number;summary:{configured:number;enabled:number;authorized:number} }
+export interface DeviceInput { providerCode:string;displayName:string;deviceModel:string|null;notes:string|null;enabled:boolean }
+export interface Authorization { status:string;accountLabel:string|null;hasCredentials:boolean;expiresAt:string|null }
+export interface SyncCheck { allowed:boolean;code:string;reasons:string[];logId:string;operationKind:string;checkedAt:string }
+export interface SyncLog { id:string;deviceConfigId:string;deviceName:string;providerCode:string;operationKind:string;status:string;startedAt:string;endedAt:string|null;totalCount:number|null;successCount:number|null;failureCount:number|null;errorCode:string;errorMessage:string;deviceDeleted:boolean }
+export interface LogPage { records:SyncLog[];total:number;page:number;pageSize:number }

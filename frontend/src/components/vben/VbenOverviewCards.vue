@@ -1,0 +1,3 @@
+<!-- Adapted from Vben 5.5.7 AnalysisOverview, MIT. See docs/THIRD_PARTY_NOTICES.md. -->
+<script setup lang="ts">import StudioIcon from '../StudioIcon.vue';import type {StudioIconName} from '../../types/icon';defineProps<{items:{key:string;title:string;value:string|number;unit?:string;hint:string;icon:StudioIconName;tone:string}[]}>();</script>
+<template><div class="vben-overview-cards"><article v-for="item in items" :key="item.key" class="metric-card vben-stat-card" :class="'tone-'+item.tone"><div class="metric-top">{{item.title}}<span class="stat-icon"><StudioIcon :name="item.icon"/></span></div><div class="metric-number">{{item.value}}<small v-if="item.unit">{{item.unit}}</small></div><div class="stat-footer">{{item.hint}}</div></article></div></template>

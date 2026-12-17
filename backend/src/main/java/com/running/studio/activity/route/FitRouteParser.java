@@ -1,0 +1,98 @@
+package com.running.studio.activity.route;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.time.Instant;
+
+/** Reads only FIT record GPS fields. Coordinates in FIT are WGS84 semicircles. */
+public final class FitRouteParser {
+    public record Point(double latitude, double longitude) {}
+    public record Sample(Instant timestamp,Double distanceM,Double paceSeconds,Integer heartRate,Integer cadence,Double altitudeM,Double latitude,Double longitude) {}
+    public record Route(List<List<Point>> segments, int pointCount,Instant startedAt,Instant endedAt,List<Sample> samples) {
+        public Route(List<List<Point>> segments,int pointCount,Instant startedAt,Instant endedAt){this(segments,pointCount,startedAt,endedAt,List.of());}
+    }
+    private record Field(int number, int size, int type) {}
+    private record Definition(boolean bigEndian, int global, List<Field> fields, int developerBytes) {}
+    private static final int[] CRC_TABLE={0x0000,0xCC01,0xD801,0x1400,0xF001,0x3C00,0x2800,0xE401,0xA001,0x6C00,0x7800,0xB401,0x5000,0x9C01,0x8801,0x4400};
+
+    public Route parse(byte[] bytes) {
+        if(bytes.length<14)throw invalid("文件过短");
+        int header=bytes[0]&255;
+        if(header!=12&&header!=14)throw invalid("文件头不支持");
+        if(!new String(bytes,8,4,StandardCharsets.US_ASCII).equals(".FIT"))throw invalid("不是 FIT 文件");
+        long length=unsigned(bytes,4,4,false);long endLong=header+length;
+        if(endLong+2!=bytes.length)throw invalid("文件长度不完整");
+        int end=(int)endLong;
+        if(header==14&&unsigned(bytes,12,2,false)!=0&&crc(bytes,12)!=unsigned(bytes,12,2,false))throw invalid("文件头校验失败");
+        if(crc(bytes,end)!=unsigned(bytes,end,2,false))throw invalid("文件校验失败");
+        Definition[] definitions=new Definition[16];
+        List<List<Point>> segments=new ArrayList<>();List<Point> segment=new ArrayList<>();
+        List<Sample> samples=new ArrayList<>();Double previousDistance=null;long previousSampleTime=-1;
+        int cursor=header,count=0;long lastTimestamp=-1,previousGpsTimestamp=-1,sessionStart=-1,firstRecord=-1,lastRecord=-1;boolean gap=false;
+        while(cursor<end) {
+            int message=bytes[cursor++]&255;boolean compressed=(message&128)!=0;
+            int local=compressed?(message>>5)&3:message&15;
+            if(!compressed&&(message&64)!=0) {
+                require(cursor,5,end);int architecture=bytes[cursor+1]&255;if(architecture>1)throw invalid("字节序不支持");
+                boolean big=architecture==1;int global=(int)unsigned(bytes,cursor+2,2,big);int fields=bytes[cursor+4]&255;cursor+=5;
+                require(cursor,fields*3,end);List<Field> list=new ArrayList<>();
+                for(int i=0;i<fields;i++){list.add(new Field(bytes[cursor]&255,bytes[cursor+1]&255,bytes[cursor+2]&255));cursor+=3;}
+                int developer=0;if((message&32)!=0){require(cursor,1,end);int n=bytes[cursor++]&255;require(cursor,n*3,end);for(int i=0;i<n;i++){developer+=bytes[cursor+1]&255;cursor+=3;}}
+                definitions[local]=new Definition(big,global,List.copyOf(list),developer);continue;
+            }
+            Definition def=definitions[local];if(def==null)throw invalid("缺少消息定义");
+            Long latitude=null,longitude=null;long timestamp=-1;
+            Double distance=null,speed=null,altitude=null;Integer heartRate=null,cadence=null;
+            if(compressed){if(lastTimestamp<0||def.fields().isEmpty()||def.fields().get(0).number()!=253||def.fields().get(0).size()!=4||(def.fields().get(0).type()&31)!=6)throw invalid("压缩时间戳定义不完整");int offset=message&31;timestamp=(lastTimestamp&~31L)+offset;if(offset<(lastTimestamp&31))timestamp+=32;}
+            for(int i=0;i<def.fields().size();i++) {
+                Field field=def.fields().get(i);if(compressed&&i==0)continue;
+                require(cursor,field.size(),end);
+                if(field.number()==253&&field.size()==4&&(field.type()&31)==6){long value=unsigned(bytes,cursor,4,def.bigEndian());if(value!=0xffffffffL)timestamp=value;}
+                if(def.global()==18&&field.number()==2&&field.size()==4&&(field.type()&31)==6){long value=unsigned(bytes,cursor,4,def.bigEndian());if(value!=0xffffffffL&&(sessionStart<0||value<sessionStart))sessionStart=value;}
+                if(def.global()==20&&field.size()==4&&(field.type()&31)==5&&(field.number()==0||field.number()==1)) {
+                    int value=(int)unsigned(bytes,cursor,4,def.bigEndian());
+                    if(value!=Integer.MAX_VALUE){if(field.number()==0)latitude=(long)value;else longitude=(long)value;}
+                }
+                if(def.global()==20&&List.of(1,2,4).contains(field.size())){
+                    long value=unsigned(bytes,cursor,field.size(),def.bigEndian());long invalid=field.size()==4?0xffffffffL:(1L<<(8*field.size()))-1;
+                    if(value!=invalid)switch(field.number()){
+                        case 3->{if(field.size()==1&&value>0&&value<=300)heartRate=(int)value;}
+                        case 4->{if(field.size()==1&&value>0)cadence=(int)value;}
+                        case 5->{if(field.size()==4)distance=value/100.0;}
+                        case 6->{if(field.size()==2&&speed==null)speed=value/1000.0;}
+                        case 73->{if(field.size()==4)speed=value/1000.0;}
+                        case 2->{if(field.size()==2&&altitude==null)altitude=value/5.0-500;}
+                        case 78->{if(field.size()==4)altitude=value/5.0-500;}
+                        default->{}
+                    }
+                }
+                cursor+=field.size();
+            }
+            require(cursor,def.developerBytes(),end);cursor+=def.developerBytes();if(timestamp>=0)lastTimestamp=timestamp;
+            if(def.global()==18&&timestamp>=0)lastRecord=Math.max(lastRecord,timestamp);
+            if(def.global()!=20)continue;if(timestamp>=0){if(firstRecord<0)firstRecord=timestamp;lastRecord=Math.max(lastRecord,timestamp);}
+            Double measuredSpeed=speed;
+            if(measuredSpeed==null&&distance!=null&&previousDistance!=null&&timestamp>previousSampleTime&&previousSampleTime>=0&&distance>previousDistance)measuredSpeed=(distance-previousDistance)/(timestamp-previousSampleTime);
+            Double lat=latitude==null?null:latitude*180.0/2147483648.0,lon=longitude==null?null:longitude*180.0/2147483648.0;
+            if(lat!=null&&Math.abs(lat)>90)lat=null;if(lon!=null&&Math.abs(lon)>180)lon=null;
+            if(samples.size()>=400000)throw invalid("采样记录过多");
+            samples.add(new Sample(timestamp<0?null:Instant.ofEpochSecond(timestamp+631065600L),distance,measuredSpeed!=null&&measuredSpeed>0?1000.0/measuredSpeed:null,heartRate,cadence,altitude,lat,lon));
+            previousDistance=distance;previousSampleTime=timestamp;
+            if(latitude==null||longitude==null){gap=true;continue;}
+            if(lat==null||lon==null){gap=true;continue;}
+            if((gap||timestamp>=0&&previousGpsTimestamp>=0&&timestamp-previousGpsTimestamp>300)&&!segment.isEmpty()){segments.add(segment);segment=new ArrayList<>();if(segments.size()>256)throw invalid("轨迹分段过多");}
+            segment.add(new Point(lat,lon));count++;if(count>400000)throw invalid("轨迹点数过大");gap=false;previousGpsTimestamp=timestamp;
+        }
+        if(!segment.isEmpty())segments.add(segment);
+        List<List<Point>> sampled=new ArrayList<>();
+        for(List<Point> points:segments){int limit=Math.max(2,(int)Math.ceil(points.size()*1500.0/Math.max(1,count)));sampled.add(sample(points,limit));}
+        long start=sessionStart>=0?sessionStart:firstRecord;
+        return new Route(List.copyOf(sampled),count,start<0?null:Instant.ofEpochSecond(start+631065600L),lastRecord<0?null:Instant.ofEpochSecond(lastRecord+631065600L),List.copyOf(samples));
+    }
+    private List<Point> sample(List<Point> points,int limit){if(points.size()<=limit)return List.copyOf(points);List<Point> result=new ArrayList<>();for(int i=0;i<limit;i++)result.add(points.get((int)Math.round(i*(points.size()-1.0)/(limit-1))));return List.copyOf(result);}
+    private static long unsigned(byte[] bytes,int at,int size,boolean big){long value=0;for(int i=0;i<size;i++)value|=(long)(bytes[at+i]&255)<<(8*(big?size-i-1:i));return value;}
+    private static void require(int at,int size,int end){if(size<0||at>end-size)throw invalid("消息数据不完整");}
+    private static int crc(byte[] bytes,int length){int crc=0;for(int i=0;i<length;i++){int value=bytes[i]&255;crc=(crc>>4)^CRC_TABLE[crc&15]^CRC_TABLE[value&15];crc=(crc>>4)^CRC_TABLE[crc&15]^CRC_TABLE[(value>>4)&15];}return crc;}
+    private static IllegalArgumentException invalid(String reason){return new IllegalArgumentException("无法解析 GPS 轨迹："+reason);}
+}

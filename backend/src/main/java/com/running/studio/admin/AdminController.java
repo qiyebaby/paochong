@@ -1,0 +1,15 @@
+package com.running.studio.admin;
+import com.running.studio.common.ApiResponse;import com.running.studio.security.StudioPrincipal;import jakarta.validation.Valid;import jakarta.validation.constraints.*;import org.springframework.security.core.Authentication;import org.springframework.web.bind.annotation.*;import java.util.*;
+@RestController @RequestMapping("/api/admin") public class AdminController{
+ private final AdminService service;private final PlatformPolicyService platforms;public AdminController(AdminService service,PlatformPolicyService platforms){this.service=service;this.platforms=platforms;}
+ private StudioPrincipal actor(Authentication auth,String permission){if(auth==null||!(auth.getPrincipal() instanceof StudioPrincipal principal))throw new com.running.studio.common.ApiException(401,"请先登录");AdminService.require(principal,permission);return principal;}
+ public record UserUpdate(@NotBlank @Size(max=100) String nickname,@Pattern(regexp="ADMIN|USER") @NotNull String role,@NotNull Boolean enabled,@Min(0) int version,@Size(max=20) List<String> permissions){}
+ public record PlatformUpdate(@NotNull Boolean enabled,@Min(0) int version){}public record RoleUpdate(@NotNull @Size(max=20) List<String> permissions){}
+ @GetMapping("/users") public ApiResponse<AdminService.Page> users(Authentication auth,@RequestParam(required=false) String keyword,@RequestParam(required=false) String role,@RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="10") int pageSize){actor(auth,"user:read");return ApiResponse.success(service.list(keyword,role,page,pageSize));}
+ @PutMapping("/users/{id}") public ApiResponse<Void> user(Authentication auth,@PathVariable Long id,@Valid @RequestBody UserUpdate input){service.update(actor(auth,"user:write"),id,input.nickname(),input.role(),input.enabled(),input.version(),input.permissions());return ApiResponse.success(null);}
+ @GetMapping("/platforms") public ApiResponse<List<PlatformPolicyService.Platform>> platforms(Authentication auth){actor(auth,"platform:read");return ApiResponse.success(platforms.list());}
+ @PutMapping("/platforms/{code}") public ApiResponse<Void> platform(Authentication auth,@PathVariable String code,@Valid @RequestBody PlatformUpdate input){platforms.update(actor(auth,"platform:write").getId(),code,input.enabled(),input.version());return ApiResponse.success(null);}
+ @GetMapping("/roles") public ApiResponse<List<AdminService.Role>> roles(Authentication auth){actor(auth,"permission:manage");return ApiResponse.success(service.roles());}
+ @PutMapping("/roles/{role}") public ApiResponse<Void> role(Authentication auth,@PathVariable String role,@Valid @RequestBody RoleUpdate input){service.role(actor(auth,"permission:manage"),role,input.permissions());return ApiResponse.success(null);}
+ @RestController public static class UserPlatforms{private final PlatformPolicyService platforms;public UserPlatforms(PlatformPolicyService platforms){this.platforms=platforms;}@GetMapping("/api/platforms")public ApiResponse<List<PlatformPolicyService.Platform>> list(){return ApiResponse.success(platforms.list());}}
+}

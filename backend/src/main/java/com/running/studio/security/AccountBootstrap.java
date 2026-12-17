@@ -1,0 +1,8 @@
+package com.running.studio.security;
+import com.running.studio.system.entity.StudioUser;import com.running.studio.system.mapper.StudioUserMapper;import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;import org.springframework.boot.ApplicationArguments;import org.springframework.boot.ApplicationRunner;import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;import org.springframework.beans.factory.annotation.Value;import org.springframework.security.crypto.password.PasswordEncoder;import org.springframework.stereotype.Component;import java.time.*;
+@Component @ConditionalOnProperty(prefix="studio.accounts",name="bootstrap-enabled",havingValue="true",matchIfMissing=true)
+public class AccountBootstrap implements ApplicationRunner{
+ private final StudioUserMapper users;private final PasswordEncoder encoder;private final String password;
+ public AccountBootstrap(StudioUserMapper users,PasswordEncoder encoder,@Value("${studio.accounts.admin-password}") String password){this.users=users;this.encoder=encoder;this.password=password;}
+ public void run(ApplicationArguments args){var existing=users.selectOne(new QueryWrapper<StudioUser>().eq("username","admin"));if(existing!=null){if(!existing.getRole().equals("ADMIN"))throw new IllegalStateException("Reserved admin account has incompatible role");return;}if(password.isBlank()||password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>72)throw new IllegalStateException("Invalid bootstrap admin configuration");var user=new StudioUser();user.setUsername("admin");user.setNickname("系统管理员");user.setRole("ADMIN");user.setEnabled(true);user.setPasswordHash(encoder.encode(password));user.setCreatedAt(LocalDateTime.now(Clock.systemUTC()));users.insert(user);}
+}

@@ -1,0 +1,18 @@
+import {defineStore} from 'pinia';import {computed,ref,watch} from 'vue';import {useThemeStore} from './theme';
+type Mode='light'|'dark';const defaults=()=>({primary:'#2563eb',background:{light:'#f3f6fb',dark:'#000000'},surface:{light:'#ffffff',dark:'#141414'},radius:12,tinted:true,darkPaletteVersion:1});
+const valid=(value:unknown):value is string=>typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value);
+function rgb(hex:string){return [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));}
+function mix(a:string,b:string,weight:number){const left=rgb(a),right=rgb(b);return '#'+left.map((value,i)=>Math.round(value*weight+right[i]!*(1-weight)).toString(16).padStart(2,'0')).join('');}
+function luminance(hex:string){return rgb(hex).map(value=>{const v=value/255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((sum,value,i)=>sum+value*[.2126,.7152,.0722][i]!,0);}
+function foreground(hex:string){const value=luminance(hex);return value>.6?'#1f2937':value<.08?'#edf2fa':value>.179?'#000000':'#ffffff';}
+function ink(color:string,surface:string){let value=color;for(let i=0;i<12;i++){const a=luminance(value),b=luminance(surface);if((Math.max(a,b)+.05)/(Math.min(a,b)+.05)>=4.5)return value;value=mix(value,foreground(surface),.78);}return foreground(surface);}
+export const useAppearanceStore=defineStore('appearance',()=>{
+ const theme=useThemeStore();const settings=ref(defaults());
+ try{const saved=JSON.parse(localStorage.getItem('paochong-appearance-v1')??'{}');if(valid(saved.primary))settings.value.primary=saved.primary;for(const mode of ['light','dark'] as Mode[]){if(mode==='dark'&&saved.darkPaletteVersion!==1)continue;if(valid(saved.background?.[mode]))settings.value.background[mode]=saved.background[mode];if(valid(saved.surface?.[mode]))settings.value.surface[mode]=saved.surface[mode];}if([6,8,10,12,16].includes(saved.radius))settings.value.radius=saved.radius;if(typeof saved.tinted==='boolean')settings.value.tinted=saved.tinted;}catch{/* Defaults remain available. */}
+ const mode=computed(()=>theme.theme),background=computed(()=>settings.value.background[mode.value]),surface=computed(()=>settings.value.surface[mode.value]),text=computed(()=>foreground(surface.value)),muted=computed(()=>mix(text.value,surface.value,.68)),border=computed(()=>mix(text.value,surface.value,.15)),primaryInk=computed(()=>ink(settings.value.primary,surface.value)),buttonText=computed(()=>foreground(settings.value.primary));
+ function apply(){const root=document.documentElement;for(const [name,value] of Object.entries({'--bg':background.value,'--surface':surface.value,'--soft':mix(text.value,surface.value,.025),'--text':text.value,'--muted':muted.value,'--border':border.value,'--blue':primaryInk.value,'--accent':settings.value.primary,'--blue-text':primaryInk.value,'--blue-soft':mix(settings.value.primary,surface.value,.11),'--page-text':foreground(background.value),'--page-muted':mix(foreground(background.value),background.value,.68),'--radius':settings.value.radius+'px'}))root.style.setProperty(name,value);root.dataset.cardTone=settings.value.tinted?'tinted':'plain';try{localStorage.setItem('paochong-appearance-v1',JSON.stringify(settings.value));}catch{/* In-memory settings still work. */}}
+ watch([settings,()=>theme.theme],apply,{deep:true,immediate:true});
+ function color(kind:'primary'|'background'|'surface',value:string){if(!valid(value))return;if(kind==='primary')settings.value.primary=value;else settings.value[kind][mode.value]=value;}
+ function reset(){settings.value=defaults();}
+ return {settings,mode,background,surface,text,muted,border,primaryInk,buttonText,color,reset};
+});

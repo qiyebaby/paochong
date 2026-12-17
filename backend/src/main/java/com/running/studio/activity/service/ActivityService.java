@@ -1,0 +1,95 @@
+package com.running.studio.activity.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import com.running.studio.activity.dto.ActivityDtos.*;
+import com.running.studio.activity.entity.RunningActivity;
+import com.running.studio.activity.mapper.RunningActivityMapper;
+import com.running.studio.common.ApiException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.*;
+import java.time.temporal.ChronoUnit;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class ActivityService {
+    public record Filter(int page,int pageSize,Instant start,Instant end,BigDecimal minDistanceM,BigDecimal maxDistanceM,String sportType,String provider,String keyword,String sort,String direction) {}
+    private static final String PACE_SQL="CASE WHEN sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN') AND distance_m>0 AND COALESCE(moving_duration_s,duration_s)>0 THEN 1000.0*COALESCE(moving_duration_s,duration_s)/distance_m ELSE NULL END";
+    private static final Map<String,String> SORTS=Map.of("DATE","start_time","DISTANCE","distance_m","PACE",PACE_SQL,"HEART_RATE","average_heart_rate");
+    private static final Map<String,String> SOURCES=Map.of("MANUAL","用户手工录入","COROS","COROS 高驰","GARMIN","Garmin 佳明","FIT_FILE","FIT 文件","LOCAL_IMPORT","本地导入");
+    private final RunningActivityMapper mapper;
+    public ActivityService(RunningActivityMapper mapper) { this.mapper=mapper; }
+    private static LocalDateTime now() { return LocalDateTime.now(Clock.systemUTC()).truncatedTo(ChronoUnit.MILLIS); }
+    private static Instant instant(LocalDateTime value) { return value==null?null:value.toInstant(ZoneOffset.UTC); }
+    private void validate(Filter input) {
+        if(input.start()!=null&&input.end()!=null&&!input.start().isBefore(input.end())) throw new ApiException(400,"开始时间须早于结束时间");
+        if(input.minDistanceM()!=null&&input.minDistanceM().signum()<0||input.maxDistanceM()!=null&&input.maxDistanceM().signum()<0) throw new ApiException(400,"距离筛选不能为负数");
+        if(input.minDistanceM()!=null&&input.maxDistanceM()!=null&&input.minDistanceM().compareTo(input.maxDistanceM())>0) throw new ApiException(400,"最小距离不能大于最大距离");
+        if(input.provider()!=null&&!input.provider().matches("[A-Z][A-Z0-9_]{0,31}")) throw new ApiException(400,"来源筛选不合法");
+        if(input.sportType()!=null&&!java.util.List.of("OUTDOOR_RUN","INDOOR_RUN","TRAIL_RUN","CYCLING","SWIMMING","WALKING","STRENGTH","OTHER").contains(input.sportType())) throw new ApiException(400,"运动类型不合法");
+        if(!SORTS.containsKey(input.sort())||!java.util.List.of("ASC","DESC").contains(input.direction())) throw new ApiException(400,"排序参数不合法");
+    }
+    private QueryWrapper<RunningActivity> filter(Long user,Filter input) {
+        var query=new QueryWrapper<RunningActivity>().eq("user_id",user).eq("deleted",false);
+        if(input.start()!=null) query.ge("start_time",LocalDateTime.ofInstant(input.start(),ZoneOffset.UTC));
+        if(input.end()!=null) query.lt("start_time",LocalDateTime.ofInstant(input.end(),ZoneOffset.UTC));
+        if(input.minDistanceM()!=null) query.ge("distance_m",input.minDistanceM());
+        if(input.maxDistanceM()!=null) query.le("distance_m",input.maxDistanceM());
+        if(input.sportType()!=null) query.eq("sport_type",input.sportType());
+        if(input.provider()!=null) query.eq("provider_code",input.provider());
+        if(input.keyword()!=null&&!input.keyword().isBlank()) query.like("activity_name",input.keyword().trim());
+        return query;
+    }
+    private Object value(Map<String,Object> row,String key) { for(var entry:row.entrySet())if(entry.getKey().equalsIgnoreCase(key))return entry.getValue();return null; }
+    public Page list(Long user,Filter input) {
+        validate(input);
+        var aggregate=mapper.summary(filter(user,input));
+        long count=((Number)value(aggregate,"run_count")).longValue();
+        var distance=value(aggregate,"distance_total");var duration=value(aggregate,"duration_total");
+        Long totalDuration=count==0?Long.valueOf(0):duration==null?null:Long.valueOf(((Number)duration).longValue());
+        var summary=new Summary(count,count==0?BigDecimal.ZERO:distance==null?null:new BigDecimal(distance.toString()),totalDuration,((Number)value(aggregate,"distance_samples")).longValue(),((Number)value(aggregate,"duration_samples")).longValue());
+        String expression=SORTS.get(input.sort());
+        String order="ORDER BY CASE WHEN ("+expression+") IS NULL THEN 1 ELSE 0 END,("+expression+") "+input.direction()+",id DESC";
+        var records=mapper.selectList(filter(user,input).last(order+" LIMIT "+input.pageSize()+" OFFSET "+((long)(input.page()-1)*input.pageSize())));
+        return new Page(records.stream().map(this::view).toList(),count,input.page(),input.pageSize(),summary);
+    }
+    public RunningActivity owned(Long user,Long id) {
+        var row=mapper.selectOne(new QueryWrapper<RunningActivity>().eq("user_id",user).eq("id",id).eq("deleted",false));
+        if(row==null) throw new ApiException(404,"运动记录不存在");return row;
+    }
+    public View get(Long user,Long id) { return view(owned(user,id)); }
+    public View view(RunningActivity row) {
+        Integer effective=row.getMovingDurationS()==null?row.getDurationS():row.getMovingDurationS();
+        BigDecimal pace=java.util.List.of("OUTDOOR_RUN","INDOOR_RUN","TRAIL_RUN").contains(row.getSportType())&&row.getDistanceM()!=null&&row.getDistanceM().signum()>0&&effective!=null&&effective>0?BigDecimal.valueOf(effective).multiply(BigDecimal.valueOf(1000)).divide(row.getDistanceM(),3,RoundingMode.HALF_UP):null;
+        return new View(row.getId().toString(),row.getActivityName(),row.getSportType(),row.getProviderCode(),SOURCES.getOrDefault(row.getProviderCode(),row.getProviderCode()),instant(row.getStartTime()),row.getDistanceM(),row.getDurationS(),row.getMovingDurationS(),pace,pace==null?"UNKNOWN":row.getMovingDurationS()==null?"RECORDED_TIME":"MOVING_TIME",row.getAverageHeartRate(),row.getMaxHeartRate(),row.getAverageCadence(),row.getTotalAscent(),row.getCalories(),row.getVo2max(),row.getTrainingLoadValue(),row.getNotes(),row.getVersion(),"MANUAL".equals(row.getProviderCode()),"AVAILABLE".equals(row.getRouteStatus()),false,instant(row.getCreatedAt()),instant(row.getUpdatedAt()),row.getTrainingCode(),row.getTrainingKind(),row.getTrainingLabel(),row.getTrainingLabelEn(),row.getRouteStatus()==null?"NOT_FETCHED":row.getRouteStatus());
+    }
+    private void fill(RunningActivity row,Write input) {
+        if(input.movingDurationS()!=null&&input.movingDurationS()>input.durationS()) throw new ApiException(400,"移动时长不能大于计时时长");
+        if(input.averageHeartRate()!=null&&input.maxHeartRate()!=null&&input.maxHeartRate()<input.averageHeartRate()) throw new ApiException(400,"最大心率不能低于平均心率");
+        String name=input.activityName().trim();if(name.isBlank()||name.chars().anyMatch(Character::isISOControl)) throw new ApiException(400,"运动名称不合法");
+        row.setActivityName(name);row.setSportType(input.sportType());row.setStartTime(LocalDateTime.ofInstant(input.startTime(),ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS));row.setDistanceM(input.distanceM().setScale(3,RoundingMode.HALF_UP));row.setDurationS(input.durationS());row.setMovingDurationS(input.movingDurationS());row.setAverageHeartRate(input.averageHeartRate());row.setMaxHeartRate(input.maxHeartRate());row.setAverageCadence(input.averageCadence());row.setTotalAscent(input.totalAscent());row.setCalories(input.calories());row.setNotes(input.notes()==null||input.notes().isBlank()?null:input.notes().trim());row.setUpdatedAt(now());
+    }
+    @Transactional public View create(Long user,Write input) {
+        if(input.version()!=null) throw new ApiException(400,"新增记录不接受版本或来源字段");
+        var row=new RunningActivity();row.setUserId(user);row.setProviderCode("MANUAL");row.setExternalActivityId(UUID.randomUUID().toString());row.setVersion(0);row.setDeleted(false);row.setCreatedAt(now());fill(row,input);mapper.insert(row);return view(row);
+    }
+    @Transactional public View update(Long user,Long id,Write input) {
+        var row=owned(user,id);if(!"MANUAL".equals(row.getProviderCode())) throw new ApiException(409,"设备或导入来源的记录暂不支持手工改写");
+        if(input.version()==null) throw new ApiException(400,"更新记录必须提供版本");
+        fill(row,input);row.setVersion(input.version()+1);
+        int changed=mapper.update(null,new UpdateWrapper<RunningActivity>().eq("id",id).eq("user_id",user).eq("deleted",false).eq("version",input.version())
+            .set("activity_name",row.getActivityName()).set("sport_type",row.getSportType()).set("start_time",row.getStartTime())
+            .set("distance_m",row.getDistanceM()).set("duration_s",row.getDurationS()).set("moving_duration_s",row.getMovingDurationS())
+            .set("average_heart_rate",row.getAverageHeartRate()).set("max_heart_rate",row.getMaxHeartRate()).set("average_cadence",row.getAverageCadence())
+            .set("total_ascent",row.getTotalAscent()).set("calories",row.getCalories()).set("notes",row.getNotes()).set("version",row.getVersion()).set("updated_at",row.getUpdatedAt()));
+        if(changed!=1) throw new ApiException(409,"记录已被修改，请刷新后重试");return get(user,id);
+    }
+    @Transactional public void delete(Long user,Long id,int version) {
+        owned(user,id);int changed=mapper.update(null,new UpdateWrapper<RunningActivity>().eq("id",id).eq("user_id",user).eq("deleted",false).eq("version",version).set("deleted",true).set("deleted_at",now()).set("updated_at",now()).set("version",version+1));
+        if(changed!=1) throw new ApiException(409,"记录已被修改，请刷新后重试");
+    }
+}

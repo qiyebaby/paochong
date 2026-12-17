@@ -1,0 +1,74 @@
+# Dependencies and build output (keep package-lock.json and pom.xml)
+node_modules/
+dist/
+target/
+*.tsbuildinfo
+.vite/
+coverage/
+.nyc_output/
+
+# Environment and local credentials (keep configuration examples)
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.local
+*.local.*
+*.pem
+*.key
+*.p12
+*.pfx
+/.aws/
+/.ssh/
+
+# Local runtime, databases, tools and Git backups
+/.runtime/
+/data/
+/.tools/
+/git-snapshots/
+*.bundle
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.sqlite-shm
+*.sqlite-wal
+*.mv.db
+*.trace.db
+
+# Runtime logs; keep development notes and directory placeholders
+/logs/**
+!/logs/**/
+!/logs/development/**/*.md
+!/logs/**/.gitkeep
+*.log
+
+# User uploads and sports data; allow placeholders in nested directories
+/storage/**
+!/storage/**/
+!/storage/**/.gitkeep
+
+# Downloaded reference archives (extracted API documentation stays tracked)
+/MCP_API/*.zip
+
+# Editor settings, local agent state and caches
+.idea/
+.vscode/
+/.agents/
+/.codex/
+.m2/
+.gradle/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~

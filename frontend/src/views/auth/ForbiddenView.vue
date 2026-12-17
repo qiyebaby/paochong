@@ -1,0 +1,2 @@
+<script setup lang="ts">import {Empty,Button} from 'ant-design-vue';import {useAuthStore} from '../../stores/auth';import {useRouter} from 'vue-router';const auth=useAuthStore();const router=useRouter();async function logout(){if(await auth.logout())await router.replace('/login');}</script>
+<template><section class="panel no-access"><Empty description="当前账号尚未开放此功能"/><p>请联系管理员调整权限后重新登录。</p><Button @click="logout">退出登录</Button></section></template>

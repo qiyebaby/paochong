@@ -1,0 +1,25 @@
+INSERT INTO sys_user (id, username, nickname)
+SELECT 1, 'local', '本地跑者'
+WHERE NOT EXISTS (SELECT 1 FROM sys_user WHERE username = 'local');
+INSERT INTO sys_setting (id, setting_key, setting_value)
+SELECT 1, 'studio.name', 'AI Running Studio'
+WHERE NOT EXISTS (SELECT 1 FROM sys_setting WHERE setting_key = 'studio.name');
+INSERT INTO sys_setting (id, setting_key, setting_value)
+SELECT 2, 'schema.version', '1'
+WHERE NOT EXISTS (SELECT 1 FROM sys_setting WHERE setting_key = 'schema.version');
+UPDATE sys_setting SET setting_value='2', updated_at=CURRENT_TIMESTAMP WHERE setting_key='schema.version' AND setting_value='1';
+UPDATE sys_setting SET setting_value='3', updated_at=CURRENT_TIMESTAMP WHERE setting_key='schema.version' AND setting_value='2';
+UPDATE sys_setting SET setting_value='4', updated_at=CURRENT_TIMESTAMP WHERE setting_key='schema.version' AND setting_value='3';
+UPDATE sys_setting SET setting_value='5', updated_at=CURRENT_TIMESTAMP WHERE setting_key='schema.version' AND setting_value='4';
+
+INSERT INTO sys_role_permission(role_code,permission_code) SELECT 'USER','running:access' WHERE NOT EXISTS(SELECT 1 FROM sys_role_permission WHERE role_code='USER' AND permission_code='running:access') AND (SELECT setting_value FROM sys_setting WHERE setting_key='schema.version')IN ('1','2','3','4','5');
+INSERT INTO sys_role_permission(role_code,permission_code) SELECT 'USER','device:manage' WHERE NOT EXISTS(SELECT 1 FROM sys_role_permission WHERE role_code='USER' AND permission_code='device:manage') AND (SELECT setting_value FROM sys_setting WHERE setting_key='schema.version')IN ('1','2','3','4','5');
+INSERT INTO sys_role_permission(role_code,permission_code) SELECT 'ADMIN',permission_code FROM (VALUES('user:read'),('user:write'),('platform:read'),('platform:write'),('permission:manage')) AS permissions(permission_code) WHERE NOT EXISTS(SELECT 1 FROM sys_role_permission WHERE role_code='ADMIN' AND sys_role_permission.permission_code=permissions.permission_code) AND (SELECT setting_value FROM sys_setting WHERE setting_key='schema.version')IN ('1','2','3','4','5');
+INSERT INTO sys_platform(code,name,enabled) SELECT 'COROS','高驰',TRUE WHERE NOT EXISTS(SELECT 1 FROM sys_platform WHERE code='COROS');
+INSERT INTO sys_platform(code,name,enabled) SELECT 'GARMIN','佳明',TRUE WHERE NOT EXISTS(SELECT 1 FROM sys_platform WHERE code='GARMIN');
+INSERT INTO sys_platform(code,name,enabled) SELECT 'FIT_FILE','FIT 文件',TRUE WHERE NOT EXISTS(SELECT 1 FROM sys_platform WHERE code='FIT_FILE');
+INSERT INTO sys_platform(code,name,enabled) SELECT 'LOCAL_IMPORT','文件导入',TRUE WHERE NOT EXISTS(SELECT 1 FROM sys_platform WHERE code='LOCAL_IMPORT');
+UPDATE sys_user SET nickname='跑虫' WHERE username='local' AND nickname='本地跑者';
+UPDATE sys_setting SET setting_value='6',updated_at=CURRENT_TIMESTAMP WHERE setting_key='schema.version' AND setting_value='5';
+UPDATE sys_setting SET setting_value='7',updated_at=CURRENT_TIMESTAMP WHERE setting_key='schema.version' AND setting_value='6';
+UPDATE sys_setting SET setting_value='8',updated_at=CURRENT_TIMESTAMP WHERE setting_key='schema.version' AND setting_value='7';

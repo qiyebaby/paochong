@@ -1,0 +1,63 @@
+server:
+  address: 127.0.0.1
+  port: ${STUDIO_BACKEND_PORT:8080}
+  shutdown: graceful
+  servlet:
+    session:
+      cookie:
+        http-only: true
+        same-site: strict
+spring:
+  application:
+    name: ai-running-studio
+  profiles:
+    default: dev
+  datasource:
+    url: jdbc:h2:file:${studio.data-directory}/h2/ai_running_studio;DB_CLOSE_ON_EXIT=FALSE;AUTO_SERVER=FALSE;LOCK_TIMEOUT=10000
+    driver-class-name: org.h2.Driver
+    username: ${STUDIO_DB_USER:running_studio}
+    password: ${STUDIO_DB_PASSWORD}
+    hikari:
+      connection-init-sql: SET TIME ZONE 'UTC'
+      maximum-pool-size: 5
+      minimum-idle: 1
+      connection-timeout: 10000
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:db/schema.sql
+      data-locations: classpath:db/data.sql
+      encoding: UTF-8
+      continue-on-error: false
+  jackson:
+    time-zone: UTC
+    deserialization:
+      fail-on-unknown-properties: true
+  h2:
+    console:
+      enabled: false
+studio:
+  data-directory: ${STUDIO_DATA_DIR:F:/project/paochong/data}
+  backup-enabled: true
+  backup-cron: 0 0 3 * * *
+  accounts:
+    bootstrap-enabled: true
+    admin-password: ${STUDIO_ADMIN_PASSWORD:123456}
+    legacy-setup-enabled: false
+  coros:
+    auto-sync-enabled: true
+    history-days: 90
+    incremental-days: 7
+    interval-minutes: 15
+    poll-interval-ms: 5000
+    timezone: Asia/Shanghai
+logging:
+  pattern:
+    console: '%d{yyyy-MM-dd HH:mm:ss} %-5level [%X{traceId}] %logger{36} - %msg%n'
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+    db-config:
+      id-type: assign_id

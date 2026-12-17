@@ -1,0 +1,65 @@
+<script setup lang="ts">
+import { computed, onMounted, onBeforeUnmount, onActivated, onDeactivated, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
+import { Alert, Button, Descriptions, Empty, Modal, Spin, Table, Tabs } from 'ant-design-vue';
+import { activityApi } from '../../api/activities';
+import { errorMessage } from '../../api/client';
+import { useTabsStore } from '../../stores/tabs';
+import type { Activity } from '../../types/activity';
+import {corosDetailApi,type CorosDetail,type CorosSummary} from '../../api/coros-detail';
+import {get} from '../../api/client';
+import type {ActivityRoute} from '../../api/activity-route';
+import ActivityOverviewHeader from './ActivityOverviewHeader.vue';
+import ActivityOverview from './ActivityOverview.vue';
+import ActivitySeriesChart from './ActivitySeriesChart.vue';
+import {fitSeries,lapSeries,seriesFor,type ActivitySamples} from './overview-data';
+import ActivityEditor from './ActivityEditor.vue';
+import ActivitySummary from './ActivitySummary.vue';
+import CorosDetailPanel from './CorosDetailPanel.vue';
+import {activityTabTitle} from './tab-title';
+import {closeWorkspaceTab} from '../../router/tab-navigation';
+const props = defineProps<{ id: string }>(); const router = useRouter(); const tabs = useTabsStore(); const data = ref<Activity>(); const summary = ref<CorosSummary>({}); const loading = ref(false); const error = ref(''); const feedback = ref(''); const editorOpen = ref(false); const deleteOpen = ref(false); const removing = ref(false); let request = 0; let active = false;
+const detail=ref<CorosDetail>();const route=ref<ActivityRoute>();const samples=ref<ActivitySamples>();const extraError=ref('');const selectedTab=ref('overview');let timer:ReturnType<typeof setInterval>|undefined;
+const sampled=computed(()=>fitSeries(samples.value)),laps=computed(()=>lapSeries(detail.value));const paceSeries=computed(()=>seriesFor('pace',sampled.value,laps.value)),heartSeries=computed(()=>seriesFor('heartRate',sampled.value,laps.value));
+const lapColumns=computed(()=>detail.value?.columns.map(column=>({title:column.title,dataIndex:column.key,key:column.key,width:150,ellipsis:true}))??[]);
+const display = computed(() => data.value ? { ...data.value, ...summary.value } : undefined);
+const averagePace = computed(() => { if (summary.value.deviceAveragePaceSeconds != null) return summary.value.deviceAveragePaceSeconds; const row = display.value; if (!row || !['OUTDOOR_RUN', 'INDOOR_RUN', 'TRAIL_RUN'].includes(row.sportType) || row.distanceM == null || row.distanceM <= 0) return null; const seconds = row.movingDurationS ?? row.durationS; return seconds != null && seconds > 0 ? seconds * 1000 / row.distanceM : null; });
+async function load(quiet=false){const id=props.id;const generation=++request;if(!quiet)loading.value=true;error.value='';try{const result=await activityApi.detail(id);if(generation!==request||id!==props.id)return;if(result.id!==id)throw new Error('运动记录编号不匹配，请重新打开详情');data.value=result;tabs.rename('/activities/'+id,activityTabTitle(result.sportType,result.startTime));if(result.providerCode==='COROS'){const values=await Promise.allSettled([corosDetailApi.get(id),get<ActivityRoute>('/activities/'+id+'/route'),get<ActivitySamples>('/activities/'+id+'/samples')]);if(generation!==request||id!==props.id)return;const messages:string[]=[];if(values[0].status==='fulfilled'){detail.value=values[0].value;summary.value=values[0].value.summary??{};}else messages.push('运动详情：'+errorMessage(values[0].reason));if(values[1].status==='fulfilled')route.value=values[1].value;else messages.push('GPS轨迹：'+errorMessage(values[1].reason));if(values[2].status==='fulfilled')samples.value=values[2].value;else messages.push('FIT采样：'+errorMessage(values[2].reason));extraError.value=messages.join('；');}else{detail.value=undefined;summary.value={};route.value=undefined;samples.value=undefined;extraError.value='';}}catch(cause){if(generation===request){error.value=errorMessage(cause);if(!quiet)data.value=undefined;}}finally{if(generation===request)loading.value=false;}}
+function enriched(value: { activityId: string; summary: CorosSummary; reload: boolean }) { if (value.activityId !== props.id) return; summary.value = value.summary; if (value.reload && active) void load(true); }
+async function saved() { feedback.value = '运动记录已更新'; await load(true); }
+async function remove() { if (!data.value) return; removing.value = true; try { await activityApi.delete(data.value.id, data.value.version); deleteOpen.value = false;const closed=await closeWorkspaceTab(tabs,router,'/activities/'+props.id,true);if(!closed){data.value=undefined;error.value='记录已删除，标签切换未完成，请重新关闭此标签';}} catch (cause) { error.value = errorMessage(cause); } finally { removing.value = false; } }
+function start(){if(active)return;active=true;void load(!!data.value);timer=setInterval(()=>{if(active&&document.visibilityState==='visible'&&!loading.value)void load(true);},15000);}
+function stop(){active=false;request++;loading.value=false;if(timer)clearInterval(timer);timer=undefined;}
+onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);watch(()=>props.id,()=>{summary.value={};data.value=undefined;detail.value=undefined;route.value=undefined;samples.value=undefined;extraError.value='';selectedTab.value='overview';if(active)void load();});
+</script>
+<template>
+    <div class="activity-detail-page">
+        <Alert v-if="error" type="error" show-icon :message="error" class="page-alert"><template #action><Button size="small" @click="load()">重试</Button></template></Alert>
+        <Alert v-if="extraError" type="warning" show-icon :message="extraError" class="page-alert"><template #action><Button size="small" @click="load(true)">重新读取</Button></template></Alert>
+        <Alert v-if="feedback" type="success" show-icon :message="feedback" class="page-alert" />
+        <Spin :spinning="loading"><template v-if="display">
+                <ActivityOverviewHeader :activity="display" :average-pace="averagePace"/>
+                <Tabs v-model:active-key="selectedTab" class="activity-overview-tabs" :destroy-inactive-tab-pane="true">
+                    <template #rightExtra><div class="detail-tab-actions"><RouterLink to="/activities" class="studio-button">返回列表</RouterLink><Button v-if="display.editable" size="small" @click="editorOpen=true">编辑</Button><Button size="small" danger @click="deleteOpen=true">删除</Button></div></template>
+                    <Tabs.TabPane key="overview" tab="运动概览"><ActivityOverview :activity="display" :summary="summary" :average-pace="averagePace" :detail="detail" :route="route" :samples="samples" :loading="loading" :route-error="extraError"/></Tabs.TabPane>
+                    <Tabs.TabPane key="laps" tab="分圈详情"><section class="overview-tab-panel"><h2>设备原生分圈</h2><Table :columns="lapColumns" :data-source="detail?.laps??[]" size="small" :pagination="{pageSize:10,showSizeChanger:true}" :scroll="{x:Math.max(600,lapColumns.length*150)}"><template #emptyText><Empty :image="Empty.PRESENTED_IMAGE_SIMPLE" description="此记录尚未提供可用分圈数据"/></template></Table><p>未注明单位的分圈指标保留原始值，完整字段和导出可在“完整数据”查看。</p></section></Tabs.TabPane>
+                    <Tabs.TabPane key="pace" tab="配速分析"><ActivitySeriesChart title="配速变化趋势" metric="pace" :points="paceSeries.points" :source="paceSeries.source" :average="averagePace" :best="samples?.bestPaceSeconds"/></Tabs.TabPane>
+                    <Tabs.TabPane key="heart" tab="心率分析"><ActivitySeriesChart title="心率变化趋势" metric="heartRate" :points="heartSeries.points" :source="heartSeries.source" :average="display.averageHeartRate" :best="display.maxHeartRate??samples?.maxHeartRate"/></Tabs.TabPane>
+                    <Tabs.TabPane key="dynamics" tab="跑步动态"><section class="overview-tab-panel"><h2>跑姿指标</h2><Descriptions :column="{xs:1,sm:2}" size="small"><Descriptions.Item label="平均步频">{{display.averageCadence??'—'}} spm</Descriptions.Item><Descriptions.Item label="平均步幅">{{summary.averageStrideLengthM??'—'}} m</Descriptions.Item><Descriptions.Item label="平均功率">{{summary.averagePowerW??'—'}} W</Descriptions.Item></Descriptions><p>触地时间、垂直振幅、左右平衡等指标尚未提供时保持空缺。</p></section><ActivitySeriesChart title="FIT步频采样（原始rpm）" metric="cadence" :points="sampled" source="FIT原始采样"/></Tabs.TabPane>
+                    <Tabs.TabPane key="altitude" tab="海拔分析"><section class="overview-tab-panel"><Descriptions :column="2"><Descriptions.Item label="累计爬升">{{display.totalAscent??'—'}} m</Descriptions.Item><Descriptions.Item label="累计下降">{{summary.totalDescentM??'—'}} m</Descriptions.Item></Descriptions></section><ActivitySeriesChart title="海拔变化趋势" metric="altitude" :points="sampled" source="FIT原始采样"/></Tabs.TabPane>
+                    <Tabs.TabPane key="complete" tab="完整数据"><CorosDetailPanel v-if="display.providerCode==='COROS'" :activity-id="props.id" @updated="enriched"><template #summary><ActivitySummary :activity="display" :summary="summary" :average-pace="averagePace"/></template></CorosDetailPanel><ActivitySummary v-else :activity="display" :summary="summary" :average-pace="averagePace"/></Tabs.TabPane>
+                </Tabs>
+
+            </template>
+            <Empty v-else-if="!loading" :image="Empty.PRESENTED_IMAGE_SIMPLE" description="运动记录不存在或暂时无法读取" />
+        </Spin>
+        <ActivityEditor v-model:open="editorOpen" :activity="data" @saved="saved" />
+        <Modal v-model:open="deleteOpen" title="删除运动记录" ok-text="删除" cancel-text="取消" :confirm-loading="removing"
+            :ok-button-props="{ danger: true }" @ok="remove">
+            <p>确定删除此记录？此操作不会删除运动平台上的原始记录。</p>
+        </Modal>
+    </div>
+</template>
+<style scoped>
+.activity-detail-page{height:auto;min-height:calc(100dvh - 230px);display:block;min-width:0}.activity-detail-heading{gap:14px;margin-bottom:16px}.activity-detail-heading>div:first-child{min-width:0}.activity-detail-heading h1{font-size:21px;overflow-wrap:anywhere}.activity-detail-heading .page-actions{flex-shrink:0}.activity-detail-page :deep(>.ant-spin-nested-loading>.ant-spin-container){height:auto}.activity-overview-tabs{height:auto!important;display:block!important;margin-top:16px}.detail-tab-actions{display:flex;align-items:center;gap:8px;margin-left:12px;padding-right:64px}.detail-tab-actions .studio-button{font-size:12px;padding:5px 8px}.activity-overview-tabs :deep(>.ant-tabs-nav){background:var(--surface);border:1px solid var(--border);border-radius:12px;margin-bottom:16px;padding:8px 14px}.activity-overview-tabs :deep(.ant-tabs-tab){padding:10px 14px;margin-left:6px;font-size:13px;font-weight:600;border-radius:8px}.activity-overview-tabs :deep(.ant-tabs-tab-active){background:var(--accent,var(--blue));color:white}.activity-overview-tabs :deep(.ant-tabs-tab-active .ant-tabs-tab-btn){color:white!important;text-shadow:none}.activity-overview-tabs :deep(.ant-tabs-ink-bar){display:none}.activity-overview-tabs :deep(>.ant-tabs-content-holder){overflow:visible;flex:none}.activity-overview-tabs :deep(.coros-full-detail){height:auto!important;display:block!important}.overview-tab-panel{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:20px;margin-bottom:16px;min-width:0}.overview-tab-panel h2{font-size:16px;margin:0 0 16px}.overview-tab-panel p{font-size:12px;color:var(--muted);line-height:1.8;margin:15px 0 0}@media(max-width:600px){.activity-detail-heading{align-items:flex-start;flex-direction:column}.activity-detail-heading .page-actions{align-self:flex-end;flex-wrap:wrap}.activity-overview-tabs :deep(.ant-tabs-tab){padding:9px 11px}}
+</style>

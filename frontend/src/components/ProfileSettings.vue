@@ -1,0 +1,38 @@
+<script setup lang="ts">
+import {computed,reactive,ref,watch} from 'vue';
+import {Alert,Button,Form,Input,InputNumber,Modal} from 'ant-design-vue';
+import {profileApi,type UserProfile} from '../api/profile';
+import {errorMessage} from '../api/client';
+import defaultAvatar from '../assets/images/logo-mark.webp';
+const props=defineProps<{profile:UserProfile;prompt:boolean}>();
+const emit=defineEmits<{(event:'close'):void;(event:'saved',value:UserProfile):void}>();
+const form=reactive({nickname:'',avatar:null as string|null,age:null as number|null,weightKg:null as number|null,signature:''});
+const dirty=ref(false);const saving=ref(false);const uploading=ref(false);const error=ref('');const picker=ref<HTMLInputElement>();const avatarFailed=ref(false);const version=ref(props.profile.version);
+const edited=new Set<string>();
+watch(()=>props.profile,value=>{if(dirty.value)return;Object.assign(form,{nickname:value.nickname,avatar:value.avatar,age:value.age,weightKg:value.weightKg,signature:value.signature??''});version.value=value.version;},{immediate:true});
+watch(()=>form.avatar,()=>avatarFailed.value=false);
+const avatar=computed(()=>!avatarFailed.value&&form.avatar?form.avatar:defaultAvatar);
+const missing=computed(()=>props.profile.missingFields.map(key=>({nickname:'昵称',age:'年龄',weightKg:'体重'} as Record<string,string>)[key]??key).join('、'));
+function changed(field:string){dirty.value=true;edited.add(field);}
+async function chooseAvatar(event:Event){const file=(event.target as HTMLInputElement).files?.[0];if(!file)return;if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>3*1024*1024){error.value='请选择3MB以内的PNG、JPEG或WebP图片';return;}uploading.value=true;error.value='';const url=URL.createObjectURL(file);try{const image=new Image();image.src=url;await image.decode();const canvas=document.createElement('canvas');canvas.width=256;canvas.height=256;const context=canvas.getContext('2d');if(!context)throw new Error('当前浏览器无法处理图片');const side=Math.min(image.width,image.height);context.fillStyle='#ffffff';context.fillRect(0,0,256,256);context.drawImage(image,(image.width-side)/2,(image.height-side)/2,side,side,0,0,256,256);form.avatar=canvas.toDataURL('image/jpeg',.88);changed('avatar');}catch{error.value='图片无法读取，请重新选择';}finally{URL.revokeObjectURL(url);uploading.value=false;if(picker.value)picker.value.value='';}}
+async function save(){if(saving.value||uploading.value)return;saving.value=true;error.value='';try{const latest=await profileApi.get();version.value=latest.version;const value=await profileApi.save({nickname:edited.has('nickname')?(form.nickname.trim()||'跑虫'):latest.nickname,avatar:form.avatar,age:form.age,weightKg:form.weightKg,signature:form.signature.trim()||null,version:version.value,fields:[...new Set([...edited,'nickname'])]});emit('saved',value);}catch(cause){error.value=errorMessage(cause);}finally{saving.value=false;}}
+</script>
+<template>
+ <Modal :open="true" :title="prompt?'完善个人信息':'个人信息设置'" :width="560" :footer="null" :mask-closable="!saving" :closable="!saving" @cancel="emit('close')">
+  <div class="profile-settings">
+   <p class="profile-intro">让跑虫更了解你。已授权设备中的资料会自动补齐，手动修改会优先保留。</p>
+   <Alert v-if="prompt&&missing" type="info" show-icon :message="'还可以完善：'+missing+'。今天最多提醒一次，也可以稍后填写。'"/>
+   <Alert v-if="error" type="error" show-icon :message="error"/>
+   <Form :model="form" layout="vertical" @finish="save">
+    <div class="profile-avatar-editor"><img :src="avatar" alt="个人头像" referrerpolicy="no-referrer" @error="avatarFailed=true"/><div><strong>我的头像</strong><p>支持PNG、JPEG、WebP，最大3MB</p><div class="profile-avatar-actions"><Button :loading="uploading" :disabled="saving" @click="picker?.click()">更换头像</Button><Button :disabled="saving" @click="form.avatar=null;changed('avatar')">使用跑虫头像</Button></div></div><input ref="picker" type="file" accept="image/png,image/jpeg,image/webp" hidden @change="chooseAvatar"/></div>
+    <Form.Item label="昵称"><Input v-model:value="form.nickname" :maxlength="100" placeholder="跑虫" @update:value="changed('nickname')"/><small v-if="profile.sources.nickname==='COROS'" class="profile-source">已从高驰补齐</small></Form.Item>
+    <div class="profile-form-grid"><Form.Item label="年龄"><InputNumber :value="form.age??undefined" :min="1" :max="120" :precision="0" placeholder="请输入年龄" addon-after="岁" @update:value="value=>{form.age=typeof value==='number'?value:null;changed('age')}"/><small v-if="profile.sources.age==='COROS'" class="profile-source">已从高驰资料补齐</small></Form.Item><Form.Item label="体重"><InputNumber :value="form.weightKg??undefined" :min="20" :max="500" :precision="2" placeholder="请输入体重" addon-after="kg" @update:value="value=>{form.weightKg=typeof value==='number'?value:null;changed('weightKg')}"/><small v-if="profile.sources.weightKg==='COROS'" class="profile-source">已从高驰补齐</small></Form.Item></div>
+    <Form.Item label="个性签名"><Input v-model:value="form.signature" :maxlength="200" show-count placeholder="例如：保持热爱，跑好每一步。" @update:value="changed('signature')"/></Form.Item>
+    <div class="profile-footer"><Button :disabled="saving" @click="emit('close')">{{prompt?'暂时跳过':'取消'}}</Button><Button type="primary" html-type="submit" :loading="saving" :disabled="uploading">保存个人信息</Button></div>
+   </Form>
+  </div>
+ </Modal>
+</template>
+<style scoped>
+.profile-settings{display:flex;flex-direction:column;gap:14px;color:var(--text)}.profile-intro{margin:0;color:var(--muted);font-size:13px;line-height:1.8}.profile-avatar-editor{display:flex;align-items:center;gap:18px;padding:18px 0 22px}.profile-avatar-editor>img{width:78px;height:78px;border-radius:50%;object-fit:cover;background:white;border:1px solid var(--border)}.profile-avatar-editor strong{font-size:14px}.profile-avatar-editor p{font-size:12px;color:var(--muted);margin:5px 0 10px}.profile-avatar-actions{display:flex;flex-wrap:wrap;gap:8px}.profile-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.profile-form-grid :deep(.ant-input-number-group-wrapper){width:100%}.profile-source{display:block;margin-top:5px;color:var(--muted);font-size:12px}.profile-footer{display:flex;justify-content:flex-end;gap:10px;padding-top:6px}@media(max-width:520px){.profile-avatar-editor{gap:12px}.profile-avatar-editor>img{width:64px;height:64px}.profile-form-grid{grid-template-columns:1fr;gap:0}}
+</style>

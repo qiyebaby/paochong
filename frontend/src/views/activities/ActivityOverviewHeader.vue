@@ -1,0 +1,56 @@
+<script setup lang="ts">
+import {computed} from 'vue';
+import type {Activity} from '../../types/activity';
+import {useAuthStore} from '../../stores/auth';
+import {recordTraining} from './training';
+import femaleRunner from '../../assets/images/runner-female.webp';
+import maleRunner from '../../assets/images/runner-male.webp';
+import {distance,duration,pace,sport} from './format';
+const props=defineProps<{activity:Activity;averagePace:number|null|undefined}>();
+const auth=useAuthStore();
+const runner=computed(()=>auth.gender==='FEMALE'?femaleRunner:maleRunner);
+const runnerEdge=computed(()=>auth.gender==='FEMALE'?'#fdfdfd':'#fefefe');
+const started=computed(()=>{const value=new Date(props.activity.startTime);return value.toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'})+' '+value.toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});});
+const source=computed(()=>sport(props.activity.sportType)+' · '+(props.activity.providerCode==='COROS'?'COROS 高驰':props.activity.sourceLabel));
+const training=computed(()=>props.activity.trainingLabel?props.activity.trainingLabel+(props.activity.trainingLabelEn?' '+props.activity.trainingLabelEn:''):props.activity.providerCode==='COROS'?undefined:recordTraining(props.activity)?.label);
+const elapsed=computed(()=>duration(props.activity.durationS).replace(/^00:/,''));
+</script>
+<template>
+ <section class="overview-hero" :style="{'--hero-edge':runnerEdge}" aria-label="本次运动核心指标">
+  <div class="hero-art" :style="{backgroundImage:'url('+runner+')'}" aria-hidden="true"/>
+  <div class="hero-content">
+   <header class="hero-meta"><time :datetime="activity.startTime">{{started}}</time><span class="hero-source" :title="source">{{source}}</span><span v-if="training" class="hero-training" :title="training">{{training}}</span></header>
+   <div class="hero-main">
+    <div class="hero-primary"><div class="hero-metric"><span>运动距离</span><strong>{{distance(activity.distanceM)}}<small>km</small></strong></div><div class="hero-metric"><span>总用时</span><strong>{{elapsed}}</strong></div><div class="hero-metric"><span>平均配速</span><strong>{{pace(averagePace).replace('/km','')}}<small v-if="averagePace!=null">/km</small></strong></div></div>
+    <div class="hero-secondary"><div v-if="activity.averageHeartRate!=null"><span>平均心率</span><b>{{activity.averageHeartRate}} <small>bpm</small></b></div><div v-if="activity.averageCadence!=null"><span>平均步频</span><b>{{activity.averageCadence}} <small>spm</small></b></div><div v-if="activity.totalAscent!=null"><span>累计爬升</span><b>{{activity.totalAscent}} <small>m</small></b></div><div v-if="activity.calories!=null"><span>卡路里</span><b>{{activity.calories}} <small>kcal</small></b></div></div>
+   </div>
+  </div>
+ </section>
+</template>
+<style scoped>
+.overview-hero{--hero-art-space:clamp(100px,calc(100cqw - 800px),340px);--hero-muted:#60796b;--hero-ink:#143b2b;--hero-line:#abcdbb;container-type:inline-size;position:relative;height:156px;min-height:150px;max-height:160px;overflow:hidden;border-radius:16px;background:var(--hero-edge,#fefefe);color:var(--hero-ink);min-width:0}
+.hero-art{position:absolute;inset:0 auto 0 0;width:min(610px,100%);background-repeat:no-repeat;background-size:auto 100%;background-position:left center;mask-image:linear-gradient(to right,black 55%,transparent 100%);-webkit-mask-image:linear-gradient(to right,black 55%,transparent 100%);pointer-events:none}
+.hero-content{position:relative;z-index:1;height:100%;width:calc(100% - var(--hero-art-space));margin-left:var(--hero-art-space);padding:15px 40px 15px 0;display:flex;flex-direction:column;justify-content:center;gap:12px;min-width:0}
+.hero-meta{display:flex;align-items:center;gap:12px;min-width:0;line-height:20px;white-space:nowrap}
+.hero-meta time{flex-shrink:0;font-size:12px;color:var(--hero-muted);font-variant-numeric:tabular-nums}
+.hero-source{font-size:11px;color:var(--hero-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex-shrink:1}
+.hero-training{flex-shrink:0;max-width:170px;padding:2px 8px;border:1px solid #8bc5a5;border-radius:6px;background:#f0fbf4;color:#26714b;font-size:11px;line-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hero-main{display:flex;align-items:center;gap:0;min-width:0}
+.hero-primary{display:flex;align-items:baseline;flex:1;min-width:0}
+.hero-metric{display:flex;flex-direction:column;gap:4px;min-width:0}
+.hero-metric+.hero-metric{margin-left:30px;padding-left:30px;border-left:1px solid var(--hero-line)}
+.hero-metric:nth-child(2){min-width:156px}
+.hero-metric>span{font-size:12px;line-height:16px;color:var(--hero-muted)}
+.hero-metric strong{font-size:clamp(36px,3.3cqw,42px);line-height:1.18;letter-spacing:-.8px;white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:700}
+.hero-metric strong small{font-size:12px;font-weight:500;letter-spacing:0;margin-left:4px}
+.hero-secondary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 26px;width:204px;flex-shrink:0;margin-left:30px;padding-left:30px;border-left:1px solid var(--hero-line);min-width:0}
+.hero-secondary>div{display:flex;flex-direction:column;gap:3px;min-width:0}
+.hero-secondary>div:last-child:nth-child(odd){grid-column:1/-1}
+.hero-secondary span{font-size:11px;line-height:14px;color:var(--hero-muted);white-space:nowrap}
+.hero-secondary b{font-size:16px;line-height:19px;font-weight:650;white-space:nowrap}
+.hero-secondary small{font-size:10px;font-weight:400;color:var(--hero-muted)}
+@container (max-width:900px){.hero-art{display:none}.hero-content{width:100%;margin-left:0;padding:15px 24px}}
+@container (max-width:700px){.hero-content{padding:16px 20px}.hero-metric+.hero-metric{margin-left:12px;padding-left:12px}.hero-metric:nth-child(2){min-width:132px}.hero-secondary{width:190px;margin-left:18px;padding-left:18px;gap:12px 18px}.hero-secondary b{font-size:14px}}
+@container (max-width:620px){.hero-content{padding:10px 14px;gap:8px}.hero-meta{gap:8px}.hero-meta time{font-size:11px}.hero-source{font-size:10px}.hero-training{max-width:125px;padding:1px 5px;font-size:10px}.hero-main{flex-direction:column;align-items:flex-start;gap:6px}.hero-primary{flex:0 0 auto}.hero-metric strong{font-size:32px}.hero-metric>span{font-size:10px;line-height:12px}.hero-metric{gap:2px}.hero-metric+.hero-metric{margin-left:8px;padding-left:8px}.hero-metric:nth-child(2){min-width:0}.hero-secondary{width:100%;margin-left:0;padding-left:0;border-left:0;gap:4px 14px}.hero-secondary>div{flex-direction:row;align-items:baseline;gap:6px}.hero-secondary span{font-size:10px}.hero-secondary b{font-size:12px;line-height:16px}.hero-secondary small{font-size:9px}}
+@container (max-width:380px){.hero-metric strong{font-size:28px}.hero-metric+.hero-metric{margin-left:6px;padding-left:6px}.hero-training{max-width:102px}}
+</style>

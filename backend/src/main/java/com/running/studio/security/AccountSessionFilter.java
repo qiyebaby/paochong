@@ -1,0 +1,6 @@
+package com.running.studio.security;
+import jakarta.servlet.*;import jakarta.servlet.http.*;import java.io.IOException;import org.springframework.web.filter.OncePerRequestFilter;import org.springframework.security.core.context.SecurityContextHolder;import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+public class AccountSessionFilter extends OncePerRequestFilter{
+ private final LocalAccountService accounts;public AccountSessionFilter(LocalAccountService accounts){this.accounts=accounts;}
+ protected void doFilterInternal(HttpServletRequest request,HttpServletResponse response,FilterChain chain)throws ServletException,IOException{var auth=SecurityContextHolder.getContext().getAuthentication();if(auth!=null&&auth.getPrincipal() instanceof StudioPrincipal principal){var user=accounts.byId(principal.getId());if(user==null||!Boolean.TRUE.equals(user.getEnabled())||user.getAuthVersion()!=principal.getAuthVersion()){SecurityContextHolder.clearContext();var session=request.getSession(false);if(session!=null)session.invalidate();}else{var fresh=accounts.principal(user);SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(fresh,null,fresh.getAuthorities()));}}chain.doFilter(request,response);}
+}
