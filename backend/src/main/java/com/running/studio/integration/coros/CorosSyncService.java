@@ -44,7 +44,8 @@ public class CorosSyncService {
     private ObjectNode plan(CorosSyncRepository.State state,LocalDate start,LocalDate end,String mode,List<String> retry){
         ObjectNode data=state.data().deepCopy();LocalDate cutoff=mode.equals("HISTORY")||mode.equals("MANUAL_HISTORY")?start:historyStart(state.historyDays());List<String> failed=dates(state.data().path("failedDates"));
         if(!mode.equals("MANUAL"))failed=failed.stream().filter(day->!LocalDate.parse(day).isBefore(cutoff)&&!LocalDate.parse(day).isAfter(end)).toList();
-        int batch=java.time.temporal.ChronoUnit.DAYS.between(start,end)>=90?30:1;
+        // 批量同步：统一按30天窗口拉取（单次limit最高100条），窗口截断/不完整时由splitWindow自动拆天重试，不逐日逐条请求
+        int batch=30;
         LinkedHashSet<String> queue=new LinkedHashSet<>();for(LocalDate last=end;!last.isBefore(start);){LocalDate first=last.minusDays(batch-1);if(first.isBefore(start))first=start;queue.add(first.toString());last=first.minusDays(1);}
         data.put("batchDays",batch);data.remove("dailyDates");
         for(String day:retry)if(!LocalDate.parse(day).isBefore(cutoff)&&!LocalDate.parse(day).isAfter(end))queue.add(day);
