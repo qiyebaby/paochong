@@ -143,7 +143,7 @@ public class GarminService {
     }
 
     /** 一次性拉近 3 年活动去重入库；新/恢复活动下载 FIT 补轨迹采样，单条失败不拖整批。 */
-    public Map<String, Object> sync(Long user, Long deviceId, com.running.studio.integration.SyncScope scope) {
+    public Map<String, Object> sync(Long user, Long deviceId) {
         requireGarmin(user, deviceId);
         var device = devices.owned(user, deviceId, false);
         var log = new ProviderSyncLog();
@@ -160,13 +160,13 @@ public class GarminService {
             String[] credential = loadCredential(user, deviceId);
             String region = credential[1];
             String end = LocalDate.now().toString();
-            String start = LocalDate.now().minusDays(scope==null?1095:scope.daysOr(1095)).toString();
+            String start = LocalDate.now().minusYears(3).toString();
             java.util.List<JsonNode> rows;
             try {
-                rows = client.searchActivities(region, token(user, deviceId, credential, false), start, end, scope==null?5000:scope.limitOr(5000));
+                rows = client.searchActivities(region, token(user, deviceId, credential, false), start, end, 5000);
             } catch (GarminClient.AuthFailed e) {
                 // token 可能提前失效，强制换新重试一次
-                rows = client.searchActivities(region, token(user, deviceId, credential, true), start, end, scope==null?5000:scope.limitOr(5000));
+                rows = client.searchActivities(region, token(user, deviceId, credential, true), start, end, 5000);
             }
             int received = 0, created = 0, existing = 0, fitOk = 0, fitFail = 0;
             String token = token(user, deviceId, credential, false);

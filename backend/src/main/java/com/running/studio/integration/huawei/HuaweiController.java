@@ -29,7 +29,7 @@ public class HuaweiController {
     }
 
     @PostMapping("/api/devices/{id}/huawei/sync")
-    public ApiResponse<Map<String, Object>> sync(Authentication auth, @PathVariable Long id, @RequestBody(required=false) com.running.studio.integration.SyncScope scope) {
-        return ApiResponse.success(service.sync(CurrentUser.id(auth), id, scope));
+    public ApiResponse<Map<String, Object>> sync(Authentication auth, @PathVariable Long id) {
+        return ApiResponse.success(service.sync(CurrentUser.id(auth), id));
     }
 }
