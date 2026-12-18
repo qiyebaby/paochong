@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import {computed,onMounted,reactive,ref,watch} from 'vue';
-import {Alert,Button,Descriptions,Drawer,Empty,Form,Input,Modal,Select,Switch,Table,Tabs} from 'ant-design-vue';
+import {Alert,Button,Descriptions,Drawer,Empty,Form,Input,Modal,Select,Switch,Table,Tabs,message} from 'ant-design-vue';
 import StudioIcon from '../../components/StudioIcon.vue';
 import SourceBrand from '../../components/SourceBrand.vue';
 import CorosConnection from './CorosConnection.vue';
+import GarminConnection from './GarminConnection.vue';
 import {deviceApi} from '../../api/devices';
 import {adminApi} from '../../api/admin';import type {PlatformPolicy} from '../../api/admin';
 const policies=ref<PlatformPolicy[]>([]);
@@ -15,14 +16,15 @@ const editorOpen=ref(false);const editing=ref<DeviceConfig>();const saving=ref(f
 const showLogs=ref(false);const toggling=ref('');const activeDevice=computed(()=>data.value?.records.find(item=>item.enabled));
 const detailOpen=ref(false);const detail=ref<DeviceConfig>();const authorization=ref<Authorization>();const detailLogs=ref<LogPage>();const detailLoading=ref(false);const deleting=ref<DeviceConfig>();const deleteLoading=ref(false);const checking=ref('');
 const UNOPENED=new Set(['FIT_FILE','LOCAL_IMPORT']);
-const providerMeta:Record<string,{namePlaceholder:string;modelPlaceholder:string;hint:string;savedHint:string}>={COROS:{namePlaceholder:'例如：我的高驰手表',modelPlaceholder:'例如：COROS PACE 4（可选）',hint:'保存后，点击卡片上的「高驰连接 / 自动同步」完成授权，即可自动同步运动记录。',savedHint:'下一步：点击卡片上的「高驰连接 / 自动同步」完成授权。'},GARMIN:{namePlaceholder:'例如：我的佳明手表',modelPlaceholder:'例如：Garmin Forerunner 965（可选）',hint:'佳明连接即将开放，现在可以先保存，开放后在卡片上完成授权。',savedHint:'佳明连接即将开放，开放后可在卡片上完成授权。'},FIT_FILE:{namePlaceholder:'例如：我的 FIT 文件',modelPlaceholder:'',hint:'FIT 文件导入即将开放，开放后可在这里上传文件导入。',savedHint:''},LOCAL_IMPORT:{namePlaceholder:'例如：本地导入',modelPlaceholder:'',hint:'本地导入即将开放，开放后可在这里选择文件导入。',savedHint:''}};
+const providerMeta:Record<string,{namePlaceholder:string;modelPlaceholder:string;hint:string;savedHint:string}>={COROS:{namePlaceholder:'例如：我的高驰手表',modelPlaceholder:'例如：COROS PACE 4（可选）',hint:'保存后，点击卡片上的「高驰连接 / 自动同步」完成授权，即可自动同步运动记录。',savedHint:'下一步：点击卡片上的「高驰连接 / 自动同步」完成授权。'},GARMIN:{namePlaceholder:'例如：我的佳明手表',modelPlaceholder:'例如：Garmin Forerunner 965（可选）',hint:'保存后，点击卡片上的「佳明连接」，按提示创建佳明 Personal API 密钥并粘贴测试。',savedHint:'下一步：点击卡片上的「佳明连接」完成连接。'},FIT_FILE:{namePlaceholder:'例如：我的 FIT 文件',modelPlaceholder:'',hint:'FIT 文件导入即将开放，开放后可在这里上传文件导入。',savedHint:''},LOCAL_IMPORT:{namePlaceholder:'例如：本地导入',modelPlaceholder:'',hint:'本地导入即将开放，开放后可在这里选择文件导入。',savedHint:''}};
 const meta=computed(()=>providerMeta[form.providerCode]??providerMeta.COROS!);
 const showModel=computed(()=>form.providerCode==='COROS'||form.providerCode==='GARMIN');
 const providerOptions=computed(()=>providers.value.map(value=>({value:value.code,label:UNOPENED.has(value.code)?value.name+'（即将开放）':value.name,disabled:UNOPENED.has(value.code)||policies.value.some(item=>item.code===value.code&&!item.enabled)})));
 const sortedRecords=computed(()=>[...(data.value?.records??[])].sort((a,b)=>Number(b.enabled)-Number(a.enabled)||b.updatedAt.localeCompare(a.updatedAt)));
 const switchWarning=computed(()=>form.enabled&&activeDevice.value&&activeDevice.value.id!==editing.value?.id?activeDevice.value:undefined);
 watch(()=>[form.displayName,form.providerCode,form.enabled],()=>{formError.value='';});
-const corosDevice=ref<DeviceConfig>();
+watch(feedback,(value)=>{if(value){if(feedbackType.value==='warning')message.warning(value,5);else message.success(value,4);feedback.value='';}});
+const corosDevice=ref<DeviceConfig>();const garminDevice=ref<DeviceConfig>();
 const columns=[{title:'设备 / 数据来源',key:'name',width:220},{title:'连接状态',key:'connection',width:100},{title:'授权状态',key:'authorization',width:100},{title:'最近成功同步 / 入库',key:'sync',width:165},{title:'启用状态',key:'enabled',width:95},{title:'操作',key:'actions',width:290}];
 const logColumns=[{title:'检查 / 请求时间',key:'time',width:165},{title:'设备配置',key:'device',width:180},{title:'来源',dataIndex:'providerCode',key:'provider',width:110},{title:'操作类型',key:'operation',width:120},{title:'结果',key:'status',width:100},{title:'说明',dataIndex:'errorMessage',key:'message',width:300},{title:'处理条数',key:'count',width:100}];
 function date(value:string|null|undefined){return value?new Date(value).toLocaleString('zh-CN',{hour12:false}):'—';}
@@ -51,7 +53,7 @@ onMounted(async()=>{try{policies.value=await adminApi.userPlatforms();providers.
 </script>
 <template>
   <div class="page-heading"><div><h1>数据来源</h1><p>同时只能启用一个来源，启用新的会自动关闭当前来源。</p></div><div class="page-actions"><button class="studio-button" type="button" @click="refresh"><StudioIcon name="refresh"/>刷新</button><Button type="primary" id="add-device" @click="openEditor()">添加数据来源</Button></div></div>
-  <Alert v-if="error" type="error" show-icon :message="error" class="page-alert"/><Alert v-if="feedback" :type="feedbackType" show-icon :message="feedback" closable class="page-alert" @close="feedback=''"/>
+  <Alert v-if="error" type="error" show-icon :message="error" class="page-alert"/>
   <div class="notice"><StudioIcon name="info"/><span v-if="activeDevice">当前数据来源：<b>{{activeDevice.displayName}}</b>，运动记录将自动同步。</span><span v-else>尚未启用任何数据来源，开启一个来源后运动记录将自动同步。</span></div>
   <Empty v-if="!loading&&!data?.records.length" :image="Empty.PRESENTED_IMAGE_SIMPLE" :description="error?'数据来源暂时不可用':'还没有数据来源，点击右上角添加'"/>
   <article v-for="record in sortedRecords" :key="record.id" class="panel source-card" :class="{active:record.enabled}">
@@ -59,15 +61,15 @@ onMounted(async()=>{try{policies.value=await adminApi.userPlatforms();providers.
     <div class="source-info">
       <div class="source-name">{{record.displayName}}<span v-if="record.enabled" class="tag success">当前来源</span></div>
       <div class="source-meta">{{record.providerName}}{{record.deviceModel?` · ${record.deviceModel}`:''}}<br/>连接 <b>{{connectionLabel(record.connectionStatus)}}</b> · 授权 <b>{{authLabel(record.authorizationStatus)}}</b> · 最近同步 <b>{{date(record.lastSuccessfulSyncAt)}}</b></div>
-      <div class="source-ops">
+    </div>
+    <div class="source-ops">
         <button v-if="record.providerCode==='COROS'" type="button" @click="corosDevice=record">高驰连接 / 自动同步</button>
-        <button v-else-if="record.providerCode==='GARMIN'" type="button" disabled title="佳明连接即将开放，开放后可在这里完成授权">佳明连接（即将开放）</button>
+        <button v-else-if="record.providerCode==='GARMIN'" type="button" @click="garminDevice=record">佳明连接</button>
         <button v-else type="button" disabled title="文件导入即将开放">文件导入（即将开放）</button>
         <button type="button" :disabled="!!checking" @click="check(record)">{{checking===record.id?'检查中':'检查能否同步'}}</button>
         <button type="button" @click="showDetail(record)">详情</button>
         <button type="button" @click="openEditor(record)">编辑</button>
         <button class="danger" type="button" @click="deleting=record">删除</button>
-      </div>
     </div>
     <div class="source-switch"><Switch :checked="record.enabled" :loading="toggling===record.id" :disabled="!!toggling" @change="(checked)=>toggleEnabled(record,checked===true)"/><small>{{record.enabled?'已启用':'未启用'}}</small></div>
   </article>
@@ -79,11 +81,12 @@ onMounted(async()=>{try{policies.value=await adminApi.userPlatforms();providers.
   <Drawer v-model:open="editorOpen" class="device-drawer" :title="editing?'编辑数据来源':'添加数据来源'" :width="440" :closable="true" :mask-closable="!saving"><Alert v-if="formError" type="error" show-icon :message="formError" class="page-alert"/><Form :model="form" layout="vertical" @finish="save"><Form.Item name="providerCode" label="数据来源" required><Select v-model:value="form.providerCode" :options="providerOptions" :disabled="!!editing"/></Form.Item><p v-if="editing" class="form-note">来源不能更换，如需换平台请添加新的数据来源。</p><Form.Item name="displayName" label="名称" :rules="[{required:true,whitespace:true,message:'请输入名称'}]"><Input v-model:value="form.displayName" :maxlength="100" show-count :placeholder="meta.namePlaceholder"/></Form.Item><Form.Item v-if="showModel" name="deviceModel" label="设备型号（可选）"><Input v-model:value="form.deviceModel" :maxlength="120" :placeholder="meta.modelPlaceholder"/></Form.Item><Form.Item name="notes" label="备注（可选）"><Input.TextArea v-model:value="form.notes" :maxlength="500" show-count :rows="2" placeholder="可选"/></Form.Item><Form.Item name="enabled" label="启用此来源"><Switch v-model:checked="form.enabled"/><span class="switch-hint">同时只能启用一个来源</span></Form.Item><Alert v-if="switchWarning" type="warning" show-icon class="page-alert" :message="`保存后将启用此来源，并自动关闭当前来源“${switchWarning.displayName}”，它将停止自动同步。`"/><div class="form-note">{{meta.hint}}</div><div class="drawer-actions"><Button @click="editorOpen=false" :disabled="saving">取消</Button><Button type="primary" html-type="submit" id="save-device" :loading="saving">保存</Button></div></Form></Drawer>
   <Drawer v-model:open="detailOpen" class="device-drawer" title="数据来源详情" :width="520" :closable="true"><div v-if="detailLoading" class="form-note">正在读取…</div><template v-else-if="detail"><Descriptions :column="1" bordered size="small"><Descriptions.Item label="名称">{{detail.displayName}}</Descriptions.Item><Descriptions.Item label="来源">{{detail.providerName}}</Descriptions.Item><Descriptions.Item label="型号">{{detail.deviceModel??'未填写'}}</Descriptions.Item><Descriptions.Item label="备注"><span class="device-notes">{{detail.notes??'未填写'}}</span></Descriptions.Item><Descriptions.Item label="连接状态">{{connectionLabel(detail.connectionStatus)}}</Descriptions.Item><Descriptions.Item label="授权状态">{{authLabel(authorization?.status??detail.authorizationStatus)}}</Descriptions.Item><Descriptions.Item label="授权信息">{{authorization?.hasCredentials?'已保存授权，可自动同步':'尚未授权'}}</Descriptions.Item><Descriptions.Item label="最近成功同步 / 入库">{{date(detail.lastSuccessfulSyncAt)}}</Descriptions.Item><Descriptions.Item label="最近检查">{{date(detail.lastCheckAt)}}</Descriptions.Item><Descriptions.Item label="最近更新">{{date(detail.updatedAt)}}</Descriptions.Item></Descriptions><h3 class="detail-heading">最近检查与同步</h3><Empty v-if="!detailLogs?.records.length" :image="Empty.PRESENTED_IMAGE_SIMPLE" description="尚无操作记录"/><div v-for="item in detailLogs?.records" :key="item.id" class="detail-log"><div><span class="tag" :class="item.status===`SUCCEEDED`?`success`:`warn`">{{syncStatus(item.status,item.operationKind)}}</span><span>{{operation(item.operationKind)}} · {{date(item.startedAt)}}</span></div><p>{{item.errorMessage}}</p></div></template></Drawer>
   <Drawer :open="!!corosDevice" class="device-drawer" title="高驰连接与自动同步" :width="760" :closable="true" @close="corosDevice=undefined"><CorosConnection v-if="corosDevice" :key="corosDevice.id" :device="corosDevice" @updated="refreshCoros"/></Drawer>
+  <Drawer :open="!!garminDevice" class="device-drawer" title="佳明连接" :width="640" :closable="true" @close="garminDevice=undefined"><GarminConnection v-if="garminDevice" :device="garminDevice"/></Drawer>
   <Modal :open="!!deleting" title="删除数据来源" :confirm-loading="deleteLoading" ok-text="删除" cancel-text="取消" :ok-button-props="{danger:true}" @ok="remove" @cancel="deleting=undefined"><p>确定删除“{{deleting?.displayName}}”（{{deleting?.providerName}}）吗？同步记录会保留，已同步的运动记录不受影响。</p></Modal>
 </template>
 
 <style scoped>
-.source-card{display:flex;gap:16px;align-items:center;padding:16px 20px;margin-bottom:12px}
+.source-card{display:flex;gap:16px;align-items:center;padding:14px 20px;margin-bottom:10px}
 .source-card.active{border-color:var(--blue)}
 .source-icon{width:64px;height:48px;border-radius:12px;background:var(--blue-soft);color:var(--blue);display:grid;place-items:center;flex-shrink:0}.source-icon.garmin{background:#e8f0fe}.source-icon.fit_file,.source-icon.local_import{background:var(--soft)}
 .source-icon svg{width:28px;height:28px}
@@ -91,7 +94,7 @@ onMounted(async()=>{try{policies.value=await adminApi.userPlatforms();providers.
 .source-name{font-size:17px;font-weight:650;display:flex;align-items:center;gap:10px}
 .source-meta{font-size:13px;color:var(--muted);margin-top:4px;line-height:1.55}
 .source-meta b{color:var(--text);font-weight:600}
-.source-ops{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.source-ops{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-left:auto;flex-shrink:1}
 .source-ops button{padding:5px 12px;border-radius:9px;font-size:13px;border:1px solid var(--border);background:var(--surface);color:var(--text);cursor:pointer}
 .source-ops button:hover{border-color:var(--blue)}
 .source-ops button:disabled{opacity:.55;cursor:not-allowed}
