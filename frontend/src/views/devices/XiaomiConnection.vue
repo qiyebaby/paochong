@@ -3,6 +3,8 @@ import {onBeforeUnmount,onMounted,ref} from 'vue';
 import {Alert,Button,QRCode,message} from 'ant-design-vue';
 import {send,get,errorMessage} from '../../api/client';
 import type {DeviceConfig} from '../../types/device';
+import ProviderDataTools from './ProviderDataTools.vue';
+const syncScope=ref<{limit?:number;days?:number}>({});
 const props=defineProps<{device:DeviceConfig}>();
 const emit=defineEmits<{(e:'updated'):void}>();
 const status=ref<{authorizationStatus:string;accountLabel:string;hasCredentials:boolean}>();
@@ -36,7 +38,7 @@ async function sync(){
   if(syncing.value)return;
   syncing.value=true;result.value=undefined;
   try{
-    const data=await send<{message:string}>('POST','/devices/'+props.device.id+'/xiaomi/sync',{}, {timeout:180000});
+    const data=await send<{message:string}>('POST','/devices/'+props.device.id+'/xiaomi/sync',syncScope.value, {timeout:180000});
     result.value={ok:true,message:data.message};message.success(data.message);
     await loadStatus();emit('updated');
   }catch(cause){result.value={ok:false,message:errorMessage(cause)};await loadStatus();}
@@ -62,7 +64,7 @@ onBeforeUnmount(stopPoll);
     </div>
     <div class="xiaomi-controls">
       <Button :loading="busy" @click="startQr">{{status?.hasCredentials?'重新扫码连接':'扫码连接小米账号'}}</Button>
-      <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials" @click="sync">同步运动记录</Button>
+      <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials" @click="sync">同步运动记录</Button><ProviderDataTools :device="device" show-scope @scope="(v:any)=>syncScope=v" @updated="emit('updated')"/>
     </div>
     <p class="form-note">同步会一次性拉取近 3 年运动记录并去重入库，之后每次点击增量补齐。详情采样与 GPS 轨迹暂未接入，先同步距离、时长、心率、卡路里等概要数据。</p>
   </div>

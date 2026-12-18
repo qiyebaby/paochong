@@ -102,7 +102,8 @@ public class GarminClient {
             try {
                 JsonNode root = json.readTree(resp.body());
                 JsonNode list = root.isArray() ? root : root.path("activities");
-                if (!list.isArray() || list.isEmpty()) break;
+                if (!list.isArray()) throw new ApiException(502, "佳明活动列表格式异常");
+                if (list.isEmpty()) break;
                 list.forEach(all::add);
                 if (list.size() < pageSize) break;
             } catch (ApiException e) { throw e; }

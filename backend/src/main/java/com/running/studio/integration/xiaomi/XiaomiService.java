@@ -168,7 +168,7 @@ public class XiaomiService {
      * 一次性拉取历史（近 3 年，按 180 天分窗）并去重入库；已存在记录只补空字段，
      * 软删除记录重新同步时恢复。401 先用 passToken 续期重试一次，仍失败提示重新扫码。
      */
-    public Map<String, Object> sync(Long user, Long deviceId) {
+    public Map<String, Object> sync(Long user, Long deviceId, com.running.studio.integration.SyncScope scope) {
         requireXiaomi(user, deviceId);
         var device = devices.owned(user, deviceId, false);
         var log = new ProviderSyncLog();
@@ -184,11 +184,12 @@ public class XiaomiService {
         try {
             var session = loadSession(user, deviceId);
             long end = Instant.now().getEpochSecond();
-            long start = end - 3L * 365 * 24 * 3600;
+            long start = end - (long)(scope==null?1095:scope.daysOr(1095)) * 24 * 3600;
             int received = 0, created = 0, existing = 0;
             boolean renewed = false;
-            for (long windowStart = start; windowStart < end; windowStart += 180L * 24 * 3600) {
-                long windowEnd = Math.min(end, windowStart + 180L * 24 * 3600);
+            for (long windowEnd = end; windowEnd > start; windowEnd -= 180L * 24 * 3600) {
+                long windowStart = Math.max(start, windowEnd - 180L * 24 * 3600);
+                if (scope != null && scope.hasLimit() && received >= scope.limit()) break;
                 java.util.List<JsonNode> rows;
                 try {
                     rows = client.fetchSportRecords(session, windowStart, windowEnd);
@@ -200,6 +201,7 @@ public class XiaomiService {
                     rows = client.fetchSportRecords(session, windowStart, windowEnd);
                 }
                 for (var row : rows) {
+                    if (scope != null && scope.hasLimit() && received >= scope.limit()) break;
                     received++;
                     int r = upsert(user, deviceId, row);
                     if (r > 0) created++; else if (r == 0) existing++;

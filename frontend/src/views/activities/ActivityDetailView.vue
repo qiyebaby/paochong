@@ -7,6 +7,7 @@ import { errorMessage } from '../../api/client';
 import { useTabsStore } from '../../stores/tabs';
 import type { Activity } from '../../types/activity';
 import {corosDetailApi,type CorosDetail,type CorosSummary} from '../../api/coros-detail';
+import {garminDetailApi} from '../../api/garmin-detail';
 import {get} from '../../api/client';
 import type {ActivityRoute} from '../../api/activity-route';
 import ActivityOverviewHeader from './ActivityOverviewHeader.vue';
@@ -25,7 +26,29 @@ const detail=ref<CorosDetail>();const route=ref<ActivityRoute>();const samples=r
 const sampled=computed(()=>fitSeries(samples.value)),laps=computed(()=>lapSeries(detail.value));const paceSeries=computed(()=>seriesFor('pace',sampled.value,laps.value)),heartSeries=computed(()=>seriesFor('heartRate',sampled.value,laps.value));
 const display = computed(() => data.value ? { ...data.value, ...summary.value } : undefined);
 const averagePace = computed(() => { if (summary.value.deviceAveragePaceSeconds != null) return summary.value.deviceAveragePaceSeconds; const row = display.value; if (!row || !['OUTDOOR_RUN', 'INDOOR_RUN', 'TRAIL_RUN'].includes(row.sportType) || row.distanceM == null || row.distanceM <= 0) return null; const seconds = row.movingDurationS ?? row.durationS; return seconds != null && seconds > 0 ? seconds * 1000 / row.distanceM : null; });
-async function load(quiet=false){const id=props.id;const generation=++request;if(!quiet)loading.value=true;error.value='';try{const result=await activityApi.detail(id);if(generation!==request||id!==props.id)return;if(result.id!==id)throw new Error('运动记录编号不匹配，请重新打开详情');data.value=result;tabs.rename('/activities/'+id,activityTabTitle(result.sportType,result.startTime));if(result.providerCode==='COROS'){const values=await Promise.allSettled([corosDetailApi.get(id),get<ActivityRoute>('/activities/'+id+'/route'),get<ActivitySamples>('/activities/'+id+'/samples')]);if(generation!==request||id!==props.id)return;const messages:string[]=[];if(values[0].status==='fulfilled'){detail.value=values[0].value;summary.value=values[0].value.summary??{};}else messages.push('运动详情：'+errorMessage(values[0].reason));if(values[1].status==='fulfilled')route.value=values[1].value;else messages.push('GPS轨迹：'+errorMessage(values[1].reason));if(values[2].status==='fulfilled')samples.value=values[2].value;else messages.push('FIT采样：'+errorMessage(values[2].reason));extraError.value=messages.join('；');}else{detail.value=undefined;summary.value={};route.value=undefined;samples.value=undefined;extraError.value='';}}catch(cause){if(generation===request){error.value=errorMessage(cause);if(!quiet)data.value=undefined;}}finally{if(generation===request)loading.value=false;}}
+async function load(quiet=false){
+    const id=props.id;const generation=++request;if(!quiet)loading.value=true;error.value='';
+    try{
+        const result=await activityApi.detail(id);
+        if(generation!==request||id!==props.id)return;
+        if(result.id!==id)throw new Error('运动记录编号不匹配，请重新打开详情');
+        data.value=result;tabs.rename('/activities/'+id,activityTabTitle(result.sportType,result.startTime));
+        if(result.providerCode==='COROS'||result.providerCode==='GARMIN'){
+            const provider=result.providerCode==='GARMIN'?garminDetailApi:corosDetailApi;
+            const values=await Promise.allSettled([provider.get(id),get<ActivityRoute>('/activities/'+id+'/route'),get<ActivitySamples>('/activities/'+id+'/samples')]);
+            if(generation!==request||id!==props.id)return;
+            const messages:string[]=[];
+            if(values[0].status==='fulfilled'){detail.value=values[0].value;summary.value=values[0].value.summary??{};}
+            else{detail.value=undefined;summary.value={};messages.push('运动详情：'+errorMessage(values[0].reason));}
+            if(values[1].status==='fulfilled')route.value=values[1].value;
+            else{route.value=undefined;messages.push('GPS轨迹：'+errorMessage(values[1].reason));}
+            if(values[2].status==='fulfilled')samples.value=values[2].value;
+            else{samples.value=undefined;messages.push('FIT采样：'+errorMessage(values[2].reason));}
+            extraError.value=messages.join('；');
+        }else{detail.value=undefined;summary.value={};route.value=undefined;samples.value=undefined;extraError.value='';}
+    }catch(cause){if(generation===request){error.value=errorMessage(cause);if(!quiet)data.value=undefined;}}
+    finally{if(generation===request)loading.value=false;}
+}
 async function saved() { feedback.value = '运动记录已更新'; await load(true); }
 async function remove() { if (!data.value) return; removing.value = true; try { await activityApi.delete(data.value.id, data.value.version); deleteOpen.value = false;const closed=await closeWorkspaceTab(tabs,router,'/activities/'+props.id,true);if(!closed){data.value=undefined;error.value='记录已删除，标签切换未完成，请重新关闭此标签';}} catch (cause) { error.value = errorMessage(cause); } finally { removing.value = false; } }
 function start(){if(active)return;active=true;void load(!!data.value);timer=setInterval(()=>{if(active&&document.visibilityState==='visible'&&!loading.value)void load(true);},15000);}
@@ -46,7 +69,7 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);wa
                     <Tabs.TabPane key="zones"><template #tab><span class="detail-tab-label"><StudioIcon name="zones"/>跑步分区</span></template><ActivityHeartZones :samples="samples?.samples" :session-max-heart-rate="display.maxHeartRate??samples?.maxHeartRate"/></Tabs.TabPane>
                     <Tabs.TabPane key="pace"><template #tab><span class="detail-tab-label"><StudioIcon name="gauge"/>配速分析</span></template><ActivitySeriesChart resizable title="配速变化趋势" metric="pace" :points="paceSeries.points" :source="paceSeries.source" :average="averagePace" :best="samples?.bestPaceSeconds"/></Tabs.TabPane>
                     <Tabs.TabPane key="heart"><template #tab><span class="detail-tab-label"><StudioIcon name="heart"/>心率分析</span></template><ActivitySeriesChart resizable title="心率变化趋势" metric="heartRate" :points="heartSeries.points" :source="heartSeries.source" :average="display.averageHeartRate" :best="display.maxHeartRate??samples?.maxHeartRate"/></Tabs.TabPane>
-                    <Tabs.TabPane key="dynamics"><template #tab><span class="detail-tab-label"><StudioIcon name="footprints"/>跑步动态</span></template><section class="overview-tab-panel"><h2>跑姿指标</h2><Descriptions :column="{xs:1,sm:2}" size="small"><Descriptions.Item label="平均步频">{{display.averageCadence??'—'}} spm</Descriptions.Item><Descriptions.Item label="平均步幅">{{summary.averageStrideLengthM??'—'}} m</Descriptions.Item><Descriptions.Item label="平均功率">{{summary.averagePowerW??'—'}} W</Descriptions.Item></Descriptions><p>触地时间、垂直振幅、左右平衡等指标尚未提供时保持空缺。</p></section><ActivitySeriesChart title="FIT步频采样（原始rpm）" metric="cadence" :points="sampled" source="FIT原始采样"/></Tabs.TabPane>
+                    <Tabs.TabPane key="dynamics"><template #tab><span class="detail-tab-label"><StudioIcon name="footprints"/>跑步动态</span></template><section class="overview-tab-panel"><h2>跑姿指标</h2><Descriptions :column="{xs:1,sm:2}" size="small"><Descriptions.Item label="平均步频">{{display.averageCadence??'—'}} spm</Descriptions.Item><Descriptions.Item label="平均步幅">{{summary.averageStrideLengthM??'—'}} m</Descriptions.Item><Descriptions.Item label="平均功率">{{summary.averagePowerW??'—'}} W</Descriptions.Item><Descriptions.Item label="平均触地时间">{{summary.averageGroundContactTimeMs??'—'}} ms</Descriptions.Item></Descriptions><p>未提供的跑姿指标保持空缺。</p></section><ActivitySeriesChart title="FIT步频采样（原始rpm）" metric="cadence" :points="sampled" source="FIT原始采样"/></Tabs.TabPane>
                     <Tabs.TabPane key="altitude"><template #tab><span class="detail-tab-label"><StudioIcon name="mountain"/>海拔分析</span></template><section class="overview-tab-panel"><Descriptions :column="2"><Descriptions.Item label="累计爬升">{{display.totalAscent??'—'}} m</Descriptions.Item><Descriptions.Item label="累计下降">{{summary.totalDescentM??'—'}} m</Descriptions.Item></Descriptions></section><ActivitySeriesChart title="海拔变化趋势" metric="altitude" :points="sampled" source="FIT原始采样"/></Tabs.TabPane>
                     <Tabs.TabPane key="complete"><template #tab><span class="detail-tab-label"><StudioIcon name="file"/>完整数据</span></template><ActivityCompleteData :activity="display"/></Tabs.TabPane>
                 </Tabs>

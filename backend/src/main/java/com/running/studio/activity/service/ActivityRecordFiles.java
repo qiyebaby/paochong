@@ -21,7 +21,7 @@ public class ActivityRecordFiles {
     @Transactional(propagation=Propagation.REQUIRES_NEW)
     public void deleted(ActivityService.Deleted event){
         // The record and FK-linked caches are already committed; a stale version never reaches this listener.
-        for(String suffix:List.of(".fit",".samples.json",".json"))try{Files.deleteIfExists(file(event.user(),event.id(),suffix));}catch(java.io.IOException error){LOG.warn("Deleted activity {} file cleanup deferred: {}",event.id(),error.getClass().getSimpleName());}
+        for(String suffix:List.of(".fit",".samples.json",".json",".garmin.json"))try{Files.deleteIfExists(file(event.user(),event.id(),suffix));}catch(java.io.IOException error){LOG.warn("Deleted activity {} file cleanup deferred: {}",event.id(),error.getClass().getSimpleName());}
         if(event.device()==null)return;
         var snapshots=jdbc.query("SELECT id,arguments_json FROM coros_data_snapshot WHERE user_id=? AND device_config_id=? AND tool_name IN ('getActivityDetail','queryActivitySummary','queryActivityDetail','queryActivityLapData','queryActivityFitFileDownloadUrls')",(row,index)->new String[]{row.getString(1),row.getString(2)},event.user(),event.device());
         for(var snapshot:snapshots)try{if(json.readTree(snapshot[1]).path("labelId").asText().equals(event.externalId()))jdbc.update("DELETE FROM coros_data_snapshot WHERE id=? AND user_id=? AND device_config_id=?",snapshot[0],event.user(),event.device());}catch(com.fasterxml.jackson.core.JsonProcessingException ignored){/* Keep unrelated or unreadable raw audit data. */}
