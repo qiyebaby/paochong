@@ -239,3 +239,5 @@ Git记录：原.git只读无法写index.lock，未修改权限；在项目可写
 2026-12-15 17:05:21 +08:00 并行IDEA编译干扰：第二轮测试8项错误为PermissionCatalog.class临时缺失，源/编译标记未改但类在测试结束后重建；不将其计为功能失败通过，改可配置build.directory及--isolated，开发测试输出.runtime/backend-build，保留用户target和进程。前端已构建通过，新增认证代次防旧响应覆盖登录状态及权限控制快捷入口，最后构建继续。正式后端当前健康PID5440，用户自行运行，未启停。
 
 2026-12-18 佳明缺失信息修复：确认详情页仅加载COROS、佳明旧记录直接跳过、扩展指标未保留。新增佳明本地快照/只读详情/扩展字段与FIT session汇总，支持旧记录更新、本地缓存复用及失败重试、JSON/FIT导出与删除清理。同步部分失败映射原日志FAILED状态并保留计数；无DDL/新依赖。最终后端隔离Java编译、前端类型/Vite构建通过；正式后端/数据库及真实账号同步由用户新版启动验收。详见GARMIN_SYNC.md。
+
+2026-12-18 远程合并修复：复现26bef47的GarminController三参数/Service两参数、前端双请求/const data重复导致编译失败。git fetch检查主分支无新提交，发现muse/general 4个相关回滚未合入；合入回滚并解决佳明注释冲突、移除双请求、恢复区域教程/KEY快捷入口。佳明映射/旧记录更新/FIT复用重试和详情展示保留。最终Java隔离编译、前端vue-tsc/Vite构建通过；正式后端及数据库未改动，用户Rebuild Project后启动实测。详见MERGE_REPAIR_20261218.md。
