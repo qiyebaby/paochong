@@ -144,8 +144,10 @@ public class HuaweiService {
             "hasCredentials", view.hasCredentials());
     }
 
-    /** 一次性拉取近 3 年运动记录（10 天窗口）去重入库；软删除恢复；失效自动续期重试一次。 */
-    public Map<String, Object> sync(Long user, Long deviceId) {
+    /** 按同步范围拉取运动记录（默认最近 90 天，全部=近 3 年，最新 N 条按开始时间截断；10 天窗口）
+     *  去重入库；软删除恢复；失效自动续期重试一次。 */
+    public Map<String, Object> sync(Long user, Long deviceId, com.running.studio.integration.SyncScope scopeInput) {
+        var scope = com.running.studio.integration.SyncScope.normalized(scopeInput);
         requireHuawei(user, deviceId);
         var device = devices.owned(user, deviceId, false);
         var log = new ProviderSyncLog();
@@ -165,7 +167,7 @@ public class HuaweiService {
                 saveTokens(user, deviceId, tokens);
             }
             LocalDate end = LocalDate.now();
-            LocalDate start = end.minusYears(3);
+            LocalDate start = (scope.isAll() || scope.hasLimit()) ? end.minusYears(3) : end.minusDays(scope.daysOrDefault());
             java.util.List<HuaweiClient.Session> sessions;
             try {
                 sessions = client.fetchSessions(tokens, start, end);
@@ -174,6 +176,9 @@ public class HuaweiService {
                 saveTokens(user, deviceId, tokens);
                 sessions = client.fetchSessions(tokens, start, end);
             }
+            sessions = new java.util.ArrayList<>(sessions);
+            sessions.sort((a, b) -> Long.compare(b.startMs(), a.startMs()));
+            if (scope.hasLimit() && sessions.size() > scope.limit()) sessions = sessions.subList(0, scope.limit());
             int created = 0, existing = 0;
             for (var s : sessions) {
                 int r = upsert(user, deviceId, s);
@@ -181,7 +186,7 @@ public class HuaweiService {
             }
             log.setStatus("SUCCEEDED"); log.setEndedAt(DeviceService.now());
             log.setTotalCount(sessions.size()); log.setSuccessCount(created + existing); log.setFailureCount(0);
-            log.setErrorMessage("华为同步完成：拉取 " + sessions.size() + " 条，新增/恢复 " + created
+            log.setErrorMessage("华为同步完成（" + scope.label() + "）：拉取 " + sessions.size() + " 条，新增/恢复 " + created
                 + " 条，已存在 " + existing + " 条");
             logs.updateById(log);
             return Map.of("received", sessions.size(), "created", created, "existing", existing,
