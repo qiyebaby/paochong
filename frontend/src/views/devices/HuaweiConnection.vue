@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import {onMounted,ref} from 'vue';
+import {computed,onMounted,ref} from 'vue';
 import {Alert,Button,Input,QRCode,message} from 'ant-design-vue';
 import {send,get,errorMessage} from '../../api/client';
 import type {DeviceConfig} from '../../types/device';
+import SyncScopeSelect from './SyncScopeSelect.vue';
+import {DEFAULT_SYNC_SCOPE,syncScopeLabel,syncScopePayload} from './sync-scope';
 const props=defineProps<{device:DeviceConfig}>();
 const emit=defineEmits<{(e:'updated'):void}>();
 const status=ref<{authorizationStatus:string;accountLabel:string;hasCredentials:boolean}>();
 const authUrl=ref('');const answer=ref('');const busy=ref(false);const connecting=ref(false);const syncing=ref(false);
 const result=ref<{ok:boolean;message:string}>();
+const syncScopeKey=ref(DEFAULT_SYNC_SCOPE);const scopeLabel=computed(()=>syncScopeLabel(syncScopeKey.value));
 async function loadStatus(){
   try{status.value=await get('/devices/'+props.device.id+'/huawei/status');}
   catch(cause){result.value={ok:false,message:errorMessage(cause)};}
@@ -41,7 +44,7 @@ async function sync(){
   if(syncing.value)return;
   syncing.value=true;result.value=undefined;
   try{
-    const data=await send<{message:string}>('POST','/devices/'+props.device.id+'/huawei/sync',{}, {timeout:300000});
+    const data=await send<{message:string}>('POST','/devices/'+props.device.id+'/huawei/sync',syncScopePayload(syncScopeKey.value), {timeout:300000});
     result.value={ok:true,message:data.message};message.success(data.message);
     await loadStatus();emit('updated');
   }catch(cause){result.value={ok:false,message:errorMessage(cause)};await loadStatus();}
@@ -78,9 +81,10 @@ onMounted(loadStatus);
     <Input.TextArea v-model:value="answer" :rows="3" placeholder="粘贴授权后地址栏的完整链接（hms://redirect_url?code=...）"/>
     <div class="huawei-controls">
       <Button type="primary" :loading="connecting" :disabled="!answer.trim()" @click="connect">完成连接</Button>
+      <SyncScopeSelect v-model="syncScopeKey" :disabled="syncing"/>
       <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials" @click="sync">同步运动记录</Button>
     </div>
-    <p class="form-note">同步会一次性拉取近 3 年运动记录并去重入库，之后每次点击增量补齐。先同步距离、时长、心率、步频、卡路里等概要数据，轨迹与详情采样暂未接入。</p>
+    <p class="form-note">同步会拉取{{scopeLabel}}运动记录并去重入库（默认最近 90 天，可在上方下拉选择范围）。先同步距离、时长、心率、步频、卡路里等概要数据，轨迹与详情采样暂未接入。</p>
   </div>
 </template>
 <style scoped>

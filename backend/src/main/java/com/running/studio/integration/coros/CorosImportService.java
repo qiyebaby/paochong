@@ -28,9 +28,13 @@ public class CorosImportService {
         String status=parsed.records().isEmpty()?parsed.issues().isEmpty()?"EMPTY":"UNSUPPORTED":parsed.issues().isEmpty()?"READY":"PARTIAL";
         return new Preview(snapshot,status,parsed.total(),parsed.records().size(),existing,parsed.records(),parsed.issues());
     }
-    @Transactional public Imported importSnapshot(Long user,Long device,String snapshot){
+    @Transactional public Imported importSnapshot(Long user,Long device,String snapshot){return importSnapshot(user,device,snapshot,0);}
+    /** limit>0 时只入库最新 limit 条（按开始时间倒序），用于「最新 N 条」同步范围。 */
+    @Transactional public Imported importSnapshot(Long user,Long device,String snapshot,int limit){
         var preview=preview(user,device,snapshot);if(preview.ready()==0)throw new ApiException(409,"快照中没有已核实且可入库的跑步记录，请检查预览");
-        var result=writer.write(user,device,preview.records());String status=preview.issues().isEmpty()?"IMPORTED":"PARTIALLY_IMPORTED";
+        var records=preview.records();
+        if(limit>0&&records.size()>limit)records=records.stream().sorted(java.util.Comparator.comparing(CorosActivityWriter.Draft::startTime).reversed()).limit(limit).toList();
+        var result=writer.write(user,device,records);String status=preview.issues().isEmpty()?"IMPORTED":"PARTIALLY_IMPORTED";
         repository.mapping(user,device,snapshot,status);
         // This audit reports actual local import, not a fabricated live cloud fetch.
         var log=new ProviderSyncLog();log.setUserId(user);log.setDeviceConfigId(device);log.setProviderCode("COROS");

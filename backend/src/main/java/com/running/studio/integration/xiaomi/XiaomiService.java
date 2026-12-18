@@ -165,10 +165,12 @@ public class XiaomiService {
     }
 
     /**
-     * 一次性拉取历史（近 3 年，按 180 天分窗）并去重入库；已存在记录只补空字段，
-     * 软删除记录重新同步时恢复。401 先用 passToken 续期重试一次，仍失败提示重新扫码。
+     * 按同步范围拉取（默认最近 90 天，全部=近 3 年，最新 N 条按开始时间截断；180 天分窗）
+     * 并去重入库；已存在记录只补空字段，软删除记录重新同步时恢复。
+     * 401 先用 passToken 续期重试一次，仍失败提示重新扫码。
      */
-    public Map<String, Object> sync(Long user, Long deviceId) {
+    public Map<String, Object> sync(Long user, Long deviceId, com.running.studio.integration.SyncScope scopeInput) {
+        var scope = com.running.studio.integration.SyncScope.normalized(scopeInput);
         requireXiaomi(user, deviceId);
         var device = devices.owned(user, deviceId, false);
         var log = new ProviderSyncLog();
@@ -184,8 +186,11 @@ public class XiaomiService {
         try {
             var session = loadSession(user, deviceId);
             long end = Instant.now().getEpochSecond();
-            long start = end - 3L * 365 * 24 * 3600;
+            long start = (scope.isAll() || scope.hasLimit())
+                ? end - 3L * 365 * 24 * 3600
+                : end - (long) scope.daysOrDefault() * 24 * 3600;
             int received = 0, created = 0, existing = 0;
+            java.util.List<JsonNode> allRows = new java.util.ArrayList<>();
             boolean renewed = false;
             for (long windowStart = start; windowStart < end; windowStart += 180L * 24 * 3600) {
                 long windowEnd = Math.min(end, windowStart + 180L * 24 * 3600);
@@ -199,15 +204,18 @@ public class XiaomiService {
                     saveSession(user, deviceId, session);
                     rows = client.fetchSportRecords(session, windowStart, windowEnd);
                 }
-                for (var row : rows) {
-                    received++;
-                    int r = upsert(user, deviceId, row);
-                    if (r > 0) created++; else if (r == 0) existing++;
-                }
+                allRows.addAll(rows);
+            }
+            allRows.sort((a, b) -> Long.compare(b.path("start_time").asLong(0), a.path("start_time").asLong(0)));
+            if (scope.hasLimit() && allRows.size() > scope.limit()) allRows = allRows.subList(0, scope.limit());
+            for (var row : allRows) {
+                received++;
+                int r = upsert(user, deviceId, row);
+                if (r > 0) created++; else if (r == 0) existing++;
             }
             log.setStatus("SUCCEEDED"); log.setEndedAt(DeviceService.now());
             log.setTotalCount(received); log.setSuccessCount(created + existing); log.setFailureCount(0);
-            log.setErrorMessage("小米同步完成：拉取 " + received + " 条，新增/恢复 " + created + " 条，已存在 " + existing + " 条");
+            log.setErrorMessage("小米同步完成（" + scope.label() + "）：拉取 " + received + " 条，新增/恢复 " + created + " 条，已存在 " + existing + " 条");
             logs.updateById(log);
             return Map.of("received", received, "created", created, "existing", existing,
                 "message", log.getErrorMessage());

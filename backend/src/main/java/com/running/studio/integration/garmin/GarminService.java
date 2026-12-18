@@ -164,7 +164,8 @@ public class GarminService {
             String[] credential = loadCredential(user, deviceId);
             String region = credential[1];
             String end = LocalDate.now().toString();
-            String start = (scope != null && scope.days() != null && scope.days() > 0 ? LocalDate.now().minusDays(scope.days()) : LocalDate.now().minusYears(3)).toString();
+            var effectiveScope = com.running.studio.integration.SyncScope.normalized(scope);
+            String start = (effectiveScope.isAll() || effectiveScope.hasLimit() ? LocalDate.now().minusYears(3) : LocalDate.now().minusDays(effectiveScope.daysOrDefault())).toString();
             java.util.List<JsonNode> rows;
             try {
                 rows = client.searchActivities(region, token(user, deviceId, credential, false), start, end, 5000);
@@ -172,7 +173,7 @@ public class GarminService {
                 // token 可能提前失效，强制换新重试一次
                 rows = client.searchActivities(region, token(user, deviceId, credential, true), start, end, 5000);
             }
-            if (scope != null && scope.limit() != null && scope.limit() > 0 && rows.size() > scope.limit()) rows = rows.subList(0, scope.limit());
+            if (effectiveScope.hasLimit() && rows.size() > effectiveScope.limit()) rows = rows.subList(0, effectiveScope.limit());
             int received = 0, created = 0, restored = 0, existing = 0, updated = 0, fitOk = 0, fitFail = 0, fitUnavailable = 0, trackPending = 0, failed = 0;
             String firstFitError = null;
             String token = token(user, deviceId, credential, false);

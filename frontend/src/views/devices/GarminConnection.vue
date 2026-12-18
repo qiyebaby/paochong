@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import {computed,onMounted,ref} from 'vue';
-import {Alert,Button,Input,message,Radio,Select} from 'ant-design-vue';
+import {Alert,Button,Input,message,Radio} from 'ant-design-vue';
+import SyncScopeSelect from './SyncScopeSelect.vue';
+import {DEFAULT_SYNC_SCOPE,syncScopeLabel,syncScopePayload} from './sync-scope';
 import {send,get,errorMessage} from '../../api/client';
 import type {DeviceConfig} from '../../types/device';
-const syncScopeKey=ref('all');
+const syncScopeKey=ref(DEFAULT_SYNC_SCOPE);
 const syncElapsed=ref(0);let syncTimer:ReturnType<typeof setInterval>|undefined;
-const scopeLabel=computed(()=>syncScopeKey.value.startsWith('limit:')?'最新 '+syncScopeKey.value.slice(6)+' 条':syncScopeKey.value.startsWith('days:')?'最近 '+syncScopeKey.value.slice(5)+' 天':'近 3 年全部');
-const syncScope=computed(()=>syncScopeKey.value.startsWith('limit:')?{limit:Number(syncScopeKey.value.slice(6))}:syncScopeKey.value.startsWith('days:')?{days:Number(syncScopeKey.value.slice(5))}:{});
+const scopeLabel=computed(()=>syncScopeLabel(syncScopeKey.value));
+const syncScope=computed(()=>syncScopePayload(syncScopeKey.value));
 const props=defineProps<{device:DeviceConfig}>();
 const emit=defineEmits<{(e:'updated'):void}>();
 const apiKey=ref('');const region=ref('CN');const busy=ref(false);const syncing=ref(false);
@@ -71,7 +73,7 @@ onMounted(loadStatus);
       <Button type="primary" :loading="busy" :disabled="!apiKey.trim()" @click="connect">{{status?.hasCredentials?'更新密钥':'保存并连接'}}</Button>
     </div>
     <div class="garmin-controls">
-      <Select v-model:value="syncScopeKey" style="width:170px" :options="[{value:'all',label:'全部（近3年）'},{value:'limit:5',label:'最新 5 条'},{value:'limit:10',label:'最新 10 条'},{value:'limit:20',label:'最新 20 条'},{value:'days:7',label:'最近 7 天'},{value:'days:30',label:'最近 30 天'},{value:'days:90',label:'最近 90 天'}]"/>
+      <SyncScopeSelect v-model="syncScopeKey" :disabled="syncing"/>
       <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials" @click="sync">同步运动记录</Button>
       <span v-if="syncing" class="form-note">同步中…已用 {{syncElapsed}} 秒，正在拉取{{scopeLabel}}并补齐 FIT 轨迹/采样/分圈，请勿重复点击</span>
     </div>
