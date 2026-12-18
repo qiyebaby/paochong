@@ -8,6 +8,7 @@ import { useTabsStore } from '../../stores/tabs';
 import type { Activity } from '../../types/activity';
 import {corosDetailApi,type CorosDetail,type CorosSummary} from '../../api/coros-detail';
 import {garminDetailApi} from '../../api/garmin-detail';
+import {huaweiDetailApi} from '../../api/huawei-detail';
 import {get} from '../../api/client';
 import type {ActivityRoute} from '../../api/activity-route';
 import ActivityOverviewHeader from './ActivityOverviewHeader.vue';
@@ -65,8 +66,8 @@ async function load(quiet=false){
         if(generation!==request||id!==props.id)return;
         if(result.id!==id)throw new Error('运动记录编号不匹配，请重新打开详情');
         data.value=result;tabs.rename('/activities/'+id,activityTabTitle(result.sportType,result.startTime));
-        if(result.providerCode==='COROS'||result.providerCode==='GARMIN'){
-            const provider=result.providerCode==='GARMIN'?garminDetailApi:corosDetailApi;
+        if(result.providerCode==='COROS'||result.providerCode==='GARMIN'||result.providerCode==='HUAWEI'){
+            const provider=result.providerCode==='GARMIN'?garminDetailApi:result.providerCode==='HUAWEI'?huaweiDetailApi:corosDetailApi;
             const values=await Promise.allSettled([provider.get(id),get<ActivityRoute>('/activities/'+id+'/route'),get<ActivitySamples>('/activities/'+id+'/samples')]);
             if(generation!==request||id!==props.id)return;
             const messages:string[]=[];
@@ -75,7 +76,7 @@ async function load(quiet=false){
             if(values[1].status==='fulfilled')route.value=values[1].value;
             else{route.value=undefined;messages.push('GPS轨迹：'+errorMessage(values[1].reason));}
             if(values[2].status==='fulfilled')samples.value=values[2].value;
-            else{samples.value=undefined;messages.push('FIT采样：'+errorMessage(values[2].reason));}
+            else{samples.value=undefined;messages.push('采样：'+errorMessage(values[2].reason));}
             extraError.value=messages.join('；');
         }else{detail.value=undefined;summary.value={};route.value=undefined;samples.value=undefined;extraError.value='';}
     }catch(cause){if(generation===request){error.value=errorMessage(cause);if(!quiet)data.value=undefined;}}
