@@ -1,6 +1,7 @@
 import type {CorosDetail} from '../../api/coros-detail';
 export interface FitSample {timestamp:string|null;distanceM:number|null;paceSeconds:number|null;heartRate:number|null;cadence:number|null;altitudeM:number|null;latitude:number|null;longitude:number|null;powerW:number|null;stanceTimeMs?:number|null}
-export interface ActivitySamples {status:string;message:string;source:string;samples:FitSample[];originalCount:number;bestPaceSeconds:number|null;maxHeartRate:number|null;fetchedAt:string|null}
+export interface FitLap {index:number;startTime:string|null;endTime:string|null;distanceM:number|null;seconds:number|null;intensity:number|null;avgHeartRate:number|null;maxHeartRate:number|null;avgCadence:number|null;avgPowerW:number|null}
+export interface ActivitySamples {status:string;message:string;source:string;samples:FitSample[];originalCount:number;bestPaceSeconds:number|null;maxHeartRate:number|null;fetchedAt:string|null;laps?:FitLap[]}
 export interface SeriesPoint {distanceM:number;pace:number|null;heartRate:number|null;cadence:number|null;altitude:number|null}
 export type SeriesMetric='pace'|'heartRate'|'cadence'|'altitude';
 export function fitSeries(value:ActivitySamples|undefined):SeriesPoint[]{return (value?.samples??[]).filter(sample=>sample.distanceM!=null&&Number.isFinite(sample.distanceM)&&sample.distanceM>=0).map(sample=>({distanceM:sample.distanceM!,pace:sample.paceSeconds!=null&&sample.paceSeconds>0&&sample.paceSeconds<=3600?sample.paceSeconds:null,heartRate:sample.heartRate,cadence:sample.cadence,altitude:sample.altitudeM}));}
