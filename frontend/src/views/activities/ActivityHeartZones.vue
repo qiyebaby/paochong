@@ -87,14 +87,14 @@ function clock(seconds:number){
 </section>
 </template>
 <style scoped>
-.zones-panel{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:20px;margin-bottom:16px;min-width:0}
+.zones-panel{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:22px 26px;margin-bottom:16px;min-width:0;max-width:880px}
 .zones-panel header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
 .zones-panel h2{font-size:16px;margin:0}
-.zone-row{display:grid;grid-template-columns:190px 1fr 110px;align-items:center;gap:18px;padding:10px 0}
+.zone-row{display:grid;grid-template-columns:170px minmax(0,420px) 96px;align-items:center;gap:18px;padding:9px 0}
 .zone-name{display:flex;flex-direction:column;gap:2px}
 .zone-name strong{font-size:14px;font-weight:600}
 .zone-name span{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
-.zone-track{height:16px;border-radius:999px;background:var(--soft);overflow:hidden}
+.zone-track{height:14px;border-radius:999px;background:var(--soft);overflow:hidden}
 .zone-bar{height:100%;border-radius:999px;transition:width .35s ease}
 .zone-value{text-align:right;display:flex;flex-direction:column;gap:2px;font-variant-numeric:tabular-nums}
 .zone-value strong{font-size:16px}
