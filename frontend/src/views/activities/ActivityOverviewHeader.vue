@@ -34,20 +34,20 @@ const elapsed=computed(()=>duration(props.activity.durationS).replace(/^00:/,'')
 <style scoped>
 .overview-hero{--hero-art-space:clamp(100px,calc(100cqw - 800px),340px);--hero-muted:#60796b;--hero-ink:#143b2b;--hero-line:#abcdbb;container-type:inline-size;position:relative;height:156px;min-height:150px;max-height:160px;overflow:hidden;border-radius:16px;background:var(--hero-edge,#fefefe);color:var(--hero-ink);min-width:0}
 .hero-art{position:absolute;inset:0 auto 0 0;width:min(610px,100%);background-repeat:no-repeat;background-size:auto 100%;background-position:left center;mask-image:linear-gradient(to right,black 55%,transparent 100%);-webkit-mask-image:linear-gradient(to right,black 55%,transparent 100%);pointer-events:none}
-.hero-content{position:relative;z-index:1;height:100%;width:calc(100% - var(--hero-art-space));margin-left:var(--hero-art-space);padding:15px 48px 15px 24px;display:flex;flex-direction:column;justify-content:center;gap:12px;min-width:0}
+.hero-content{position:relative;z-index:1;height:100%;width:calc(100% - var(--hero-art-space));margin-left:var(--hero-art-space);padding:15px 40px 15px 24px;display:flex;flex-direction:column;justify-content:center;gap:12px;min-width:0}
 .hero-meta{display:flex;align-items:center;gap:12px;min-width:0;line-height:20px;white-space:nowrap}
 .hero-meta time{flex-shrink:0;font-size:12px;color:var(--hero-muted);font-variant-numeric:tabular-nums}
 .hero-source{font-size:11px;color:var(--hero-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex-shrink:1}
 .hero-training{flex-shrink:0;max-width:170px;padding:2px 8px;border:1px solid #8bc5a5;border-radius:6px;background:#f0fbf4;color:#26714b;font-size:11px;line-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hero-main{display:flex;align-items:center;gap:0;min-width:0}
-.hero-primary{display:flex;align-items:baseline;flex:1;min-width:0;justify-content:space-between;max-width:640px}
+.hero-primary{display:flex;align-items:baseline;flex:1;min-width:0;justify-content:space-between}
 .hero-metric{display:flex;flex-direction:column;gap:4px;min-width:0}
 .hero-metric+.hero-metric{margin-left:36px;padding-left:36px;border-left:1px solid var(--hero-line)}
 .hero-metric:nth-child(2){min-width:156px}
 .hero-metric>span{font-size:12px;line-height:16px;color:var(--hero-muted)}
 .hero-metric strong{font-size:clamp(36px,3.3cqw,42px);line-height:1.18;letter-spacing:-.8px;white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:700}
 .hero-metric strong small{font-size:12px;font-weight:500;letter-spacing:0;margin-left:4px}
-.hero-secondary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 26px;width:216px;flex-shrink:0;margin-left:40px;padding-left:40px;border-left:1px solid var(--hero-line);min-width:0}
+.hero-secondary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 34px;width:clamp(216px,18cqw,300px);flex-shrink:0;margin-left:40px;padding-left:40px;border-left:1px solid var(--hero-line);min-width:0}
 .hero-secondary>div{display:flex;flex-direction:column;gap:3px;min-width:0}
 .hero-secondary>div:last-child:nth-child(odd){grid-column:1/-1}
 .hero-secondary span{font-size:11px;line-height:14px;color:var(--hero-muted);white-space:nowrap}
@@ -62,5 +62,5 @@ const elapsed=computed(()=>duration(props.activity.durationS).replace(/^00:/,'')
 :global(html[data-theme='dark'] .hero-metric strong small),:global(html[data-theme='dark'] .hero-secondary small){color:#b9cec2}
 :global(html[data-theme='dark'] .hero-training){border-color:#2f6b4a;background:#12291c;color:#7fd6a8}
 .hero-label{display:flex;align-items:center;gap:4px}.hero-label svg{width:13px;height:13px;flex-shrink:0}.icon-heart{color:#ef646f}.icon-cadence{color:#e8a13a}.icon-ascent{color:#36a174}.icon-cal{color:#f0762b}
-.hero-ring{position:relative;width:104px;height:104px;flex-shrink:0;margin-left:36px}.hero-ring svg{width:104px;height:104px}.hero-ring>div{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}.hero-ring strong{font-size:17px}.hero-ring span{font-size:10px;color:var(--hero-muted)}@container (max-width:900px){.hero-ring{display:none}}
+.hero-ring{position:relative;width:112px;height:112px;flex-shrink:0;margin-left:auto;padding-left:36px}.hero-ring svg{width:112px;height:112px}.hero-ring>div{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}.hero-ring strong{font-size:17px}.hero-ring span{font-size:10px;color:var(--hero-muted)}@container (max-width:900px){.hero-ring{display:none}}
 </style>
