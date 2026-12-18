@@ -46,7 +46,7 @@ public class XiaomiService {
     private static class QrState {
         volatile String status = "WAITING"; // WAITING / AUTHORIZED / FAILED
         volatile String message = "等待扫码确认";
-        final long expiresAt = System.currentTimeMillis() + 180_000;
+        final long expiresAt = System.currentTimeMillis() + 300_000;
     }
 
     public XiaomiService(DeviceService devices, DeviceAuthorizationMapper authorizations,
