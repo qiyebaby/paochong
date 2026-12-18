@@ -5,11 +5,14 @@ import {useAuthStore} from '../../stores/auth';
 import {recordTraining} from './training';
 import femaleRunner from '../../assets/images/runner-female.webp';
 import maleRunner from '../../assets/images/runner-male.webp';
+import femaleRunnerDark from '../../assets/images/runner-female-dark.webp';
+import maleRunnerDark from '../../assets/images/runner-male-dark.webp';
+import {useThemeStore} from '../../stores/theme';
 import {distance,duration,pace,sport} from './format';
 const props=defineProps<{activity:Activity;averagePace:number|null|undefined}>();
-const auth=useAuthStore();
-const runner=computed(()=>auth.gender==='FEMALE'?femaleRunner:maleRunner);
-const runnerEdge=computed(()=>auth.gender==='FEMALE'?'#fdfdfd':'#fefefe');
+const auth=useAuthStore();const themeStore=useThemeStore();
+const runner=computed(()=>themeStore.theme==='dark'?(auth.gender==='FEMALE'?femaleRunnerDark:maleRunnerDark):(auth.gender==='FEMALE'?femaleRunner:maleRunner));
+const runnerEdge=computed(()=>themeStore.theme==='dark'?(auth.gender==='FEMALE'?'#0b0d11':'#0f1415'):(auth.gender==='FEMALE'?'#fdfdfd':'#fefefe'));
 const started=computed(()=>{const value=new Date(props.activity.startTime);return value.toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'})+' '+value.toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});});
 const source=computed(()=>sport(props.activity.sportType)+' · '+(props.activity.providerCode==='COROS'?'COROS 高驰':props.activity.sourceLabel));
 const training=computed(()=>props.activity.trainingLabel?props.activity.trainingLabel+(props.activity.trainingLabelEn?' '+props.activity.trainingLabelEn:''):props.activity.providerCode==='COROS'?undefined:recordTraining(props.activity)?.label);
@@ -53,4 +56,6 @@ const elapsed=computed(()=>duration(props.activity.durationS).replace(/^00:/,'')
 @container (max-width:700px){.hero-content{padding:16px 20px}.hero-metric+.hero-metric{margin-left:12px;padding-left:12px}.hero-metric:nth-child(2){min-width:132px}.hero-secondary{width:190px;margin-left:18px;padding-left:18px;gap:12px 18px}.hero-secondary b{font-size:14px}}
 @container (max-width:620px){.hero-content{padding:10px 14px;gap:8px}.hero-meta{gap:8px}.hero-meta time{font-size:11px}.hero-source{font-size:10px}.hero-training{max-width:125px;padding:1px 5px;font-size:10px}.hero-main{flex-direction:column;align-items:flex-start;gap:6px}.hero-primary{flex:0 0 auto}.hero-metric strong{font-size:32px}.hero-metric>span{font-size:10px;line-height:12px}.hero-metric{gap:2px}.hero-metric+.hero-metric{margin-left:8px;padding-left:8px}.hero-metric:nth-child(2){min-width:0}.hero-secondary{width:100%;margin-left:0;padding-left:0;border-left:0;gap:4px 14px}.hero-secondary>div{flex-direction:row;align-items:baseline;gap:6px}.hero-secondary span{font-size:10px}.hero-secondary b{font-size:12px;line-height:16px}.hero-secondary small{font-size:9px}}
 @container (max-width:380px){.hero-metric strong{font-size:28px}.hero-metric+.hero-metric{margin-left:6px;padding-left:6px}.hero-training{max-width:102px}}
+:global([data-theme='dark']) .overview-hero{--hero-muted:#9db4a8;--hero-ink:#e8f2ec;--hero-line:#2c4438}
+:global([data-theme='dark']) .hero-training{border-color:#2f6b4a;background:#12291c;color:#7fd6a8}
 </style>
