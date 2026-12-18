@@ -18,6 +18,7 @@ INSERT INTO sys_role_permission(role_code,permission_code) SELECT 'ADMIN',permis
 INSERT INTO sys_platform(code,name,enabled) SELECT 'COROS','高驰',TRUE WHERE NOT EXISTS(SELECT 1 FROM sys_platform WHERE code='COROS');
 INSERT INTO sys_platform(code,name,enabled) SELECT 'GARMIN','佳明',TRUE WHERE NOT EXISTS(SELECT 1 FROM sys_platform WHERE code='GARMIN');
 INSERT INTO sys_platform(code,name,enabled) SELECT 'XIAOMI','小米运动健康（实验）',TRUE WHERE NOT EXISTS(SELECT 1 FROM sys_platform WHERE code='XIAOMI');
+INSERT INTO sys_platform(code,name,enabled) SELECT 'HUAWEI','华为运动健康（实验）',TRUE WHERE NOT EXISTS(SELECT 1 FROM sys_platform WHERE code='HUAWEI');
 INSERT INTO sys_platform(code,name,enabled) SELECT 'FIT_FILE','FIT 文件',TRUE WHERE NOT EXISTS(SELECT 1 FROM sys_platform WHERE code='FIT_FILE');
 INSERT INTO sys_platform(code,name,enabled) SELECT 'LOCAL_IMPORT','文件导入',TRUE WHERE NOT EXISTS(SELECT 1 FROM sys_platform WHERE code='LOCAL_IMPORT');
 UPDATE sys_user SET nickname='跑虫' WHERE username='local' AND nickname='本地跑者';
