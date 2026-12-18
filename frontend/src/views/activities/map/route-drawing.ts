@@ -9,6 +9,9 @@ export function drawRoute(route:ActivityRoute|undefined):RouteDrawing|undefined{
  if(route?.status!=='AVAILABLE')return undefined;
  const segments=route.segments.filter(segment=>segment.length).map(segment=>sample(segment).map(point=>{const [lat,lon]=wgs84ToGcj02(point.latitude,point.longitude);return [lon,lat] as AmapPoint;}));
  if(!segments.some(segment=>segment.length>1))return undefined;
+ // 过滤远离轨迹主体的异常坐标点，避免缩略图被拉远
+ const allPts=segments.flat();
+ if(allPts.length>10){const lons=[...allPts].map(p=>p[0]).sort((a,b)=>a-b),lats=[...allPts].map(p=>p[1]).sort((a,b)=>a-b);const medLon=lons[Math.floor(lons.length/2)]!,medLat=lats[Math.floor(lats.length/2)]!;const dists=allPts.map(p=>Math.hypot(p[0]-medLon,p[1]-medLat)).sort((a,b)=>a-b);const limit=Math.max(0.02,dists[Math.floor(dists.length*0.95)]!*3);for(let i=0;i<segments.length;i++)segments[i]=segments[i]!.filter(p=>Math.hypot(p[0]-medLon,p[1]-medLat)<=limit);}
  const flat=segments.flat();if(flat.some(([lon,lat])=>!Number.isFinite(lon)||!Number.isFinite(lat)))return undefined;
  const project=([lon,lat]:AmapPoint):XY=>{const radians=Math.max(-85,Math.min(85,lat))*Math.PI/180;return {x:lon*Math.PI/180,y:Math.log(Math.tan(Math.PI/4+radians/2))};};
  const projected=segments.map(segment=>segment.map(project)),all=projected.flat();
