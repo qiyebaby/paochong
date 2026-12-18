@@ -57,11 +57,16 @@ function durations(zones:typeof ZONES7){
     seconds[idx<0?zones.length-1:idx]+=span;
   }
   const total=seconds.reduce((a,b)=>a+b,0);
+  const raw=zones.map((_,i)=>total?seconds[i]!/total*100:0);
+  const floored=raw.map(v=>Math.floor(v*10)/10);
+  let remain=Math.round((100-floored.reduce((a,b)=>a+b,0))*10);
+  const order=raw.map((v,i)=>({i,frac:v*10-Math.floor(v*10)})).sort((a,b)=>b.frac-a.frac);
+  for(const o of order){if(remain<=0)break;floored[o.i]=Math.round((floored[o.i]+0.1)*10)/10;remain--;}
   return zones.map((zone,i)=>({
     ...zone,
-    range:i===0?'<='+bounds[0]:bounds[i]===Infinity?'>'+bounds[i-1]:bounds[i-1]+'~'+bounds[i],
+    range:i===0?'≤'+bounds[0]:bounds[i]===Infinity?'≥'+(bounds[i-1]+1):(bounds[i-1]+1)+'~'+bounds[i],
     seconds:seconds[i]!,
-    percent:total?seconds[i]!/total*100:0,
+    percent:total?floored[i]!:0,
   }));
 }
 const zones7=computed(()=>durations(ZONES7));

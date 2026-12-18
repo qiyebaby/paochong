@@ -68,6 +68,7 @@ const sampleSegments=computed<Segment[]>(()=>{
       partial:end-start<step-50,
     });
   }
+  if(result.length>1&&result[result.length-1]!.distanceM<200){const tail=result.pop()!;const prev=result[result.length-1]!;prev.distanceM+=tail.distanceM;prev.seconds=(prev.seconds??0)+(tail.seconds??0);prev.cumulativeSeconds=tail.cumulativeSeconds;prev.pace=prev.seconds?prev.seconds/(prev.distanceM/1000):prev.pace;prev.partial=false;}
   return result;
 });
 
@@ -105,7 +106,7 @@ const typedSegments=computed<Segment[]>(()=>{
         cadence:num(row.avgCadence),strideCm:num(row.avgStrideLength),ascentM:num(row.elevGain),descentM:num(row.totalDescent),powerW:num(row.avgPower),stanceMs:num(row.groundTime),partial:false};
     }).filter(seg=>seg.distanceM>0);
   }
-  const laps=(props.fitLaps??[]).filter(l=>l.distanceM!=null&&l.distanceM>0);
+  const laps=(props.fitLaps??[]).filter(l=>l.distanceM!=null&&l.distanceM>=50);
   if(laps.some(l=>typeName(l.intensity))){
     let cumulative=0;
     return laps.map((lap,i)=>{
@@ -113,7 +114,7 @@ const typedSegments=computed<Segment[]>(()=>{
       if(seconds)cumulative+=seconds;
       return{index:i+1,type:typeName(lap.intensity),distanceM:lap.distanceM!,seconds,cumulativeSeconds:seconds?cumulative:null,
         pace:seconds?seconds/(lap.distanceM!/1000):null,gapPace:null,heartRate:lap.avgHeartRate,maxHeartRate:lap.maxHeartRate,
-        cadence:spm(lap.avgCadence),strideCm:null,ascentM:null,descentM:null,powerW:lap.avgPowerW,stanceMs:null,partial:false};
+        cadence:spm(lap.avgCadence),strideCm:(()=>{const c=spm(lap.avgCadence);const pc=seconds?seconds/(lap.distanceM!/1000):null;return pc&&c?(1000/(pc/60))/c*100:null;})(),ascentM:null,descentM:null,powerW:lap.avgPowerW,stanceMs:null,partial:false};
     });
   }
   // 高驰分圈原始字段兜底

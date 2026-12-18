@@ -30,6 +30,8 @@ public class GarminSummaryMapper {
         put(values, row, "aerobicTrainingEffect", 0, 5, "trainingEffect", "aerobicTrainingEffect");
         put(values, row, "anaerobicTrainingEffect", 0, 5, "anaerobicTrainingEffect");
         put(values, row, "averageGroundContactTimeMs", 1, 2000, "avgGroundContactTime");
+        put(values, row, "averageVerticalOscillationCm", 0, 50, "avgVerticalOscillation");
+        put(values, row, "averageVerticalRatio", 0, 50, "avgVerticalRatio");
         var speed = number(row, 0.01, 100, "averageSpeed");
         if (speed != null) values.put("deviceAveragePaceSeconds", BigDecimal.valueOf(1000).divide(speed, 3, RoundingMode.HALF_UP));
         var moving = values.get("movingDurationS");

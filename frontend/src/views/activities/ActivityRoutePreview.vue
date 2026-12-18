@@ -25,7 +25,7 @@ let retry:ReturnType<typeof setTimeout>|undefined;let release:ReturnType<typeof 
 const indoor=computed(()=>props.sportType==='INDOOR_RUN');
 const drawing=computed(()=>indoor.value?undefined:drawRoute(route.value));
 const available=computed(()=>!!drawing.value);
-const caption=computed(()=>indoor.value?'室内跑 · 无户外轨迹':error.value||route.value?.message||(props.provider==='COROS'?'本次运动轨迹待获取':'此来源暂无运动轨迹'));
+const caption=computed(()=>indoor.value?'室内跑 · 无户外轨迹':error.value||route.value?.message||(['COROS','GARMIN'].includes(props.provider)?'本次运动轨迹待获取':'此来源暂无运动轨迹'));
 // Pending downloads keep a quiet, stable default image. Only real errors/limits get a badge.
 const statusLabel=computed(()=>error.value?'轨迹暂不可用':['LIMITED','RATE_LIMITED'].includes(route.value?.status??'')?'系统稍后续取':route.value?.status==='PAUSED'?'自动同步已暂停':route.value?.status==='UNAVAILABLE'?'系统稍后重试':'');
 
@@ -54,7 +54,7 @@ function queueMap(){
    width=nextWidth;height=nextHeight;instance.resize?.();instance.setFitView(overlays,true,[8,26,8,8],18);
   };
   const scheduleFit=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(fit);};
-  instance.on('complete',()=>{if(id===renderGeneration&&active&&map===instance)mapReady.value=true;});
+  instance.on('complete',()=>{if(id===renderGeneration&&active&&map===instance){mapReady.value=true;width=0;height=0;scheduleFit();}});
   instance.on('error',()=>{if(id===renderGeneration)tileError.value=true;});
   fit();resize=new ResizeObserver(scheduleFit);resize.observe(canvas.value!);retainMap(instance,()=>active&&visible,()=>destroyMap());
   });
@@ -66,7 +66,7 @@ function queueMap(){
 }
 
 async function load(){
- if(!active||!visible||busy.value||indoor.value||props.provider!=='COROS')return;
+ if(!active||!visible||busy.value||indoor.value||!['COROS','GARMIN'].includes(props.provider))return;
  const id=++dataGeneration;const activityId=props.activityId;busy.value=true;error.value='';
  try{
   const value=await activityRoute(scope(),activityId,()=>active&&visible&&id===dataGeneration,value=>{if(active&&id===dataGeneration){route.value=value;void nextTick(queueMap);}});
