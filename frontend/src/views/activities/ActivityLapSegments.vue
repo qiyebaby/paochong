@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,ref} from 'vue';
+import {computed,ref,watch} from 'vue';
 import {Empty,Segmented,Select} from 'ant-design-vue';
 import type {CorosDetail} from '../../api/coros-detail';
 import {lapSeries,type FitLap,type FitSample} from './overview-data';
@@ -9,6 +9,7 @@ const props=defineProps<{samples?:FitSample[];detail?:CorosDetail;fitLaps?:FitLa
 const view=ref<'table'|'bar'>('table');
 const barMode=ref<'slow'|'fast'>('slow');
 const segmentKm=ref<number|'training'>(1);
+const segmentTouched=ref(false);
 const typeFilter=ref('全部');
 
 interface Segment{index:number;type?:string;distanceM:number;seconds:number|null;cumulativeSeconds:number|null;pace:number|null;gapPace:number|null;heartRate:number|null;maxHeartRate:number|null;cadence:number|null;strideCm:number|null;ascentM:number|null;descentM:number|null;powerW:number|null;stanceMs:number|null;partial:boolean}
@@ -94,7 +95,7 @@ const typedSegments=computed<Segment[]>(()=>{
   const rows0=props.detail?.laps??[];
   if(rows0.some(row=>corosModeName(row.mode))){
     let cumulative=0;
-    return rows0.map((row,i)=>{
+    return rows0.filter(row=>corosModeName(row.mode)).map((row,i)=>{
       const distanceM=Number(row.distance)>0?Number(row.distance)/100:null;
       const seconds=Number(row.time)>0?Number(row.time):null;
       if(seconds)cumulative+=seconds;
@@ -123,6 +124,7 @@ const typedSegments=computed<Segment[]>(()=>{
   return base.map((seg,i)=>({...seg,type:typed[i]}));
 });
 const hasTypes=computed(()=>typedSegments.value.some(s=>s.type));
+watch(hasTypes,has=>{if(has&&!segmentTouched.value)segmentKm.value='training';},{immediate:true});
 const typeOptions=computed(()=>['全部',...new Set(typedSegments.value.map(s=>s.type).filter((t):t is string=>!!t))]);
 
 const lapSegments=computed<Segment[]>(()=>{
@@ -175,9 +177,9 @@ const one=(v:number|null)=>v==null?'—':v.toFixed(1);
 <template>
 <section class="lap-panel">
   <header>
-    <h2>公里分段</h2>
+    <h2>{{segmentKm==='training'?'训练分段':'公里分段'}}</h2>
     <div class="lap-tools">
-      <Select v-if="fromSamples||hasTypes" v-model:value="segmentKm" class="lap-select" aria-label="分段长度"
+      <Select v-if="fromSamples||hasTypes" v-model:value="segmentKm" @change="segmentTouched=true" class="lap-select" aria-label="分段长度"
         :options="[...(hasTypes?[{value:'training',label:'训练分段'}]:[]),{value:1,label:'1km'},{value:2,label:'2km'},{value:3,label:'3km'},{value:5,label:'5km'},{value:10,label:'10km'},{value:21.095,label:'半马'},{value:42.19,label:'全马'}]">
         <template #suffixIcon><svg class="lap-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></template>
       </Select>
