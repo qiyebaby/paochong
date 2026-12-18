@@ -3,8 +3,6 @@ import {onMounted,ref} from 'vue';
 import {Alert,Button,Input,QRCode,message} from 'ant-design-vue';
 import {send,get,errorMessage} from '../../api/client';
 import type {DeviceConfig} from '../../types/device';
-import ProviderDataTools from './ProviderDataTools.vue';
-const syncScope=ref<{limit?:number;days?:number}>({});
 const props=defineProps<{device:DeviceConfig}>();
 const emit=defineEmits<{(e:'updated'):void}>();
 const status=ref<{authorizationStatus:string;accountLabel:string;hasCredentials:boolean}>();
@@ -43,7 +41,7 @@ async function sync(){
   if(syncing.value)return;
   syncing.value=true;result.value=undefined;
   try{
-    const data=await send<{message:string}>('POST','/devices/'+props.device.id+'/huawei/sync',syncScope.value, {timeout:300000});
+    const data=await send<{message:string}>('POST','/devices/'+props.device.id+'/huawei/sync',{}, {timeout:300000});
     result.value={ok:true,message:data.message};message.success(data.message);
     await loadStatus();emit('updated');
   }catch(cause){result.value={ok:false,message:errorMessage(cause)};await loadStatus();}
@@ -80,7 +78,7 @@ onMounted(loadStatus);
     <Input.TextArea v-model:value="answer" :rows="3" placeholder="粘贴授权后地址栏的完整链接（hms://redirect_url?code=...）"/>
     <div class="huawei-controls">
       <Button type="primary" :loading="connecting" :disabled="!answer.trim()" @click="connect">完成连接</Button>
-      <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials" @click="sync">同步运动记录</Button><ProviderDataTools :device="device" show-scope @scope="(v:any)=>syncScope=v" @updated="emit('updated')"/>
+      <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials" @click="sync">同步运动记录</Button>
     </div>
     <p class="form-note">同步会一次性拉取近 3 年运动记录并去重入库，之后每次点击增量补齐。先同步距离、时长、心率、步频、卡路里等概要数据，轨迹与详情采样暂未接入。</p>
   </div>

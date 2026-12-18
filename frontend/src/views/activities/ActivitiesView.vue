@@ -5,7 +5,6 @@ import { Alert, Button, DatePicker, Empty, Input, InputNumber, Pagination, Selec
 import StudioIcon from '../../components/StudioIcon.vue';
 import ActivityRecordCard from './ActivityRecordCard.vue';
 import { activityApi } from '../../api/activities';
-import { deviceApi } from '../../api/devices';
 import { errorMessage } from '../../api/client';
 import { useTabsStore } from '../../stores/tabs';
 import { useAuthStore } from '../../stores/auth';
@@ -24,12 +23,7 @@ const form = reactive({ keyword: '', range: null as [string, string] | null, spo
 const applied = ref<Record<string, unknown>>({ sort: 'DATE', direction: 'DESC' });
 let request = 0; let active = false; let timer: ReturnType<typeof setInterval> | undefined;
 const sports = [{ value: 'OUTDOOR_RUN', label: '户外跑' }, { value: 'INDOOR_RUN', label: '室内跑' }, { value: 'TRAIL_RUN', label: '越野跑' }, { value: 'CYCLING', label: '骑行' }, { value: 'SWIMMING', label: '游泳' }, { value: 'WALKING', label: '步行' }, { value: 'STRENGTH', label: '力量训练' }, { value: 'OTHER', label: '其他运动' }];
-const sources = ref<{value:string;label:string}[]>([{ value: 'COROS', label: '高驰' }, { value: 'GARMIN', label: '佳明' }, { value: 'XIAOMI', label: '小米运动健康' }, { value: 'HUAWEI', label: '华为运动健康' }, { value: 'MANUAL', label: '手工录入' }, { value: 'FIT_FILE', label: 'FIT 文件' }, { value: 'LOCAL_IMPORT', label: '文件导入' }]);
-async function loadSources(){try{const [providers,devices]=await Promise.all([deviceApi.providers(),deviceApi.list({page:1,pageSize:100})]);
-const enabled=new Set((devices.records??[]).filter((d:any)=>d.enabled).map((d:any)=>d.providerCode));
-const dynamic=(providers as any[]).filter((p:any)=>enabled.has(p.code??p.providerCode)).map((p:any)=>({value:p.code??p.providerCode,label:p.name??p.providerName}));
-const seen=new Set(dynamic.map((s:any)=>s.value));
-sources.value=[...dynamic,...sources.value.filter(s=>!seen.has(s.value))];}catch{/* 保留默认来源 */}}
+const sources = [{ value: 'COROS', label: '高驰' }, { value: 'MANUAL', label: '手工录入' }, { value: 'GARMIN', label: '佳明' }, { value: 'FIT_FILE', label: 'FIT 文件' }, { value: 'LOCAL_IMPORT', label: '文件导入' }];
 const sorts = [{ value: 'DATE:DESC', label: '日期 · 由近到远' }, { value: 'DATE:ASC', label: '日期 · 由远到近' }, { value: 'DISTANCE:DESC', label: '距离 · 由大到小' }, { value: 'DISTANCE:ASC', label: '距离 · 由小到大' }, { value: 'PACE:ASC', label: '配速 · 由快到慢' }, { value: 'PACE:DESC', label: '配速 · 由慢到快' }, { value: 'HEART_RATE:DESC', label: '心率 · 由高到低' }, { value: 'HEART_RATE:ASC', label: '心率 · 由低到高' }];
 const sortValue = computed(() => applied.value.sort + ':' + applied.value.direction);
 const hasFilters = computed(() => Object.entries(applied.value).some(([key, value]) => !['sort', 'direction'].includes(key) && value != null && value !== ''));
@@ -57,7 +51,7 @@ function sortRecords(value: string) { const [sort, direction] = value.split(':')
 function backgroundRefresh() { if (active && document.visibilityState === 'visible' && !inFlight.value) void load(true); }
 function start() { if (active) return; active = true; void load(!!data.value); timer = setInterval(backgroundRefresh, 15000); window.addEventListener('focus', backgroundRefresh); document.addEventListener('visibilitychange', backgroundRefresh); }
 function stop() { active = false; ++request; inFlight.value = false; loading.value = false; if (timer) clearInterval(timer); timer = undefined; window.removeEventListener('focus', backgroundRefresh); document.removeEventListener('visibilitychange', backgroundRefresh); }
-onMounted(()=>{start();void loadSources();}); onActivated(start); onDeactivated(stop); onBeforeUnmount(stop);
+onMounted(start); onActivated(start); onDeactivated(stop); onBeforeUnmount(stop);
 </script>
 <template>
     <div class="activities-page records-studio" :style="{ '--records-on-accent': appearance.buttonText }">
