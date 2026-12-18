@@ -12,4 +12,6 @@ export const deviceApi={
   check:(id:string)=>send<SyncCheck>('POST','/devices/'+id+'/sync-check',undefined,{headers:{'Idempotency-Key':crypto.randomUUID()}}),
   async logs(params:Record<string,unknown>){const response=await http.get<ApiResponse<LogPage>>('/device-sync-logs',{params});if(response.data.code!==0)throw new Error(response.data.message);return response.data.data;},
   deviceLogs:(id:string)=>get<LogPage>('/devices/'+id+'/sync-logs'),
+  syncedCount:(id:string)=>get<{providerCode:string;displayName:string;activityCount:number}>('/devices/'+id+'/synced-count'),
+  purgeSynced:(id:string)=>send<{deletedCount:number}>('DELETE','/devices/'+id+'/synced-data'),
 };
