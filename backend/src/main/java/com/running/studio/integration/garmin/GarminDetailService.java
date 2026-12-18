@@ -78,8 +78,19 @@ public class GarminDetailService {
             String status = saved == null && !fit ? "NOT_FETCHED" : fit ? "COMPLETE" : "PARTIAL";
             List<Field> fields = new ArrayList<>();
             flatten(raw, "garmin", fields);
+            List<Object> laps = new ArrayList<>();
+            if (samples.laps() != null) samples.laps().forEach(lap -> {
+                var row = new LinkedHashMap<String, Object>();
+                row.put("distanceM", lap.distanceM()); row.put("time", lap.seconds());
+                row.put("avgHr", lap.avgHeartRate()); row.put("maxHr", lap.maxHeartRate());
+                row.put("avgCadence", lap.avgCadence()); row.put("avgPower", lap.avgPowerW());
+                row.put("intensity", lap.intensity());
+                if (lap.distanceM() != null && lap.seconds() != null && lap.distanceM() > 0)
+                    row.put("avgPace", lap.seconds() / (lap.distanceM() / 1000.0));
+                laps.add(row);
+            });
             return new View(status, saved == null ? samples.fetchedAt() : saved.fetchedAt(), List.copyOf(fields),
-                List.of(), List.of(), List.of(), "s/km", List.of(), raw, Map.copyOf(summary), fit);
+                List.of(), List.copyOf(laps), List.of(), "s/km", List.of(), raw, Map.copyOf(summary), fit);
         } catch (ApiException error) { throw error; }
         catch (Exception error) { throw new ApiException(503, "佳明详情缓存暂时无法读取，请稍后重试"); }
     }
