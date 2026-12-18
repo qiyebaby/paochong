@@ -1,5 +1,5 @@
 import type {CorosDetail} from '../../api/coros-detail';
-export interface FitSample {timestamp:string|null;distanceM:number|null;paceSeconds:number|null;heartRate:number|null;cadence:number|null;altitudeM:number|null;latitude:number|null;longitude:number|null;powerW:number|null}
+export interface FitSample {timestamp:string|null;distanceM:number|null;paceSeconds:number|null;heartRate:number|null;cadence:number|null;altitudeM:number|null;latitude:number|null;longitude:number|null;powerW:number|null;stanceTimeMs?:number|null}
 export interface ActivitySamples {status:string;message:string;source:string;samples:FitSample[];originalCount:number;bestPaceSeconds:number|null;maxHeartRate:number|null;fetchedAt:string|null}
 export interface SeriesPoint {distanceM:number;pace:number|null;heartRate:number|null;cadence:number|null;altitude:number|null}
 export type SeriesMetric='pace'|'heartRate'|'cadence'|'altitude';
