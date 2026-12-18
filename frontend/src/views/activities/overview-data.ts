@@ -1,6 +1,6 @@
 import type {CorosDetail} from '../../api/coros-detail';
 export interface FitSample {timestamp:string|null;distanceM:number|null;paceSeconds:number|null;heartRate:number|null;cadence:number|null;altitudeM:number|null;latitude:number|null;longitude:number|null;powerW:number|null;stanceTimeMs?:number|null}
-export interface FitLap {index:number;startTime:string|null;endTime:string|null;distanceM:number|null;seconds:number|null;intensity:number|null;avgHeartRate:number|null;maxHeartRate:number|null;avgCadence:number|null;avgPowerW:number|null}
+export interface FitLap {index:number;startTime:string|null;endTime:string|null;distanceM:number|null;seconds:number|null;intensity:number|null;avgHeartRate:number|null;maxHeartRate:number|null;avgCadence:number|null;avgPowerW:number|null;totalAscentM?:number|null;totalDescentM?:number|null}
 export interface ActivitySamples {status:string;message:string;source:string;samples:FitSample[];originalCount:number;bestPaceSeconds:number|null;maxHeartRate:number|null;fetchedAt:string|null;laps?:FitLap[]}
 export interface SeriesPoint {distanceM:number;pace:number|null;heartRate:number|null;cadence:number|null;altitude:number|null}
 export type SeriesMetric='pace'|'heartRate'|'cadence'|'altitude';
@@ -24,3 +24,25 @@ export function lapSeries(value:CorosDetail|undefined):SeriesPoint[]{let distanc
 export function seriesFor(metric:SeriesMetric,fit:SeriesPoint[],laps:SeriesPoint[]){return fit.some(point=>point[metric]!=null)?{points:fit,source:'FIT 原始采样'}:laps.some(point=>point[metric]!=null)?{points:laps,source:'设备分圈'}:{points:[] as SeriesPoint[],source:''};}
 export function paceVariation(points:SeriesPoint[]):number|null{const values=points.map(point=>point.pace).filter((value):value is number=>value!=null&&value>0);if(values.length<3)return null;const average=values.reduce((sum,value)=>sum+value,0)/values.length;return Math.sqrt(values.reduce((sum,value)=>sum+(value-average)**2,0)/values.length)/average*100;}
 export function devicePerformance(detail:CorosDetail|undefined){const field=detail?.fields.find(field=>field.key.startsWith('getActivityDetail')&&/^(performance|运动表现)$/i.test(field.label));if(!field)return undefined;return ({Good:'良好',Excellent:'优秀',Fair:'一般',Poor:'较差'} as Record<string,string>)[field.value]??field.value;}
+
+// 等强配速 GAP：Minetti 能耗模型。按 ~25m 分箱坡度把实际距离换算为等效平地距离，
+// GAP = 用时 / 等效距离。上坡等效距离变长、GAP 更快；下坡反之（陡下坡能耗回升由多项式体现）。
+export function gapPaceSeconds(points:{d:number;alt:number|null}[],seconds:number|null):number|null{
+ if(seconds==null||seconds<=0||points.length<2)return null;
+ const cost=(grade:number)=>{const i=Math.max(-0.45,Math.min(0.45,grade));return 155.4*i**5-30.4*i**4-43.3*i**3+46.3*i**2+19.5*i+3.6;};
+ let equiv=0,covered=0,binStart=points[0]!,prev=points[0]!;
+ const flush=(end:{d:number;alt:number|null})=>{
+   const dist=end.d-binStart.d;
+   if(dist<=0||binStart.alt==null||end.alt==null)return;
+   equiv+=dist*cost((end.alt-binStart.alt)/dist)/cost(0);covered+=dist;
+ };
+ for(const point of points.slice(1)){
+   if(point.alt==null||binStart.alt==null){flush(prev);binStart=point;prev=point;continue;}
+   if(point.d-binStart.d>=25){flush(point);binStart=point;}
+   prev=point;
+ }
+ flush(prev);
+ const total=points[points.length-1]!.d-points[0]!.d;
+ if(total<100||covered<total*0.6||equiv<=0)return null;
+ return seconds/(equiv/1000);
+}

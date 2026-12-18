@@ -12,7 +12,7 @@ public final class FitRouteParser {
     public record Point(double latitude, double longitude) {}
     public record Sample(Instant timestamp,Double distanceM,Double paceSeconds,Integer heartRate,Integer cadence,Double altitudeM,Double latitude,Double longitude,Integer powerW,Double stanceTimeMs) {}
     /** FIT lap (global 19). intensity: 0 active,1 rest,2 warmup,3 cooldown,4 recovery,5 interval. */
-    public record Lap(int index,Instant startTime,Instant endTime,Double distanceM,Double seconds,Integer intensity,Integer avgHeartRate,Integer maxHeartRate,Integer avgCadence,Double avgPowerW) {}
+    public record Lap(int index,Instant startTime,Instant endTime,Double distanceM,Double seconds,Integer intensity,Integer avgHeartRate,Integer maxHeartRate,Integer avgCadence,Double avgPowerW,Double totalAscentM,Double totalDescentM) {}
     public record Route(List<List<Point>> segments, int pointCount,Instant startedAt,Instant endedAt,List<Sample> samples,List<Lap> laps,Map<String,Double> summary) {
         public Route(List<List<Point>> segments,int pointCount,Instant startedAt,Instant endedAt){this(segments,pointCount,startedAt,endedAt,List.of(),List.of(),Map.of());}
         public Route(List<List<Point>> segments,int pointCount,Instant startedAt,Instant endedAt,List<Sample> samples){this(segments,pointCount,startedAt,endedAt,samples,List.of(),Map.of());}
@@ -50,7 +50,7 @@ public final class FitRouteParser {
             Definition def=definitions[local];if(def==null)throw invalid("缺少消息定义");
             Long latitude=null,longitude=null;long timestamp=-1;
             Double distance=null,speed=null,altitude=null;Integer heartRate=null,cadence=null,power=null;Double stance=null;
-            long lapStart=-1;Double lapDistance=null,lapSeconds=null,lapElapsed=null,lapPower=null;Integer lapIntensity=null,lapAvgHr=null,lapMaxHr=null,lapAvgCadence=null;
+            long lapStart=-1;Double lapDistance=null,lapSeconds=null,lapElapsed=null,lapPower=null;Integer lapIntensity=null,lapAvgHr=null,lapMaxHr=null,lapAvgCadence=null;Double lapAscent=null,lapDescent=null;
             Map<String,Double> session=new LinkedHashMap<>();Integer sessionSport=null;Double sessionCadence=null,sessionSpeed=null;
             if(compressed){if(lastTimestamp<0||def.fields().isEmpty()||def.fields().get(0).number()!=253||def.fields().get(0).size()!=4||(def.fields().get(0).type()&31)!=6)throw invalid("压缩时间戳定义不完整");int offset=message&31;timestamp=(lastTimestamp&~31L)+offset;if(offset<(lastTimestamp&31))timestamp+=32;}
             for(int i=0;i<def.fields().size();i++) {
@@ -110,6 +110,8 @@ public final class FitRouteParser {
                         case 16->{if(field.size()==1&&value>0&&value<=300)lapMaxHr=(int)value;}
                         case 17->{if(field.size()==1&&value>0)lapAvgCadence=(int)value;}
                         case 19->{if(field.size()==2&&value<=10000)lapPower=(double)value;}
+                        case 21->{if(field.size()==2)lapAscent=(double)value;}
+                        case 22->{if(field.size()==2)lapDescent=(double)value;}
                         case 23->{if(field.size()==1&&value<=20)lapIntensity=(int)value;}
                         default->{}
                     }
@@ -125,7 +127,7 @@ public final class FitRouteParser {
                 if(sessions==1)summary.putAll(session);else summary.clear();
             }
             if(def.global()==18&&timestamp>=0)lastRecord=Math.max(lastRecord,timestamp);
-            if(def.global()==19&&(lapDistance!=null||lapSeconds!=null||lapElapsed!=null)&&laps.size()<2000)laps.add(new Lap(laps.size()+1,lapStart<0?null:Instant.ofEpochSecond(lapStart+631065600L),timestamp<0?null:Instant.ofEpochSecond(timestamp+631065600L),lapDistance,lapSeconds!=null?lapSeconds:lapElapsed,lapIntensity,lapAvgHr,lapMaxHr,lapAvgCadence,lapPower));
+            if(def.global()==19&&(lapDistance!=null||lapSeconds!=null||lapElapsed!=null)&&laps.size()<2000)laps.add(new Lap(laps.size()+1,lapStart<0?null:Instant.ofEpochSecond(lapStart+631065600L),timestamp<0?null:Instant.ofEpochSecond(timestamp+631065600L),lapDistance,lapSeconds!=null?lapSeconds:lapElapsed,lapIntensity,lapAvgHr,lapMaxHr,lapAvgCadence,lapPower,lapAscent,lapDescent));
             if(def.global()!=20)continue;if(timestamp>=0){if(firstRecord<0)firstRecord=timestamp;lastRecord=Math.max(lastRecord,timestamp);}
             Double measuredSpeed=speed;
             if(measuredSpeed==null&&distance!=null&&previousDistance!=null&&timestamp>previousSampleTime&&previousSampleTime>=0&&distance>previousDistance)measuredSpeed=(distance-previousDistance)/(timestamp-previousSampleTime);

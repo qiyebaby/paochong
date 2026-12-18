@@ -17,14 +17,23 @@ import ActivityLapSegments from './ActivityLapSegments.vue';
 import ActivityHeartZones from './ActivityHeartZones.vue';
 import ActivityCompleteData from './ActivityCompleteData.vue';
 import ActivitySeriesChart from './ActivitySeriesChart.vue';
-import {fitSeries,lapSeries,seriesFor,type ActivitySamples} from './overview-data';
+import {fitSeries,gapPaceSeconds,lapSeries,seriesFor,type ActivitySamples} from './overview-data';
 import ActivityEditor from './ActivityEditor.vue';
 import {activityTabTitle} from './tab-title';
 import {closeWorkspaceTab} from '../../router/tab-navigation';
 const props = defineProps<{ id: string }>(); const router = useRouter(); const tabs = useTabsStore(); const data = ref<Activity>(); const summary = ref<CorosSummary>({}); const loading = ref(false); const error = ref(''); const feedback = ref(''); const editorOpen = ref(false); const deleteOpen = ref(false); const removing = ref(false); let request = 0; let active = false;
 const detail=ref<CorosDetail>();const route=ref<ActivityRoute>();const samples=ref<ActivitySamples>();const extraError=ref('');const selectedTab=ref('overview');let timer:ReturnType<typeof setInterval>|undefined;
 const sampled=computed(()=>fitSeries(samples.value)),laps=computed(()=>lapSeries(detail.value));const paceSeries=computed(()=>seriesFor('pace',sampled.value,laps.value)),heartSeries=computed(()=>seriesFor('heartRate',sampled.value,laps.value));
-const display = computed(() => data.value ? { ...data.value, ...summary.value } : undefined);
+// 等强/调整配速：高驰 summary 已有则保持；佳明 FIT 无此字段，按采样坡度 Minetti 模型计算补齐
+const effectiveSummary=computed<CorosSummary>(()=>{
+  if(summary.value.adjustedPaceSeconds!=null)return summary.value;
+  const rows=(samples.value?.samples??[]).filter(x=>x.distanceM!=null&&x.timestamp).sort((a,b)=>a.distanceM!-b.distanceM!);
+  if(rows.length<2)return summary.value;
+  const seconds=(Date.parse(rows[rows.length-1]!.timestamp!)-Date.parse(rows[0]!.timestamp!))/1000;
+  const gap=gapPaceSeconds(rows.map(x=>({d:x.distanceM!,alt:x.altitudeM})),seconds);
+  return gap==null?summary.value:{...summary.value,adjustedPaceSeconds:gap};
+});
+const display = computed(() => data.value ? { ...data.value, ...effectiveSummary.value } : undefined);
 // 垂直振幅/垂直比/触地平衡：优先 summary，旧快照无此字段时从详情原始数据兜底提取
 const dynamicsExtra = computed(() => {
     const find = (keys: string[], min: number, max: number): number | undefined => {
@@ -87,7 +96,7 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);wa
                 <ActivityOverviewHeader :activity="display" :average-pace="averagePace"/>
                 <Tabs v-model:active-key="selectedTab" class="activity-overview-tabs" :destroy-inactive-tab-pane="true">
                     <template #rightExtra><div class="detail-tab-actions"><Button size="small" @click="router.push('/activities')">返回列表</Button><Button v-if="display.editable" size="small" @click="editorOpen=true">编辑</Button><Button size="small" danger @click="deleteOpen=true">删除</Button></div></template>
-                    <Tabs.TabPane key="overview"><template #tab><span class="detail-tab-label"><StudioIcon name="dashboard"/>运动概览</span></template><ActivityOverview :activity="display" :summary="summary" :average-pace="averagePace" :detail="detail" :route="route" :samples="samples" :loading="loading" :route-error="extraError"/></Tabs.TabPane>
+                    <Tabs.TabPane key="overview"><template #tab><span class="detail-tab-label"><StudioIcon name="dashboard"/>运动概览</span></template><ActivityOverview :activity="display" :summary="effectiveSummary" :average-pace="averagePace" :detail="detail" :route="route" :samples="samples" :loading="loading" :route-error="extraError"/></Tabs.TabPane>
                     <Tabs.TabPane key="laps"><template #tab><span class="detail-tab-label"><StudioIcon name="list"/>分圈详情</span></template><ActivityLapSegments :samples="samples?.samples" :detail="detail" :fit-laps="samples?.laps"/></Tabs.TabPane>
                     <Tabs.TabPane key="zones"><template #tab><span class="detail-tab-label"><StudioIcon name="zones"/>跑步分区</span></template><ActivityHeartZones :samples="samples?.samples" :session-max-heart-rate="display.maxHeartRate??samples?.maxHeartRate"/></Tabs.TabPane>
                     <Tabs.TabPane key="pace"><template #tab><span class="detail-tab-label"><StudioIcon name="gauge"/>配速分析</span></template><ActivitySeriesChart resizable title="配速变化趋势" metric="pace" :points="paceSeries.points" :source="paceSeries.source" :average="averagePace" :best="samples?.bestPaceSeconds"/></Tabs.TabPane>

@@ -84,7 +84,7 @@ public class GarminDetailService {
                 row.put("distanceM", lap.distanceM()); row.put("time", lap.seconds());
                 row.put("avgHr", lap.avgHeartRate()); row.put("maxHr", lap.maxHeartRate());
                 row.put("avgCadence", lap.avgCadence()); row.put("avgPower", lap.avgPowerW());
-                row.put("intensity", lap.intensity());
+                row.put("intensity", lap.intensity()); row.put("elevGain", lap.totalAscentM()); row.put("totalDescent", lap.totalDescentM());
                 if (lap.distanceM() != null && lap.seconds() != null && lap.distanceM() > 0)
                     row.put("avgPace", lap.seconds() / (lap.distanceM() / 1000.0));
                 laps.add(row);

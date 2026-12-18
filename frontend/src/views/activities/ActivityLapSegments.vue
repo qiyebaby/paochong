@@ -2,7 +2,7 @@
 import {computed,ref,watch} from 'vue';
 import {Empty,Segmented,Select} from 'ant-design-vue';
 import type {CorosDetail} from '../../api/coros-detail';
-import {lapSeries,type FitLap,type FitSample} from './overview-data';
+import {gapPaceSeconds,lapSeries,type FitLap,type FitSample} from './overview-data';
 import {pace as formatPace} from './format';
 
 const props=defineProps<{samples?:FitSample[];detail?:CorosDetail;fitLaps?:FitLap[]}>();
@@ -52,12 +52,16 @@ const sampleSegments=computed<Segment[]>(()=>{
     let ascent:number|null=null,descent:number|null=null;
     const alts=inside.map(p=>p.alt).filter((v):v is number=>v!=null&&Number.isFinite(v));
     if(alts.length>1){ascent=0;descent=0;for(let i=1;i<alts.length;i++){const diff=alts[i]!-alts[i-1]!;if(diff>0)ascent+=diff;else descent-=diff;}}
-    // 等强配速估算：按净坡度修正（上坡等强更快），无海拔数据则为空
-    let gapPace:number|null=null;
-    if(paceSec!=null&&alts.length>1){
-      const grade=(alts[alts.length-1]!-alts[0]!)/(end-start);
-      gapPace=paceSec/(1+Math.max(-0.3,Math.min(0.5,grade*4.5)));
+    // 1km 分段优先用 FIT lap 的 total_ascent/total_descent（设备口径，避免采样海拔噪声累计）
+    if(segmentKm.value===1){
+      const lap=(props.fitLaps??[])[index-1];
+      if(lap&&lap.distanceM!=null&&Math.abs(lap.distanceM-(end-start))<250){
+        if(lap.totalAscentM!=null)ascent=lap.totalAscentM;
+        if(lap.totalDescentM!=null)descent=lap.totalDescentM;
+      }
     }
+    // 等强配速 GAP：Minetti 能耗模型按采样坡度计算（佳明 FIT 无此字段）
+    const gapPace=gapPaceSeconds(inside.map(p=>({d:p.d,alt:p.alt})),seconds>0?seconds:null);
     const hrs=inside.map(p=>p.hr).filter((v):v is number=>v!=null&&v>0);
     result.push({
       index,distanceM:end-start,seconds:seconds>0?seconds:null,
@@ -68,7 +72,7 @@ const sampleSegments=computed<Segment[]>(()=>{
       partial:end-start<step-50,
     });
   }
-  if(result.length>1&&result[result.length-1]!.distanceM<200){const tail=result.pop()!;const prev=result[result.length-1]!;prev.distanceM+=tail.distanceM;prev.seconds=(prev.seconds??0)+(tail.seconds??0);prev.cumulativeSeconds=tail.cumulativeSeconds;prev.pace=prev.seconds?prev.seconds/(prev.distanceM/1000):prev.pace;prev.partial=false;}
+  if(result.length>1&&result[result.length-1]!.distanceM<200){const tail=result.pop()!;const prev=result[result.length-1]!;prev.distanceM+=tail.distanceM;prev.seconds=(prev.seconds??0)+(tail.seconds??0);prev.cumulativeSeconds=tail.cumulativeSeconds;prev.pace=prev.seconds?prev.seconds/(prev.distanceM/1000):prev.pace;prev.partial=false;if(tail.ascentM!=null)prev.ascentM=(prev.ascentM??0)+tail.ascentM;if(tail.descentM!=null)prev.descentM=(prev.descentM??0)+tail.descentM;}
   return result;
 });
 
@@ -103,18 +107,22 @@ const typedSegments=computed<Segment[]>(()=>{
       const num=(v:unknown)=>{const n=Number(v);return Number.isFinite(n)&&n>0?n:null;};
       return{index:i+1,type:corosModeName(row.mode),distanceM:distanceM??0,seconds,cumulativeSeconds:seconds?cumulative:null,
         pace:seconds&&distanceM?seconds/(distanceM/1000):num(row.avgPace),gapPace:num(row.adjustedPace),heartRate:num(row.avgHr),maxHeartRate:num(row.maxHr),
-        cadence:num(row.avgCadence),strideCm:num(row.avgStrideLength),ascentM:num(row.elevGain),descentM:num(row.totalDescent),powerW:num(row.avgPower),stanceMs:num(row.groundTime),partial:false};
+        cadence:num(row.avgCadence),strideCm:num(row.avgStrideLength),ascentM:(()=>{const n=Number(row.elevGain);return Number.isFinite(n)&&n>=0&&row.elevGain!=null?n:null;})(),descentM:(()=>{const n=Number(row.totalDescent);return Number.isFinite(n)&&n>=0&&row.totalDescent!=null?n:null;})(),powerW:num(row.avgPower),stanceMs:num(row.groundTime),partial:false};
     }).filter(seg=>seg.distanceM>0);
   }
   const laps=(props.fitLaps??[]).filter(l=>l.distanceM!=null&&l.distanceM>=50);
   if(laps.some(l=>typeName(l.intensity))){
-    let cumulative=0;
+    let cumulative=0,covered=0;
+    const pts=(props.samples??[]).filter(x=>x.distanceM!=null).map(x=>({d:x.distanceM!,alt:x.altitudeM})).sort((a,b)=>a.d-b.d);
+    const base=pts[0]?.d??0;
     return laps.map((lap,i)=>{
       const seconds=lap.seconds;
       if(seconds)cumulative+=seconds;
+      const from=covered;covered+=lap.distanceM!;
+      const inside=pts.filter(x=>x.d>base+from&&x.d<=base+covered);
       return{index:i+1,type:typeName(lap.intensity),distanceM:lap.distanceM!,seconds,cumulativeSeconds:seconds?cumulative:null,
-        pace:seconds?seconds/(lap.distanceM!/1000):null,gapPace:null,heartRate:lap.avgHeartRate,maxHeartRate:lap.maxHeartRate,
-        cadence:spm(lap.avgCadence),strideCm:(()=>{const c=spm(lap.avgCadence);const pc=seconds?seconds/(lap.distanceM!/1000):null;return pc&&c?(1000/(pc/60))/c*100:null;})(),ascentM:null,descentM:null,powerW:lap.avgPowerW,stanceMs:null,partial:false};
+        pace:seconds?seconds/(lap.distanceM!/1000):null,gapPace:gapPaceSeconds(inside,seconds),heartRate:lap.avgHeartRate,maxHeartRate:lap.maxHeartRate,
+        cadence:spm(lap.avgCadence),strideCm:(()=>{const c=spm(lap.avgCadence);const pc=seconds?seconds/(lap.distanceM!/1000):null;return pc&&c?(1000/(pc/60))/c*100:null;})(),ascentM:lap.totalAscentM??null,descentM:lap.totalDescentM??null,powerW:lap.avgPowerW,stanceMs:null,partial:false};
     });
   }
   // 高驰分圈原始字段兜底
@@ -124,7 +132,9 @@ const typedSegments=computed<Segment[]>(()=>{
   const base=lapSegments.value;
   return base.map((seg,i)=>({...seg,type:typed[i]}));
 });
-const hasTypes=computed(()=>typedSegments.value.some(s=>s.type));
+// 全为「训练」/普通公里圈（如佳明自动 1km 分圈）不算训练结构，不提供训练分段视图与筛选；
+// 只有出现热身/恢复/放松等真实训练类型时才区分
+const hasTypes=computed(()=>typedSegments.value.some(s=>s.type&&s.type!=='训练'));
 watch(hasTypes,has=>{if(has&&!segmentTouched.value)segmentKm.value='training';},{immediate:true});
 const typeOptions=computed(()=>['全部',...new Set(typedSegments.value.map(s=>s.type).filter((t):t is string=>!!t))]);
 
@@ -141,7 +151,7 @@ const lapSegments=computed<Segment[]>(()=>{
 
 const fromSamples=computed(()=>sampleSegments.value.length>0);
 const segments=computed(()=>{
-  if(segmentKm.value==='training'&&typedSegments.value.length)
+  if(segmentKm.value==='training'&&hasTypes.value&&typedSegments.value.length)
     return typeFilter.value==='全部'?typedSegments.value:typedSegments.value.filter(s=>s.type===typeFilter.value);
   return fromSamples.value?sampleSegments.value:lapSegments.value;
 });
@@ -178,7 +188,7 @@ const one=(v:number|null)=>v==null?'—':v.toFixed(1);
 <template>
 <section class="lap-panel">
   <header>
-    <h2>{{segmentKm==='training'?'训练分段':'公里分段'}}</h2>
+    <h2>{{segmentKm==='training'&&hasTypes?'训练分段':'公里分段'}}</h2>
     <div class="lap-tools">
       <Select v-if="fromSamples||hasTypes" v-model:value="segmentKm" @change="segmentTouched=true" class="lap-select" aria-label="分段长度"
         :options="[...(hasTypes?[{value:'training',label:'训练分段'}]:[]),{value:1,label:'1km'},{value:2,label:'2km'},{value:3,label:'3km'},{value:5,label:'5km'},{value:10,label:'10km'},{value:21.095,label:'半马'},{value:42.19,label:'全马'}]">
@@ -226,7 +236,7 @@ const one=(v:number|null)=>v==null?'—':v.toFixed(1);
           </tr>
         </tbody>
       </table>
-      <p class="lap-note">心率 bpm · 步频 spm · 步幅 cm · 触地时间 ms · 上升/下降 m<span v-if="hasPower"> · 功率 W</span>；等强配速按坡度估算。完整原始字段可在“完整数据”查看。</p>
+      <p class="lap-note">心率 bpm · 步频 spm · 步幅 cm · 触地时间 ms · 上升/下降 m<span v-if="hasPower"> · 功率 W</span>；等强配速按 Minetti 能耗模型由采样坡度计算。完整原始字段可在“完整数据”查看。</p>
     </div>
     <div v-else-if="view==='bar'" class="lap-bars">
       <div class="lap-head"><span>{{segmentKm==='training'?'分段':'公里'}}</span><span class="lap-bar-mode"><button type="button" :class="{active:barMode==='slow'}" @click="barMode='slow'">慢配速柱长</button><button type="button" :class="{active:barMode==='fast'}" @click="barMode='fast'">快配速柱长</button></span><span class="lap-right">步频</span></div>
