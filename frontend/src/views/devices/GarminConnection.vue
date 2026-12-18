@@ -25,8 +25,9 @@ async function sync(){
   if(syncing.value)return;
   syncing.value=true;result.value=undefined;
   try{
-    const data=await send<{message:string}>('POST','/devices/'+props.device.id+'/garmin/sync',{},{timeout:600000});
-    result.value={ok:true,message:data.message};message.success('佳明同步完成');emit('updated');
+    const data=await send<{message:string;status:string}>('POST','/devices/'+props.device.id+'/garmin/sync',{},{timeout:600000});
+    result.value={ok:data.status!=='PARTIAL',message:data.message};
+    if(result.value.ok)message.success('佳明同步完成');else message.warning('部分数据待补齐，请查看同步结果');emit('updated');
   }catch(cause){result.value={ok:false,message:errorMessage(cause)};await loadStatus();}
   finally{syncing.value=false;}
 }
@@ -56,7 +57,7 @@ onMounted(loadStatus);
     <div class="garmin-controls">
       <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials" @click="sync">同步运动记录</Button>
     </div>
-    <p class="form-note">同步会一次性拉取近 3 年运动记录并去重入库，新记录自动下载 FIT 补齐轨迹、采样与分圈；之后每次点击增量补齐。密钥最长 365 天有效，到期同步会提示更新密钥。</p>
+    <p class="form-note">同步会拉取近 3 年运动记录并去重入库，同时补齐已有记录的指标、轨迹、采样与分圈；已保存的 FIT 会复用，下载失败会在下次同步重试。密钥最长 365 天有效，到期同步会提示更新密钥。</p>
   </div>
 </template>
 <style scoped>
