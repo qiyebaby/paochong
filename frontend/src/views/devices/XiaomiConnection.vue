@@ -52,11 +52,11 @@ onBeforeUnmount(stopPoll);
     <p class="form-note" v-if="status?.hasCredentials">
       已连接{{status.accountLabel?'：'+status.accountLabel:''}}<span v-if="status.authorizationStatus==='EXPIRED'">（登录已失效，请重新扫码）</span>
     </p>
-    <p class="form-note" v-else>尚未连接。点击下方按钮生成二维码，用小米账号扫码确认：手机「设置 → 小米账号」右上角扫一扫，或米家 / 小米商城扫码（小米运动健康 App 的扫一扫只能绑设备）。</p>
+    <p class="form-note" v-else>尚未连接。点击下方按钮生成二维码，用小米账号扫码确认：请用小米手机「设置 → 小米账号」右上角的扫一扫，或小米商城 App 扫码确认。不要用小米运动健康扫一扫（只能绑设备，会提示不支持的二维码），不要用米家添加设备扫码，也不要用系统相机扫。</p>
     <Alert v-if="result" :type="result.ok?'success':'warning'" show-icon :message="result.message" class="page-alert"/>
     <div v-if="qr" class="xiaomi-qr">
       <QRCode :value="qr" :size="220"/>
-      <p class="form-note">{{qrMessage}}</p>
+      <p class="form-note">{{qrMessage}}</p><p class="form-note">扫不了时，可复制下面链接到手机浏览器打开确认：</p><p class="form-note" style="word-break:break-all">{{qr}}</p>
     </div>
     <div class="xiaomi-controls">
       <Button :loading="busy" @click="startQr">{{status?.hasCredentials?'重新扫码连接':'扫码连接小米账号'}}</Button>
