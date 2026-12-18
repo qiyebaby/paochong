@@ -56,6 +56,8 @@ const elapsed=computed(()=>duration(props.activity.durationS).replace(/^00:/,'')
 @container (max-width:700px){.hero-content{padding:16px 20px}.hero-metric+.hero-metric{margin-left:12px;padding-left:12px}.hero-metric:nth-child(2){min-width:132px}.hero-secondary{width:190px;margin-left:18px;padding-left:18px;gap:12px 18px}.hero-secondary b{font-size:14px}}
 @container (max-width:620px){.hero-content{padding:10px 14px;gap:8px}.hero-meta{gap:8px}.hero-meta time{font-size:11px}.hero-source{font-size:10px}.hero-training{max-width:125px;padding:1px 5px;font-size:10px}.hero-main{flex-direction:column;align-items:flex-start;gap:6px}.hero-primary{flex:0 0 auto}.hero-metric strong{font-size:32px}.hero-metric>span{font-size:10px;line-height:12px}.hero-metric{gap:2px}.hero-metric+.hero-metric{margin-left:8px;padding-left:8px}.hero-metric:nth-child(2){min-width:0}.hero-secondary{width:100%;margin-left:0;padding-left:0;border-left:0;gap:4px 14px}.hero-secondary>div{flex-direction:row;align-items:baseline;gap:6px}.hero-secondary span{font-size:10px}.hero-secondary b{font-size:12px;line-height:16px}.hero-secondary small{font-size:9px}}
 @container (max-width:380px){.hero-metric strong{font-size:28px}.hero-metric+.hero-metric{margin-left:6px;padding-left:6px}.hero-training{max-width:102px}}
-:global([data-theme='dark']) .overview-hero{--hero-muted:#9db4a8;--hero-ink:#e8f2ec;--hero-line:#2c4438}
+:global([data-theme='dark']) .overview-hero{--hero-muted:#b9cec2;--hero-ink:#f4f8f5;--hero-line:#33503f;color:#f4f8f5}
+:global([data-theme='dark']) .hero-metric strong,:global([data-theme='dark']) .hero-secondary b{color:#f4f8f5}
+:global([data-theme='dark']) .hero-metric strong small,:global([data-theme='dark']) .hero-secondary small{color:#b9cec2}
 :global([data-theme='dark']) .hero-training{border-color:#2f6b4a;background:#12291c;color:#7fd6a8}
 </style>
