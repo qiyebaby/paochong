@@ -18,7 +18,7 @@ async function startQr(){
   if(busy.value)return;
   busy.value=true;result.value=undefined;qr.value='';stopPoll();
   try{
-    const data=await send<{sessionId:string;qr:string;message:string}>('POST','/devices/'+props.device.id+'/xiaomi/qr',{});
+    const data=await send<{sessionId:string;qr:string;loginUrl?:string;message:string}>('POST','/devices/'+props.device.id+'/xiaomi/qr',{});
     sessionId.value=data.sessionId;qr.value=data.qr;loginUrl.value=data.loginUrl||data.qr;qrMessage.value=data.message;
     timer=setInterval(async()=>{
       try{
