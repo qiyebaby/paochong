@@ -20,7 +20,7 @@ function spm(value:number|null):number|null{return value==null?null:value<=120?v
 const sampleSegments=computed<Segment[]>(()=>{
   const points=(props.samples??[])
     .filter(s=>s.distanceM!=null&&Number.isFinite(s.distanceM)&&s.timestamp)
-    .map(s=>({d:s.distanceM!,t:Date.parse(s.timestamp!),hr:s.heartRate,cad:s.cadence,alt:s.altitudeM,power:(s as unknown as {powerW?:number|null}).powerW??null}))
+    .map(s=>({d:s.distanceM!,t:Date.parse(s.timestamp!),hr:s.heartRate,cad:s.cadence,alt:s.altitudeM,power:s.powerW}))
     .filter(s=>Number.isFinite(s.t))
     .sort((a,b)=>a.d-b.d);
   if(points.length<2)return [];
@@ -61,7 +61,7 @@ const sampleSegments=computed<Segment[]>(()=>{
       cumulativeSeconds:(timeAt(end)-startTime)/1000,pace:paceSec,gapPace,
       heartRate:average(inside.map(p=>p.hr)),maxHeartRate:hrs.length?Math.max(...hrs):null,cadence,
       strideCm:paceSec&&cadence?(1000/(paceSec/60))/cadence*100:null,
-      ascentM:ascent,descentM:descent,powerW:average(inside.map(p=>p.power)),
+      ascentM:ascent,descentM:descent,powerW:average(inside.map(p=>p.power).filter(v=>v!=null&&v>0)),
       partial:end-start<step-50,
     });
   }
@@ -82,15 +82,16 @@ const lapSegments=computed<Segment[]>(()=>{
 const fromSamples=computed(()=>sampleSegments.value.length>0);
 const segments=computed(()=>fromSamples.value?sampleSegments.value:lapSegments.value);
 const hasPower=computed(()=>segments.value.some(s=>s.powerW!=null));
-const fastest=computed(()=>{
-  const full=segments.value.filter(s=>!s.partial&&s.pace!=null);
-  return full.length?Math.min(...full.map(s=>s.pace!)):null;
+const fastestIndex=computed(()=>{
+  let best:Segment|null=null;
+  for(const seg of segments.value)if(!seg.partial&&seg.pace!=null&&(best==null||seg.pace<best.pace!))best=seg;
+  return best?.index??null;
 });
 const maxPace=computed(()=>{
   const values=segments.value.map(s=>s.pace).filter((v):v is number=>v!=null);
   return values.length?Math.max(...values):1;
 });
-function isFastest(seg:Segment){return !seg.partial&&seg.pace!=null&&fastest.value!=null&&Math.abs(seg.pace-fastest.value)<0.5;}
+function isFastest(seg:Segment){return seg.index===fastestIndex.value;}
 // 柱长最大约 60% 容器宽
 function barWidth(seg:Segment){return seg.pace==null?8:Math.max(14,Math.min(60,seg.pace/maxPace.value*60));}
 function clock(seconds:number|null){if(seconds==null)return '—';const v=Math.round(seconds);const h=Math.floor(v/3600);return (h?h+':'+String(Math.floor(v%3600/60)).padStart(2,'0'):Math.floor(v/60))+':'+String(v%60).padStart(2,'0');}
@@ -126,12 +127,12 @@ const linePoints=computed(()=>{
         <template #suffixIcon><svg class="lap-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></template>
       </Select>
       <Segmented v-model:value="view" :options="[{value:'table'},{value:'bar'},{value:'line'}]">
-        <template #label="{payload}">
+        <template #label="option">
           <span class="lap-view-label">
-            <svg v-if="payload.value==='table'" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h16M9 5v14M15 5v14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-            <svg v-else-if="payload.value==='bar'" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+            <svg v-if="option.value==='table'" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h16M9 5v14M15 5v14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            <svg v-else-if="option.value==='bar'" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
             <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18 9 10l4 4 7-9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            {{payload.value==='table'?'表格':payload.value==='bar'?'柱状':'折线'}}
+            {{option.value==='table'?'表格':option.value==='bar'?'柱状':'折线'}}
           </span>
         </template>
       </Segmented>
@@ -227,7 +228,7 @@ const linePoints=computed(()=>{
 .lap-table tbody tr.fastest td{color:#d97706;font-weight:650}
 .lap-strong{font-weight:650}
 .lap-fast-tag{display:inline-block;padding:1px 10px;border-radius:999px;background:#fef3c7;color:#d97706;font-size:12px;font-weight:700}
-.lap-line svg{width:100%;height:auto;display:block}
+.lap-line svg{width:100%;max-width:920px;height:auto;display:block;margin:0 auto}
 .lap-line-label{font-size:11px;fill:var(--text);font-variant-numeric:tabular-nums}
 .lap-line-index{font-size:11px;fill:var(--muted)}
 :root[data-theme='dark'] .lap-fast-tag{background:#3a2a08;color:#fbbf24}
