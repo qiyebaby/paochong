@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import {computed,onMounted,ref} from 'vue';
-import {Alert,Button,Input,message,Radio} from 'ant-design-vue';
+import {Alert,Button,Input,message,Radio,Select} from 'ant-design-vue';
 import {send,get,errorMessage} from '../../api/client';
 import type {DeviceConfig} from '../../types/device';
+const syncScopeKey=ref('all');
+const syncScope=computed(()=>syncScopeKey.value.startsWith('limit:')?{limit:Number(syncScopeKey.value.slice(6))}:syncScopeKey.value.startsWith('days:')?{days:Number(syncScopeKey.value.slice(5))}:{});
 const props=defineProps<{device:DeviceConfig}>();
 const emit=defineEmits<{(e:'updated'):void}>();
 const apiKey=ref('');const region=ref('CN');const busy=ref(false);const syncing=ref(false);
@@ -30,7 +32,7 @@ async function sync(){
   if(syncing.value)return;
   syncing.value=true;result.value=undefined;
   try{
-    const data=await send<{message:string;status:string}>('POST','/devices/'+props.device.id+'/garmin/sync',{},{timeout:600000});
+    const data=await send<{message:string;status:string}>('POST','/devices/'+props.device.id+'/garmin/sync',syncScope.value,{timeout:600000});
     result.value={ok:data.status!=='PARTIAL',message:data.message};
     if(result.value.ok)message.success('佳明同步完成');else message.warning('部分数据待补齐，请查看同步结果');emit('updated');
   }catch(cause){result.value={ok:false,message:errorMessage(cause)};await loadStatus();}
@@ -67,6 +69,7 @@ onMounted(loadStatus);
       <Button type="primary" :loading="busy" :disabled="!apiKey.trim()" @click="connect">{{status?.hasCredentials?'更新密钥':'保存并连接'}}</Button>
     </div>
     <div class="garmin-controls">
+      <Select v-model:value="syncScopeKey" style="width:170px" :options="[{value:'all',label:'全部（近3年）'},{value:'limit:5',label:'最新 5 条'},{value:'limit:10',label:'最新 10 条'},{value:'limit:20',label:'最新 20 条'},{value:'days:7',label:'最近 7 天'},{value:'days:30',label:'最近 30 天'},{value:'days:90',label:'最近 90 天'}]"/>
       <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials" @click="sync">同步运动记录</Button>
     </div>
     <p class="form-note">同步会拉取近 3 年运动记录并去重入库，同时补齐已有记录的指标、轨迹、采样与分圈；已保存的 FIT 会复用，下载失败会在下次同步重试。密钥最长 365 天有效，到期同步会提示更新密钥。</p>
