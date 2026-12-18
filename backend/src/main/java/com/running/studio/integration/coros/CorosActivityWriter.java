@@ -40,6 +40,16 @@ public class CorosActivityWriter {
             var query=new QueryWrapper<RunningActivity>().eq("user_id",user).eq("provider_code","COROS")
                 .eq("external_activity_id",draft.externalActivityId());
             var prior=activities.selectOne(query);
+            if(prior!=null&&Boolean.TRUE.equals(prior.getDeleted())){
+                // 用户删除后重新同步：恢复该记录并按最新数据回填，计入新增以便一条龙补详情
+                activities.update(null,new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<RunningActivity>().eq("id",prior.getId()).eq("user_id",user)
+                    .set("deleted",false).set("deleted_at",null).set("device_config_id",device).set("external_sport_type",draft.nativeSportType())
+                    .set("sport_type",draft.sportType()).set("activity_name",draft.activityName())
+                    .set("distance_m",draft.distanceM()).set("duration_s",draft.durationS())
+                    .set("average_heart_rate",draft.averageHeartRate()).set("calories",draft.calories())
+                    .setSql("version=version+1").set("updated_at",DeviceService.now()));
+                created.add(prior.getId().toString());continue;
+            }
             if(prior!=null){
                 if(!Boolean.TRUE.equals(prior.getDeleted())&&(prior.getDeviceConfigId()==null||prior.getExternalSportType()==null)&&draft.nativeSportType()!=null){
                     activities.update(null,new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<RunningActivity>().eq("id",prior.getId()).eq("user_id",user).eq("deleted",false).and(q->q.isNull("device_config_id").or().isNull("external_sport_type")).and(q->q.isNull("device_config_id").or().eq("device_config_id",device)).and(q->q.isNull("external_sport_type").or().eq("external_sport_type",draft.nativeSportType())).set("device_config_id",device).set("external_sport_type",draft.nativeSportType()).set("updated_at",DeviceService.now()));
