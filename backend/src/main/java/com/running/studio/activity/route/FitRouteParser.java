@@ -75,7 +75,8 @@ public final class FitRouteParser {
                         case 23->{if(field.size()==2)session.put("totalDescentM",(double)value);}
                         case 24->{if(field.size()==1&&value<=50)session.put("aerobicTrainingEffect",value/10.0);}
                         case 137->{if(field.size()==1&&value<=50)session.put("anaerobicTrainingEffect",value/10.0);}
-                        case 91->{if(field.size()==2&&value>0)session.put("averageGroundContactTimeMs",value/10.0);}
+                        case 91->{if(field.size()==2){double ms=value/10.0;if(ms>=150&&ms<=400)session.put("averageGroundContactTimeMs",ms);}}
+                        case 89->{if(field.size()==2&&value>0&&value<=500)session.put("averageVerticalOscillationCm",value/100.0);}
                         case 174->{if(field.size()==2&&value>0)session.put("averageStrideLengthM",value/10000.0);}
                         default->{}
                     }
@@ -95,7 +96,7 @@ public final class FitRouteParser {
                         case 2->{if(field.size()==2&&altitude==null)altitude=value/5.0-500;}
                         case 78->{if(field.size()==4)altitude=value/5.0-500;}
                         case 7->{if(field.size()==2&&value<=10000)power=(int)value;}
-                        case 39->{if(field.size()==2&&value>0&&value<=10000)stance=value/10.0;}
+                        case 41->{if(field.size()==2){double ms=value/10.0;if(ms>=150&&ms<=400)stance=ms;}} // 39=垂直振幅(mm) 41=触地时间(ms,scale10)
                         default->{}
                     }
                 }

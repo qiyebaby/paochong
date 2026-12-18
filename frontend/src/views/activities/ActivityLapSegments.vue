@@ -68,7 +68,7 @@ const sampleSegments=computed<Segment[]>(()=>{
       cumulativeSeconds:(timeAt(end)-startTime)/1000,pace:paceSec,gapPace,
       heartRate:average(inside.map(p=>p.hr)),maxHeartRate:hrs.length?Math.max(...hrs):null,cadence,
       strideCm:paceSec&&cadence?(1000/(paceSec/60))/cadence*100:null,
-      ascentM:ascent,descentM:descent,powerW:average(inside.map(p=>p.power).filter(v=>v!=null&&v>0)),stanceMs:average(inside.map(p=>p.stance).filter(v=>v!=null&&v>0)),
+      ascentM:ascent,descentM:descent,powerW:average(inside.map(p=>p.power).filter(v=>v!=null&&v>0)),stanceMs:average(inside.map(p=>p.stance).filter(v=>v!=null&&v>=150&&v<=400)),
       partial:end-start<step-50,
     });
   }
@@ -107,7 +107,7 @@ const typedSegments=computed<Segment[]>(()=>{
       const num=(v:unknown)=>{const n=Number(v);return Number.isFinite(n)&&n>0?n:null;};
       return{index:i+1,type:corosModeName(row.mode),distanceM:distanceM??0,seconds,cumulativeSeconds:seconds?cumulative:null,
         pace:seconds&&distanceM?seconds/(distanceM/1000):num(row.avgPace),gapPace:num(row.adjustedPace),heartRate:num(row.avgHr),maxHeartRate:num(row.maxHr),
-        cadence:num(row.avgCadence),strideCm:num(row.avgStrideLength),ascentM:(()=>{const n=Number(row.elevGain);return Number.isFinite(n)&&n>=0&&row.elevGain!=null?n:null;})(),descentM:(()=>{const n=Number(row.totalDescent);return Number.isFinite(n)&&n>=0&&row.totalDescent!=null?n:null;})(),powerW:num(row.avgPower),stanceMs:num(row.groundTime),partial:false};
+        cadence:num(row.avgCadence),strideCm:num(row.avgStrideLength),ascentM:(()=>{const n=Number(row.elevGain);return Number.isFinite(n)&&n>=0&&row.elevGain!=null?n:null;})(),descentM:(()=>{const n=Number(row.totalDescent);return Number.isFinite(n)&&n>=0&&row.totalDescent!=null?n:null;})(),powerW:num(row.avgPower),stanceMs:(()=>{const n=num(row.groundTime);return n!=null&&n>=150&&n<=400?n:null;})(),partial:false};
     }).filter(seg=>seg.distanceM>0);
   }
   const laps=(props.fitLaps??[]).filter(l=>l.distanceM!=null&&l.distanceM>=50);
@@ -178,7 +178,7 @@ function summaryAfter(index:number):string|null{
   const dist=group.reduce((a,s)=>a+s.distanceM,0);
   const secs=group.reduce((a,s)=>a+(s.seconds??0),0);
   if(!dist||!secs)return null;
-  return `近${(dist/1000).toFixed(dist%1000?2:0)}公里 ${clock(secs)} · ${formatPace(secs/(dist/1000)).replace('/km','')}`;
+  return `前${(dist/1000).toFixed(dist%1000?2:0)}公里 ${clock(secs)} · ${formatPace(secs/(dist/1000)).replace('/km','')}`;
 }
 function tip(seg:Segment){return [`第${seg.index}段${seg.type?' '+seg.type:''} ${(seg.distanceM/1000).toFixed(2)}km`,`配速 ${formatPace(seg.pace)}`,`平均心率 ${round(seg.heartRate)} bpm`,`步频 ${round(seg.cadence)} spm`,seg.powerW!=null?`功率 ${round(seg.powerW)} W`:null,seg.stanceMs!=null?`触地 ${round(seg.stanceMs)} ms`:null].filter(Boolean).join('\n');}
 const round=(v:number|null)=>v==null?'—':String(Math.round(v));
@@ -219,9 +219,9 @@ const one=(v:number|null)=>v==null?'—':v.toFixed(1);
         </tr></thead>
         <tbody>
           <tr v-for="seg in segments" :key="seg.index" :class="{fastest:isFastest(seg)}">
-            <td><span v-if="isFastest(seg)&&segmentKm!=='training'" class="lap-fast-tag">最快</span><template v-else>{{seg.index}}</template></td>
+            <td>{{seg.index}}<span v-if="isFastest(seg)&&segmentKm!=='training'" class="lap-fast-tag">最快</span></td>
             <td v-if="showType"><span class="lap-type" :style="{color:seg.type?TYPE_COLORS[seg.type]:undefined}">{{seg.type??'—'}}</span></td>
-            <td>{{(seg.distanceM/1000).toFixed(segmentKm==='training'||seg.partial?2:1)}}</td>
+            <td>{{(seg.distanceM/1000).toFixed(2)}}</td>
             <td class="lap-strong">{{formatPace(seg.pace).replace('/km','')}}</td>
             <td>{{round(seg.heartRate)}}</td>
             <td>{{clock(seg.cumulativeSeconds)}}</td>
@@ -287,7 +287,7 @@ const one=(v:number|null)=>v==null?'—':v.toFixed(1);
 .lap-table tbody tr:nth-child(odd){background:var(--soft)}
 .lap-table tbody tr.fastest td{color:#d97706;font-weight:650}
 .lap-strong{font-weight:650}
-.lap-fast-tag{display:inline-block;padding:1px 10px;border-radius:999px;background:#fef3c7;color:#d97706;font-size:12px;font-weight:700}
+.lap-fast-tag{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;background:#fef3c7;color:#d97706;font-size:12px;font-weight:700}
 :root[data-theme='dark'] .lap-cadence.fastest,:root[data-theme='dark'] .lap-table tbody tr.fastest td{color:#fbbf24}
 @media(max-width:600px){.lap-panel{padding:14px}.lap-head,.lap-row{grid-template-columns:40px 1fr 48px;gap:8px}.lap-summary{padding-left:48px}}
 .lap-bar-mode{display:inline-flex;gap:4px}.lap-bar-mode button{border:1px solid var(--border);background:var(--surface);color:var(--muted);border-radius:6px;padding:2px 10px;font-size:12px;cursor:pointer}.lap-bar-mode button.active{background:#36a174;border-color:#36a174;color:#fff}

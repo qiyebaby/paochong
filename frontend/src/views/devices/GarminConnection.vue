@@ -4,6 +4,8 @@ import {Alert,Button,Input,message,Radio,Select} from 'ant-design-vue';
 import {send,get,errorMessage} from '../../api/client';
 import type {DeviceConfig} from '../../types/device';
 const syncScopeKey=ref('all');
+const syncElapsed=ref(0);let syncTimer:ReturnType<typeof setInterval>|undefined;
+const scopeLabel=computed(()=>syncScopeKey.value.startsWith('limit:')?'最新 '+syncScopeKey.value.slice(6)+' 条':syncScopeKey.value.startsWith('days:')?'最近 '+syncScopeKey.value.slice(5)+' 天':'近 3 年全部');
 const syncScope=computed(()=>syncScopeKey.value.startsWith('limit:')?{limit:Number(syncScopeKey.value.slice(6))}:syncScopeKey.value.startsWith('days:')?{days:Number(syncScopeKey.value.slice(5))}:{});
 const props=defineProps<{device:DeviceConfig}>();
 const emit=defineEmits<{(e:'updated'):void}>();
@@ -30,13 +32,13 @@ async function connect(){
 }
 async function sync(){
   if(syncing.value)return;
-  syncing.value=true;result.value=undefined;
+  syncing.value=true;result.value=undefined;syncElapsed.value=0;syncTimer=setInterval(()=>syncElapsed.value++,1000);
   try{
     const data=await send<{message:string;status:string}>('POST','/devices/'+props.device.id+'/garmin/sync',syncScope.value,{timeout:600000});
     result.value={ok:data.status!=='PARTIAL',message:data.message};
     if(result.value.ok)message.success('佳明同步完成');else message.warning('部分数据待补齐，请查看同步结果');emit('updated');
   }catch(cause){result.value={ok:false,message:errorMessage(cause)};await loadStatus();}
-  finally{syncing.value=false;}
+  finally{syncing.value=false;if(syncTimer)clearInterval(syncTimer);}
 }
 onMounted(loadStatus);
 </script>
@@ -71,8 +73,9 @@ onMounted(loadStatus);
     <div class="garmin-controls">
       <Select v-model:value="syncScopeKey" style="width:170px" :options="[{value:'all',label:'全部（近3年）'},{value:'limit:5',label:'最新 5 条'},{value:'limit:10',label:'最新 10 条'},{value:'limit:20',label:'最新 20 条'},{value:'days:7',label:'最近 7 天'},{value:'days:30',label:'最近 30 天'},{value:'days:90',label:'最近 90 天'}]"/>
       <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials" @click="sync">同步运动记录</Button>
+      <span v-if="syncing" class="form-note">同步中…已用 {{syncElapsed}} 秒，正在拉取{{scopeLabel}}并补齐 FIT 轨迹/采样/分圈，请勿重复点击</span>
     </div>
-    <p class="form-note">同步会拉取近 3 年运动记录并去重入库，同时补齐已有记录的指标、轨迹、采样与分圈；已保存的 FIT 会复用，下载失败会在下次同步重试。密钥最长 365 天有效，到期同步会提示更新密钥。</p>
+    <p class="form-note">同步会拉取{{scopeLabel}}运动记录并去重入库，同时补齐已有记录的指标、轨迹、采样与分圈；已保存的 FIT 会复用，下载失败会在下次同步重试。密钥最长 365 天有效，到期同步会提示更新密钥。</p>
   </div>
 </template>
 <style scoped>
