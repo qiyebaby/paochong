@@ -1,1 +1,1 @@
-export type StudioIconName='brand'|'dashboard'|'sun'|'moon'|'refresh'|'run'|'database'|'arrow'|'check'|'info'|'server'|'route'|'heart'|'gauge'|'clock'|'calendar'|'settings'|'sun-cloud'|'trophy'|'file'|'pen';
+export type StudioIconName='brand'|'dashboard'|'sun'|'moon'|'refresh'|'run'|'database'|'arrow'|'check'|'info'|'server'|'route'|'heart'|'gauge'|'clock'|'calendar'|'settings'|'sun-cloud'|'trophy'|'file'|'pen'|'flame'|'footprints'|'mountain'|'zap';
