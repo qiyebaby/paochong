@@ -147,7 +147,7 @@ public class GarminService {
     }
 
     /** 拉近 3 年活动去重入库；已有活动更新缺失指标并重试 FIT，单条失败不拖整批。 */
-    public Map<String, Object> sync(Long user, Long deviceId) {
+    public Map<String, Object> sync(Long user, Long deviceId, com.running.studio.integration.SyncScope scope) {
         requireGarmin(user, deviceId);
         var device = devices.owned(user, deviceId, false);
         var log = new ProviderSyncLog();
@@ -164,7 +164,7 @@ public class GarminService {
             String[] credential = loadCredential(user, deviceId);
             String region = credential[1];
             String end = LocalDate.now().toString();
-            String start = LocalDate.now().minusYears(3).toString();
+            String start = (scope != null && scope.days() != null && scope.days() > 0 ? LocalDate.now().minusDays(scope.days()) : LocalDate.now().minusYears(3)).toString();
             java.util.List<JsonNode> rows;
             try {
                 rows = client.searchActivities(region, token(user, deviceId, credential, false), start, end, 5000);
@@ -172,6 +172,7 @@ public class GarminService {
                 // token 可能提前失效，强制换新重试一次
                 rows = client.searchActivities(region, token(user, deviceId, credential, true), start, end, 5000);
             }
+            if (scope != null && scope.limit() != null && scope.limit() > 0 && rows.size() > scope.limit()) rows = rows.subList(0, scope.limit());
             int received = 0, created = 0, existing = 0, updated = 0, fitOk = 0, fitFail = 0, fitUnavailable = 0, failed = 0;
             String token = token(user, deviceId, credential, false);
             for (var row : rows) {
