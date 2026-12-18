@@ -18,7 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ActivityService {
     public record Filter(int page,int pageSize,Instant start,Instant end,BigDecimal minDistanceM,BigDecimal maxDistanceM,String sportType,String provider,String keyword,String sort,String direction) {}
-    private static final String PACE_SQL="CASE WHEN sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN') AND distance_m>0 AND COALESCE(moving_duration_s,duration_s)>0 THEN 1000.0*COALESCE(moving_duration_s,duration_s)/distance_m ELSE NULL END";
+    private static final String PACE_SQL="CASE WHEN sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN') AND distance_m>0 AND duration_s>0 THEN 1000.0*duration_s/distance_m ELSE NULL END";
     private static final Map<String,String> SORTS=Map.of("DATE","start_time","DISTANCE","distance_m","PACE",PACE_SQL,"HEART_RATE","average_heart_rate");
     private static final Map<String,String> SOURCES=Map.of("MANUAL","用户手工录入","COROS","COROS 高驰","GARMIN","Garmin 佳明","FIT_FILE","FIT 文件","LOCAL_IMPORT","本地导入");
     private final RunningActivityMapper mapper;
@@ -68,9 +68,9 @@ public class ActivityService {
     }
     public View get(Long user,Long id) { return view(owned(user,id)); }
     public View view(RunningActivity row) {
-        Integer effective=row.getMovingDurationS()==null?row.getDurationS():row.getMovingDurationS();
+        Integer effective=row.getDurationS(); // 平均配速统一按总用时口径，与详情一致；移动平均配速单独展示
         BigDecimal pace=java.util.List.of("OUTDOOR_RUN","INDOOR_RUN","TRAIL_RUN").contains(row.getSportType())&&row.getDistanceM()!=null&&row.getDistanceM().signum()>0&&effective!=null&&effective>0?BigDecimal.valueOf(effective).multiply(BigDecimal.valueOf(1000)).divide(row.getDistanceM(),3,RoundingMode.HALF_UP):null;
-        return new View(row.getId().toString(),row.getActivityName(),row.getSportType(),row.getProviderCode(),SOURCES.getOrDefault(row.getProviderCode(),row.getProviderCode()),instant(row.getStartTime()),row.getDistanceM(),row.getDurationS(),row.getMovingDurationS(),pace,pace==null?"UNKNOWN":row.getMovingDurationS()==null?"RECORDED_TIME":"MOVING_TIME",row.getAverageHeartRate(),row.getMaxHeartRate(),row.getAverageCadence(),row.getTotalAscent(),row.getCalories(),row.getVo2max(),row.getTrainingLoadValue(),row.getNotes(),row.getVersion(),"MANUAL".equals(row.getProviderCode()),"AVAILABLE".equals(row.getRouteStatus()),files!=null&&files.hasSamples(row.getUserId(),row.getId()),instant(row.getCreatedAt()),instant(row.getUpdatedAt()),row.getTrainingCode(),row.getTrainingKind(),row.getTrainingLabel(),row.getTrainingLabelEn(),row.getRouteStatus()==null?"NOT_FETCHED":row.getRouteStatus());
+        return new View(row.getId().toString(),row.getActivityName(),row.getSportType(),row.getProviderCode(),SOURCES.getOrDefault(row.getProviderCode(),row.getProviderCode()),instant(row.getStartTime()),row.getDistanceM(),row.getDurationS(),row.getMovingDurationS(),pace,pace==null?"UNKNOWN":"RECORDED_TIME",row.getAverageHeartRate(),row.getMaxHeartRate(),row.getAverageCadence(),row.getTotalAscent(),row.getCalories(),row.getVo2max(),row.getTrainingLoadValue(),row.getNotes(),row.getVersion(),"MANUAL".equals(row.getProviderCode()),"AVAILABLE".equals(row.getRouteStatus()),files!=null&&files.hasSamples(row.getUserId(),row.getId()),instant(row.getCreatedAt()),instant(row.getUpdatedAt()),row.getTrainingCode(),row.getTrainingKind(),row.getTrainingLabel(),row.getTrainingLabelEn(),row.getRouteStatus()==null?"NOT_FETCHED":row.getRouteStatus());
     }
     private void fill(RunningActivity row,Write input) {
         if(input.movingDurationS()!=null&&input.movingDurationS()>input.durationS()) throw new ApiException(400,"移动时长不能大于计时时长");
@@ -94,8 +94,10 @@ public class ActivityService {
         if(changed!=1) throw new ApiException(409,"记录已被修改，请刷新后重试");return get(user,id);
     }
     @Transactional public void delete(Long user,Long id,int version) {
-        var row=owned(user,id);int changed=mapper.delete(new QueryWrapper<RunningActivity>().eq("id",id).eq("user_id",user).eq("deleted",false).eq("version",version));
+        var row=owned(user,id);
+        // 软删除：重新同步时恢复同一行，复用原活动 ID，旧链接不失效（彻底删除走数据来源 purge）
+        int changed=mapper.update(null,new UpdateWrapper<RunningActivity>().eq("id",id).eq("user_id",user).eq("deleted",false).eq("version",version)
+            .set("deleted",true).set("deleted_at",now()).set("updated_at",now()).setSql("version=version+1"));
         if(changed!=1) throw new ApiException(409,"记录已被修改，请刷新后重试");
-        if(events!=null)events.publishEvent(new Deleted(user,id,row.getDeviceConfigId(),row.getExternalActivityId()));
     }
 }

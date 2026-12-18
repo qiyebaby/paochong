@@ -112,7 +112,7 @@ function clock(seconds:number){
     <div class="zones-basis">
       <span v-if="fromProfile">本次区间基于：最大心率 {{maxHr}}，静息心率 {{restHr}}（个人资料）</span>
       <span v-else>本次区间基于：最大心率 {{maxHr}}（{{profileLoaded?'个人资料未填写，按本次活动估算':'读取个人资料中'}}），静息心率 {{restHr}}。在个人资料中填写最大/静息心率后自动按你的数值计算。</span>
-      <span>占比按 FIT 采样时长计算。6 区间为高驰心率分区（积极恢复→无氧动力），边界按最大心率比例划分。</span>
+      <span>占比按 FIT 采样时长计算，合计可能与总用时差 1~2 秒（采样取整）。6 区间为高驰心率分区（积极恢复→无氧动力），边界按最大心率比例划分。</span>
     </div>
   </template>
   <Empty v-else :image="Empty.PRESENTED_IMAGE_SIMPLE" description="暂无心率采样，无法计算分区"/>

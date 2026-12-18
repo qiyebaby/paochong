@@ -49,7 +49,7 @@ const dynamicsExtra = computed(() => {
         };
         return walk(detail.value?.raw, 0);
     };
-    const stance = (samples.value?.samples ?? []).map(s => s.stanceTimeMs).filter((v): v is number => v != null && v > 0);
+    const stance = (samples.value?.samples ?? []).map(s => s.stanceTimeMs).filter((v): v is number => v != null && v >= 150 && v <= 400);
     return {
         verticalOscillationCm: summary.value.averageVerticalOscillationCm ?? find(['avgVerticalOscillation', 'averageVerticalOscillation', 'averageVerticalOscillationCm', 'strideHeight'], 1, 30),
         verticalRatio: summary.value.averageVerticalRatio ?? find(['avgVerticalRatio', 'averageVerticalRatio'], 1, 30),
@@ -57,7 +57,7 @@ const dynamicsExtra = computed(() => {
         groundContactMs: summary.value.averageGroundContactTimeMs ?? (stance.length ? stance.reduce((a, b) => a + b, 0) / stance.length : undefined),
     };
 });
-const averagePace = computed(() => { if (summary.value.deviceAveragePaceSeconds != null) return summary.value.deviceAveragePaceSeconds; const row = display.value; if (!row || !['OUTDOOR_RUN', 'INDOOR_RUN', 'TRAIL_RUN'].includes(row.sportType) || row.distanceM == null || row.distanceM <= 0) return null; const seconds = row.movingDurationS ?? row.durationS; return seconds != null && seconds > 0 ? seconds * 1000 / row.distanceM : null; });
+const averagePace = computed(() => { const row = display.value; if (!row || !['OUTDOOR_RUN', 'INDOOR_RUN', 'TRAIL_RUN'].includes(row.sportType) || row.distanceM == null || row.distanceM <= 0) return summary.value.deviceAveragePaceSeconds ?? null; const seconds = row.durationS; return seconds != null && seconds > 0 ? seconds * 1000 / row.distanceM : summary.value.deviceAveragePaceSeconds ?? null; }); // 平均配速按总用时，与列表同口径；移动/调整配速单独展示
 async function load(quiet=false){
     const id=props.id;const generation=++request;if(!quiet)loading.value=true;error.value='';
     try{
