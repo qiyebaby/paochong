@@ -103,10 +103,24 @@ public class XiaomiClient {
         return new QrChallenge(loginUrl, qr, lp, deviceId);
     }
 
-    /** 长轮询等待用户扫码确认（阻塞至多约 120 秒），成功后换服务 token。 */
+    /** 长轮询等待用户确认：小米票据有效期 300 秒，lp 可能提前返回空/超时，循环续挂至票据过期。 */
     public Session pollQr(QrChallenge challenge) {
-        var response = get(challenge.lpUrl(), Map.of("deviceId", challenge.deviceId()), Duration.ofSeconds(130));
-        return loginResult(response, Map.of(), challenge.deviceId(), "扫码登录");
+        long deadline = System.currentTimeMillis() + 290_000;
+        while (true) {
+            long remain = deadline - System.currentTimeMillis();
+            if (remain <= 0) throw new ApiException(409, "二维码已过期，请重新生成");
+            try {
+                var response = get(challenge.lpUrl(), Map.of("deviceId", challenge.deviceId()),
+                    Duration.ofMillis(Math.min(remain, 130_000)));
+                String body = response.body() == null ? "" : response.body().trim();
+                if (body.isEmpty() || body.equals("&&&START&&&")) continue;
+                return loginResult(response, Map.of(), challenge.deviceId(), "扫码登录");
+            } catch (ApiException e) {
+                if (e.getMessage() != null && e.getMessage().contains("无法连接小米服务器")
+                        && System.currentTimeMillis() < deadline) continue;
+                throw e;
+            }
+        }
     }
 
     /** 用保存的 passToken 续期服务 token，免重新扫码。 */

@@ -25,7 +25,8 @@ async function startQr(){
         const state=await get<{status:string;message:string}>('/devices/'+props.device.id+'/xiaomi/qr/'+sessionId.value);
         qrMessage.value=state.message;
         if(state.status==='AUTHORIZED'){stopPoll();qr.value='';message.success(state.message);await loadStatus();emit('updated');}
-        else if(state.status==='FAILED'||state.status==='EXPIRED'){stopPoll();result.value={ok:false,message:state.message};}
+        else if(state.status==='EXPIRED'){stopPoll();qrMessage.value='二维码已过期，正在自动刷新…';startQr();}
+        else if(state.status==='FAILED'){stopPoll();result.value={ok:false,message:state.message};}
       }catch{/* 轮询失败下次再试 */}
     },2000);
   }catch(cause){result.value={ok:false,message:errorMessage(cause)};}
