@@ -9,8 +9,11 @@ import java.time.Instant;
 public final class FitRouteParser {
     public record Point(double latitude, double longitude) {}
     public record Sample(Instant timestamp,Double distanceM,Double paceSeconds,Integer heartRate,Integer cadence,Double altitudeM,Double latitude,Double longitude,Integer powerW,Double stanceTimeMs) {}
-    public record Route(List<List<Point>> segments, int pointCount,Instant startedAt,Instant endedAt,List<Sample> samples) {
-        public Route(List<List<Point>> segments,int pointCount,Instant startedAt,Instant endedAt){this(segments,pointCount,startedAt,endedAt,List.of());}
+    /** FIT lap (global 19). intensity: 0 active,1 rest,2 warmup,3 cooldown,4 recovery,5 interval. */
+    public record Lap(int index,Instant startTime,Instant endTime,Double distanceM,Double seconds,Integer intensity,Integer avgHeartRate,Integer maxHeartRate,Integer avgCadence,Double avgPowerW) {}
+    public record Route(List<List<Point>> segments, int pointCount,Instant startedAt,Instant endedAt,List<Sample> samples,List<Lap> laps) {
+        public Route(List<List<Point>> segments,int pointCount,Instant startedAt,Instant endedAt){this(segments,pointCount,startedAt,endedAt,List.of(),List.of());}
+        public Route(List<List<Point>> segments,int pointCount,Instant startedAt,Instant endedAt,List<Sample> samples){this(segments,pointCount,startedAt,endedAt,samples,List.of());}
     }
     private record Field(int number, int size, int type) {}
     private record Definition(boolean bigEndian, int global, List<Field> fields, int developerBytes) {}
@@ -28,7 +31,7 @@ public final class FitRouteParser {
         if(crc(bytes,end)!=unsigned(bytes,end,2,false))throw invalid("文件校验失败");
         Definition[] definitions=new Definition[16];
         List<List<Point>> segments=new ArrayList<>();List<Point> segment=new ArrayList<>();
-        List<Sample> samples=new ArrayList<>();Double previousDistance=null;long previousSampleTime=-1;
+        List<Sample> samples=new ArrayList<>();List<Lap> laps=new ArrayList<>();Double previousDistance=null;long previousSampleTime=-1;
         int cursor=header,count=0;long lastTimestamp=-1,previousGpsTimestamp=-1,sessionStart=-1,firstRecord=-1,lastRecord=-1;boolean gap=false;
         while(cursor<end) {
             int message=bytes[cursor++]&255;boolean compressed=(message&128)!=0;
@@ -44,6 +47,7 @@ public final class FitRouteParser {
             Definition def=definitions[local];if(def==null)throw invalid("缺少消息定义");
             Long latitude=null,longitude=null;long timestamp=-1;
             Double distance=null,speed=null,altitude=null;Integer heartRate=null,cadence=null,power=null;Double stance=null;
+            long lapStart=-1;Double lapDistance=null,lapSeconds=null,lapElapsed=null,lapPower=null;Integer lapIntensity=null,lapAvgHr=null,lapMaxHr=null,lapAvgCadence=null;
             if(compressed){if(lastTimestamp<0||def.fields().isEmpty()||def.fields().get(0).number()!=253||def.fields().get(0).size()!=4||(def.fields().get(0).type()&31)!=6)throw invalid("压缩时间戳定义不完整");int offset=message&31;timestamp=(lastTimestamp&~31L)+offset;if(offset<(lastTimestamp&31))timestamp+=32;}
             for(int i=0;i<def.fields().size();i++) {
                 Field field=def.fields().get(i);if(compressed&&i==0)continue;
@@ -69,10 +73,26 @@ public final class FitRouteParser {
                         default->{}
                     }
                 }
+                if(def.global()==19&&List.of(1,2,4).contains(field.size())){
+                    long value=unsigned(bytes,cursor,field.size(),def.bigEndian());long invalid=field.size()==4?0xffffffffL:(1L<<(8*field.size()))-1;
+                    if(value!=invalid)switch(field.number()){
+                        case 2->{if(field.size()==4)lapStart=value;}
+                        case 8->{if(field.size()==4)lapSeconds=value/1000.0;}
+                        case 7->{if(field.size()==4)lapElapsed=value/1000.0;}
+                        case 9->{if(field.size()==4)lapDistance=value/100.0;}
+                        case 15->{if(field.size()==1&&value>0&&value<=300)lapAvgHr=(int)value;}
+                        case 16->{if(field.size()==1&&value>0&&value<=300)lapMaxHr=(int)value;}
+                        case 17->{if(field.size()==1&&value>0)lapAvgCadence=(int)value;}
+                        case 19->{if(field.size()==2&&value<=10000)lapPower=(double)value;}
+                        case 23->{if(field.size()==1&&value<=20)lapIntensity=(int)value;}
+                        default->{}
+                    }
+                }
                 cursor+=field.size();
             }
             require(cursor,def.developerBytes(),end);cursor+=def.developerBytes();if(timestamp>=0)lastTimestamp=timestamp;
             if(def.global()==18&&timestamp>=0)lastRecord=Math.max(lastRecord,timestamp);
+            if(def.global()==19&&(lapDistance!=null||lapSeconds!=null||lapElapsed!=null)&&laps.size()<2000)laps.add(new Lap(laps.size()+1,lapStart<0?null:Instant.ofEpochSecond(lapStart+631065600L),timestamp<0?null:Instant.ofEpochSecond(timestamp+631065600L),lapDistance,lapSeconds!=null?lapSeconds:lapElapsed,lapIntensity,lapAvgHr,lapMaxHr,lapAvgCadence,lapPower));
             if(def.global()!=20)continue;if(timestamp>=0){if(firstRecord<0)firstRecord=timestamp;lastRecord=Math.max(lastRecord,timestamp);}
             Double measuredSpeed=speed;
             if(measuredSpeed==null&&distance!=null&&previousDistance!=null&&timestamp>previousSampleTime&&previousSampleTime>=0&&distance>previousDistance)measuredSpeed=(distance-previousDistance)/(timestamp-previousSampleTime);
@@ -90,7 +110,7 @@ public final class FitRouteParser {
         List<List<Point>> sampled=new ArrayList<>();
         for(List<Point> points:segments){int limit=Math.max(2,(int)Math.ceil(points.size()*1500.0/Math.max(1,count)));sampled.add(sample(points,limit));}
         long start=sessionStart>=0?sessionStart:firstRecord;
-        return new Route(List.copyOf(sampled),count,start<0?null:Instant.ofEpochSecond(start+631065600L),lastRecord<0?null:Instant.ofEpochSecond(lastRecord+631065600L),List.copyOf(samples));
+        return new Route(List.copyOf(sampled),count,start<0?null:Instant.ofEpochSecond(start+631065600L),lastRecord<0?null:Instant.ofEpochSecond(lastRecord+631065600L),List.copyOf(samples),List.copyOf(laps));
     }
     private List<Point> sample(List<Point> points,int limit){if(points.size()<=limit)return List.copyOf(points);List<Point> result=new ArrayList<>();for(int i=0;i<limit;i++)result.add(points.get((int)Math.round(i*(points.size()-1.0)/(limit-1))));return List.copyOf(result);}
     private static long unsigned(byte[] bytes,int at,int size,boolean big){long value=0;for(int i=0;i<size;i++)value|=(long)(bytes[at+i]&255)<<(8*(big?size-i-1:i));return value;}

@@ -2,15 +2,16 @@
 import {computed,ref} from 'vue';
 import {Empty,Segmented,Select} from 'ant-design-vue';
 import type {CorosDetail} from '../../api/coros-detail';
-import {lapSeries,type FitSample} from './overview-data';
+import {lapSeries,type FitLap,type FitSample} from './overview-data';
 import {pace as formatPace} from './format';
 
-const props=defineProps<{samples?:FitSample[];detail?:CorosDetail}>();
+const props=defineProps<{samples?:FitSample[];detail?:CorosDetail;fitLaps?:FitLap[]}>();
 const view=ref<'table'|'bar'>('table');
 const barMode=ref<'slow'|'fast'>('slow');
-const segmentKm=ref(1);
+const segmentKm=ref<number|'training'>(1);
+const typeFilter=ref('全部');
 
-interface Segment{index:number;distanceM:number;seconds:number|null;cumulativeSeconds:number|null;pace:number|null;gapPace:number|null;heartRate:number|null;maxHeartRate:number|null;cadence:number|null;strideCm:number|null;ascentM:number|null;descentM:number|null;powerW:number|null;stanceMs:number|null;partial:boolean}
+interface Segment{index:number;type?:string;distanceM:number;seconds:number|null;cumulativeSeconds:number|null;pace:number|null;gapPace:number|null;heartRate:number|null;maxHeartRate:number|null;cadence:number|null;strideCm:number|null;ascentM:number|null;descentM:number|null;powerW:number|null;stanceMs:number|null;partial:boolean}
 
 function average(values:(number|null|undefined)[]):number|null{
   const valid=values.filter((v):v is number=>v!=null&&Number.isFinite(v)&&v>0);
@@ -27,7 +28,7 @@ const sampleSegments=computed<Segment[]>(()=>{
   if(points.length<2)return [];
   const base=points[0]!.d,total=points[points.length-1]!.d-base;
   if(total<100)return [];
-  const step=segmentKm.value*1000;
+  const step=(typeof segmentKm.value==='number'?segmentKm.value:1)*1000;
   const timeAt=(dist:number):number=>{
     const target=base+dist;
     for(let i=1;i<points.length;i++){
@@ -69,6 +70,43 @@ const sampleSegments=computed<Segment[]>(()=>{
   return result;
 });
 
+
+// 训练类型：FIT lap intensity（0训练 1恢复 2热身 3放松 4恢复 5训练）或高驰分圈类型字段
+const TYPE_COLORS:Record<string,string>={'热身':'#f0762b','训练':'#d9a514','恢复':'#36a174','放松':'#8b5cf6'};
+function typeName(raw:unknown):string|undefined{
+  if(raw==null)return undefined;
+  const text=String(raw).trim();
+  const byNumber:Record<string,string>={'0':'训练','1':'恢复','2':'热身','3':'放松','4':'恢复','5':'训练'};
+  if(byNumber[text])return byNumber[text];
+  const lower=text.toLowerCase();
+  if(/warm|热身/.test(lower))return '热身';
+  if(/cool|放松|冷身/.test(lower))return '放松';
+  if(/rest|recover|恢复/.test(lower))return '恢复';
+  if(/active|interval|train|训练|间歇/.test(lower))return '训练';
+  return undefined;
+}
+const typedSegments=computed<Segment[]>(()=>{
+  const laps=(props.fitLaps??[]).filter(l=>l.distanceM!=null&&l.distanceM>0);
+  if(laps.some(l=>typeName(l.intensity))){
+    let cumulative=0;
+    return laps.map((lap,i)=>{
+      const seconds=lap.seconds;
+      if(seconds)cumulative+=seconds;
+      return{index:i+1,type:typeName(lap.intensity),distanceM:lap.distanceM!,seconds,cumulativeSeconds:seconds?cumulative:null,
+        pace:seconds?seconds/(lap.distanceM!/1000):null,gapPace:null,heartRate:lap.avgHeartRate,maxHeartRate:lap.maxHeartRate,
+        cadence:spm(lap.avgCadence),strideCm:null,ascentM:null,descentM:null,powerW:lap.avgPowerW,stanceMs:null,partial:false};
+    });
+  }
+  // 高驰分圈原始字段兜底
+  const rows=props.detail?.laps??[];
+  const typed=rows.map(row=>typeName(row.type??row.lapType??row.intensity??row.segmentType??row.trainingType??row.lap_type));
+  if(!typed.some(Boolean))return [];
+  const base=lapSegments.value;
+  return base.map((seg,i)=>({...seg,type:typed[i]}));
+});
+const hasTypes=computed(()=>typedSegments.value.some(s=>s.type));
+const typeOptions=computed(()=>['全部',...new Set(typedSegments.value.map(s=>s.type).filter((t):t is string=>!!t))]);
+
 const lapSegments=computed<Segment[]>(()=>{
   const points=lapSeries(props.detail);
   let prev=0,cumulative=0;
@@ -81,7 +119,12 @@ const lapSegments=computed<Segment[]>(()=>{
 });
 
 const fromSamples=computed(()=>sampleSegments.value.length>0);
-const segments=computed(()=>fromSamples.value?sampleSegments.value:lapSegments.value);
+const segments=computed(()=>{
+  if(segmentKm.value==='training'&&typedSegments.value.length)
+    return typeFilter.value==='全部'?typedSegments.value:typedSegments.value.filter(s=>s.type===typeFilter.value);
+  return fromSamples.value?sampleSegments.value:lapSegments.value;
+});
+const showType=computed(()=>segmentKm.value==='training'&&hasTypes.value);
 const hasPower=computed(()=>segments.value.some(s=>s.powerW!=null));
 const hasStance=computed(()=>segments.value.some(s=>s.stanceMs!=null));
 const fastestIndex=computed(()=>{
@@ -93,20 +136,20 @@ const maxPace=computed(()=>{
   const values=segments.value.map(s=>s.pace).filter((v):v is number=>v!=null);
   return values.length?Math.max(...values):1;
 });
-function isFastest(seg:Segment){return seg.index===fastestIndex.value;}
+function isFastest(seg:Segment){return segmentKm.value!=='training'&&seg.index===fastestIndex.value;}
 // 柱长最大约 60% 容器宽
 const minPace=computed(()=>{const v=segments.value.map(s=>s.pace).filter((x):x is number=>x!=null);return v.length?Math.min(...v):1;});
 function barWidth(seg:Segment){if(seg.pace==null)return 8;const ratio=barMode.value==='slow'?seg.pace/maxPace.value:minPace.value/seg.pace;return Math.max(14,Math.min(60,ratio*60));}
 function clock(seconds:number|null){if(seconds==null)return '—';const v=Math.round(seconds);const h=Math.floor(v/3600);return (h?h+':'+String(Math.floor(v%3600/60)).padStart(2,'0'):Math.floor(v/60))+':'+String(v%60).padStart(2,'0');}
 function summaryAfter(index:number):string|null{
-  if((index+1)%5!==0)return null;
+  if(segmentKm.value==='training'||(index+1)%5!==0)return null;
   const group=segments.value.slice(index-4,index+1);
   const dist=group.reduce((a,s)=>a+s.distanceM,0);
   const secs=group.reduce((a,s)=>a+(s.seconds??0),0);
   if(!dist||!secs)return null;
   return `近${(dist/1000).toFixed(dist%1000?2:0)}公里 ${clock(secs)} · ${formatPace(secs/(dist/1000)).replace('/km','')}`;
 }
-function tip(seg:Segment){return [`第${seg.index}段 ${(seg.distanceM/1000).toFixed(2)}km`,`配速 ${formatPace(seg.pace)}`,`平均心率 ${round(seg.heartRate)} bpm`,`步频 ${round(seg.cadence)} spm`,seg.powerW!=null?`功率 ${round(seg.powerW)} W`:null,seg.stanceMs!=null?`触地 ${round(seg.stanceMs)} ms`:null].filter(Boolean).join('\n');}
+function tip(seg:Segment){return [`第${seg.index}段${seg.type?' '+seg.type:''} ${(seg.distanceM/1000).toFixed(2)}km`,`配速 ${formatPace(seg.pace)}`,`平均心率 ${round(seg.heartRate)} bpm`,`步频 ${round(seg.cadence)} spm`,seg.powerW!=null?`功率 ${round(seg.powerW)} W`:null,seg.stanceMs!=null?`触地 ${round(seg.stanceMs)} ms`:null].filter(Boolean).join('\n');}
 const round=(v:number|null)=>v==null?'—':String(Math.round(v));
 const one=(v:number|null)=>v==null?'—':v.toFixed(1);
 
@@ -116,8 +159,8 @@ const one=(v:number|null)=>v==null?'—':v.toFixed(1);
   <header>
     <h2>公里分段</h2>
     <div class="lap-tools">
-      <Select v-if="fromSamples" v-model:value="segmentKm" class="lap-select" aria-label="分段长度"
-        :options="[{value:1,label:'1km'},{value:2,label:'2km'},{value:3,label:'3km'},{value:5,label:'5km'},{value:10,label:'10km'},{value:21.095,label:'半马'},{value:42.19,label:'全马'}]">
+      <Select v-if="fromSamples||hasTypes" v-model:value="segmentKm" class="lap-select" aria-label="分段长度"
+        :options="[...(hasTypes?[{value:'training',label:'训练分段'}]:[]),{value:1,label:'1km'},{value:2,label:'2km'},{value:3,label:'3km'},{value:5,label:'5km'},{value:10,label:'10km'},{value:21.095,label:'半马'},{value:42.19,label:'全马'}]">
         <template #suffixIcon><svg class="lap-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></template>
       </Select>
       <Segmented v-model:value="view" :options="[{value:'table'},{value:'bar'}]">
@@ -131,19 +174,23 @@ const one=(v:number|null)=>v==null?'—':v.toFixed(1);
       </Segmented>
     </div>
   </header>
-  <p v-if="!fromSamples&&segments.length" class="lap-note">无 FIT 采样，以下为设备原生分圈。</p>
+  <div v-if="showType" class="lap-type-filter">
+    <button v-for="option in typeOptions" :key="option" type="button" :class="{active:typeFilter===option}" @click="typeFilter=option">{{option}}</button>
+  </div>
+  <p v-if="!fromSamples&&segments.length&&segmentKm!=='training'" class="lap-note">无 FIT 采样，以下为设备原生分圈。</p>
   <template v-if="segments.length">
     <div v-if="view==='table'" class="lap-table-wrap">
       <table class="lap-table">
         <thead><tr>
-          <th>序号</th><th>距离 (km)</th><th>配速 (min/km)</th><th>平均心率</th><th>累计时间</th><th>等强配速 (min/km)</th>
+          <th>序号</th><th v-if="showType">类型</th><th>距离 (km)</th><th>配速 (min/km)</th><th>平均心率</th><th>累计时间</th><th>等强配速 (min/km)</th>
           <th>最大心率</th><th>步频</th><th>步幅</th><th v-if="hasStance">触地时间</th><th>上升</th><th>下降</th>
           <th v-if="hasPower">跑步功率</th>
         </tr></thead>
         <tbody>
           <tr v-for="seg in segments" :key="seg.index" :class="{fastest:isFastest(seg)}">
-            <td><span v-if="isFastest(seg)" class="lap-fast-tag">最快</span><template v-else>{{seg.index}}</template></td>
-            <td>{{(seg.distanceM/1000).toFixed(seg.partial?2:1)}}</td>
+            <td><span v-if="isFastest(seg)&&segmentKm!=='training'" class="lap-fast-tag">最快</span><template v-else>{{seg.index}}</template></td>
+            <td v-if="showType"><span class="lap-type" :style="{color:seg.type?TYPE_COLORS[seg.type]:undefined}">{{seg.type??'—'}}</span></td>
+            <td>{{(seg.distanceM/1000).toFixed(segmentKm==='training'||seg.partial?2:1)}}</td>
             <td class="lap-strong">{{formatPace(seg.pace).replace('/km','')}}</td>
             <td>{{round(seg.heartRate)}}</td>
             <td>{{clock(seg.cumulativeSeconds)}}</td>
@@ -161,10 +208,10 @@ const one=(v:number|null)=>v==null?'—':v.toFixed(1);
       <p class="lap-note">心率 bpm · 步频 spm · 步幅 cm · 触地时间 ms · 上升/下降 m<span v-if="hasPower"> · 功率 W</span>；等强配速按坡度估算。完整原始字段可在“完整数据”查看。</p>
     </div>
     <div v-else-if="view==='bar'" class="lap-bars">
-      <div class="lap-head"><span>公里</span><span class="lap-bar-mode"><button type="button" :class="{active:barMode==='slow'}" @click="barMode='slow'">慢配速柱长</button><button type="button" :class="{active:barMode==='fast'}" @click="barMode='fast'">快配速柱长</button></span><span class="lap-right">步频</span></div>
+      <div class="lap-head"><span>{{segmentKm==='training'?'分段':'公里'}}</span><span class="lap-bar-mode"><button type="button" :class="{active:barMode==='slow'}" @click="barMode='slow'">慢配速柱长</button><button type="button" :class="{active:barMode==='fast'}" @click="barMode='fast'">快配速柱长</button></span><span class="lap-right">步频</span></div>
       <template v-for="(seg,i) in segments" :key="seg.index">
         <div class="lap-row" :title="tip(seg)">
-          <span class="lap-index">{{seg.partial?(seg.distanceM/1000).toFixed(2):seg.index}}</span>
+          <span class="lap-index">{{seg.partial?(seg.distanceM/1000).toFixed(2):seg.index}}<em v-if="showType&&seg.type" class="lap-type" :style="{color:TYPE_COLORS[seg.type]}">{{seg.type}}</em></span>
           <div class="lap-track">
             <div class="lap-bar" :class="{fastest:isFastest(seg)}" :style="{width:barWidth(seg)+'%'}">
               <span>{{formatPace(seg.pace).replace('/km','')}}</span>
@@ -213,4 +260,9 @@ const one=(v:number|null)=>v==null?'—':v.toFixed(1);
 :root[data-theme='dark'] .lap-cadence.fastest,:root[data-theme='dark'] .lap-table tbody tr.fastest td{color:#fbbf24}
 @media(max-width:600px){.lap-panel{padding:14px}.lap-head,.lap-row{grid-template-columns:40px 1fr 48px;gap:8px}.lap-summary{padding-left:48px}}
 .lap-bar-mode{display:inline-flex;gap:4px}.lap-bar-mode button{border:1px solid var(--border);background:var(--surface);color:var(--muted);border-radius:6px;padding:2px 10px;font-size:12px;cursor:pointer}.lap-bar-mode button.active{background:#36a174;border-color:#36a174;color:#fff}
+.lap-type{font-weight:700;font-style:normal}
+.lap-index em{display:block;font-size:12px;margin-top:2px}
+.lap-type-filter{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.lap-type-filter button{border:1px solid var(--border);background:var(--surface);color:var(--muted);border-radius:999px;padding:5px 18px;font-size:13px;cursor:pointer}
+.lap-type-filter button.active{background:#36a174;border-color:#36a174;color:#fff;font-weight:650}
 </style>
