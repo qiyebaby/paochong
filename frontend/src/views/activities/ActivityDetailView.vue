@@ -8,6 +8,8 @@ import { useTabsStore } from '../../stores/tabs';
 import type { Activity } from '../../types/activity';
 import {corosDetailApi,type CorosDetail,type CorosSummary} from '../../api/coros-detail';
 import {garminDetailApi} from '../../api/garmin-detail';
+import {get as apiGet} from '../../api/client';
+const fitDetailApi={get:(id:string)=>apiGet<any>('/activities/'+id+'/fit-detail')};
 import {huaweiDetailApi} from '../../api/huawei-detail';
 import {get} from '../../api/client';
 import type {ActivityRoute} from '../../api/activity-route';
@@ -66,8 +68,8 @@ async function load(quiet=false){
         if(generation!==request||id!==props.id)return;
         if(result.id!==id)throw new Error('运动记录编号不匹配，请重新打开详情');
         data.value=result;tabs.rename('/activities/'+id,activityTabTitle(result.sportType,result.startTime));
-        if(result.providerCode==='COROS'||result.providerCode==='GARMIN'||result.providerCode==='HUAWEI'){
-            const provider=result.providerCode==='GARMIN'?garminDetailApi:result.providerCode==='HUAWEI'?huaweiDetailApi:corosDetailApi;
+        if(result.providerCode==='COROS'||result.providerCode==='GARMIN'||result.providerCode==='HUAWEI'||result.providerCode==='FIT_FILE'){
+            const provider=result.providerCode==='GARMIN'?garminDetailApi:result.providerCode==='HUAWEI'?huaweiDetailApi:result.providerCode==='FIT_FILE'?fitDetailApi:corosDetailApi;
             const values=await Promise.allSettled([provider.get(id),get<ActivityRoute>('/activities/'+id+'/route'),get<ActivitySamples>('/activities/'+id+'/samples')]);
             if(generation!==request||id!==props.id)return;
             const messages:string[]=[];

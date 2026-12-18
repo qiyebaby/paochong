@@ -57,6 +57,7 @@ public final class FitRouteParser {
                 Field field=def.fields().get(i);if(compressed&&i==0)continue;
                 require(cursor,field.size(),end);
                 if(field.number()==253&&field.size()==4&&(field.type()&31)==6){long value=unsigned(bytes,cursor,4,def.bigEndian());if(value!=0xffffffffL)timestamp=value;}
+                if(def.global()==0&&field.number()==1&&field.size()==2){long value=unsigned(bytes,cursor,2,def.bigEndian());if(value!=0xffffL)summary.put("manufacturer",(double)value);}
                 if(def.global()==18&&field.number()==2&&field.size()==4&&(field.type()&31)==6){long value=unsigned(bytes,cursor,4,def.bigEndian());if(value!=0xffffffffL&&(sessionStart<0||value<sessionStart))sessionStart=value;}
                 if(def.global()==18&&List.of(1,2,4).contains(field.size())&&List.of(0,2,4,6).contains(field.type()&31)){
                     long value=unsigned(bytes,cursor,field.size(),def.bigEndian());long invalid=field.size()==4?0xffffffffL:(1L<<(8*field.size()))-1;
@@ -122,6 +123,7 @@ public final class FitRouteParser {
             require(cursor,def.developerBytes(),end);cursor+=def.developerBytes();if(timestamp>=0)lastTimestamp=timestamp;
             if(def.global()==18){
                 sessions++;
+                if(sessionSport!=null)session.put("sport",(double)sessionSport);
                 if(sessionCadence!=null&&sessionSport!=null){if(sessionSport==1)session.put("averageCadence",sessionCadence*2);else if(sessionSport==2)session.put("averageCadence",sessionCadence);}
                 if(sessionSpeed!=null)session.put("deviceAveragePaceSeconds",1000.0/sessionSpeed);
                 // A multisport FIT has separate sessions; none is an activity-level summary.
