@@ -145,7 +145,7 @@ public class HuaweiService {
     }
 
     /** 一次性拉取近 3 年运动记录（10 天窗口）去重入库；软删除恢复；失效自动续期重试一次。 */
-    public Map<String, Object> sync(Long user, Long deviceId) {
+    public Map<String, Object> sync(Long user, Long deviceId, com.running.studio.integration.SyncScope scope) {
         requireHuawei(user, deviceId);
         var device = devices.owned(user, deviceId, false);
         var log = new ProviderSyncLog();
@@ -165,7 +165,7 @@ public class HuaweiService {
                 saveTokens(user, deviceId, tokens);
             }
             LocalDate end = LocalDate.now();
-            LocalDate start = end.minusYears(3);
+            LocalDate start = end.minusDays(scope==null?1095:scope.daysOr(1095));
             java.util.List<HuaweiClient.Session> sessions;
             try {
                 sessions = client.fetchSessions(tokens, start, end);
@@ -174,6 +174,8 @@ public class HuaweiService {
                 saveTokens(user, deviceId, tokens);
                 sessions = client.fetchSessions(tokens, start, end);
             }
+            sessions.sort((a,b)->Long.compare(b.startMs(),a.startMs()));
+            if (scope != null && scope.hasLimit() && sessions.size() > scope.limit()) sessions = sessions.subList(0, scope.limit());
             int created = 0, existing = 0;
             for (var s : sessions) {
                 int r = upsert(user, deviceId, s);

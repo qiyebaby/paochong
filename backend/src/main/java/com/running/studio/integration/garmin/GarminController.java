@@ -32,7 +32,7 @@ public class GarminController {
         return ApiResponse.success(service.connect(CurrentUser.id(auth), id, input.apiKey(), input.region()));
     }
     @PostMapping("/api/devices/{id}/garmin/sync")
-    public ApiResponse<Map<String, Object>> sync(Authentication auth, @PathVariable Long id) {
-        return ApiResponse.success(service.sync(CurrentUser.id(auth), id));
+    public ApiResponse<Map<String, Object>> sync(Authentication auth, @PathVariable Long id, @RequestBody(required=false) com.running.studio.integration.SyncScope scope) {
+        return ApiResponse.success(service.sync(CurrentUser.id(auth), id, scope));
     }
 }
