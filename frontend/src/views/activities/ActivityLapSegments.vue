@@ -85,7 +85,25 @@ function typeName(raw:unknown):string|undefined{
   if(/active|interval|train|训练|间歇/.test(lower))return '训练';
   return undefined;
 }
+function corosModeName(raw:unknown):string|undefined{
+  // 高驰 queryActivityLapData 的 mode: 2训练 3恢复 4热身 5放松; 0/8 普通分圈
+  return ({'2':'训练','3':'恢复','4':'热身','5':'放松'} as Record<string,string>)[String(raw)];
+}
 const typedSegments=computed<Segment[]>(()=>{
+  // 优先高驰分圈 mode（真实训练分段），FIT intensity 兜底
+  const rows0=props.detail?.laps??[];
+  if(rows0.some(row=>corosModeName(row.mode))){
+    let cumulative=0;
+    return rows0.map((row,i)=>{
+      const distanceM=Number(row.distance)>0?Number(row.distance)/100:null;
+      const seconds=Number(row.time)>0?Number(row.time):null;
+      if(seconds)cumulative+=seconds;
+      const num=(v:unknown)=>{const n=Number(v);return Number.isFinite(n)&&n>0?n:null;};
+      return{index:i+1,type:corosModeName(row.mode),distanceM:distanceM??0,seconds,cumulativeSeconds:seconds?cumulative:null,
+        pace:seconds&&distanceM?seconds/(distanceM/1000):num(row.avgPace),gapPace:num(row.adjustedPace),heartRate:num(row.avgHr),maxHeartRate:num(row.maxHr),
+        cadence:num(row.avgCadence),strideCm:num(row.avgStrideLength),ascentM:num(row.elevGain),descentM:num(row.totalDescent),powerW:num(row.avgPower),stanceMs:num(row.groundTime),partial:false};
+    }).filter(seg=>seg.distanceM>0);
+  }
   const laps=(props.fitLaps??[]).filter(l=>l.distanceM!=null&&l.distanceM>0);
   if(laps.some(l=>typeName(l.intensity))){
     let cumulative=0;
