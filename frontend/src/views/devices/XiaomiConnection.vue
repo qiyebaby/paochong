@@ -6,7 +6,7 @@ import type {DeviceConfig} from '../../types/device';
 const props=defineProps<{device:DeviceConfig}>();
 const emit=defineEmits<{(e:'updated'):void}>();
 const status=ref<{authorizationStatus:string;accountLabel:string;hasCredentials:boolean}>();
-const qr=ref('');const sessionId=ref('');const qrMessage=ref('');const busy=ref(false);const syncing=ref(false);
+const qr=ref('');const loginUrl=ref('');const sessionId=ref('');const qrMessage=ref('');const busy=ref(false);const syncing=ref(false);
 const result=ref<{ok:boolean;message:string}>();
 let timer:ReturnType<typeof setInterval>|undefined;
 async function loadStatus(){
@@ -19,7 +19,7 @@ async function startQr(){
   busy.value=true;result.value=undefined;qr.value='';stopPoll();
   try{
     const data=await send<{sessionId:string;qr:string;message:string}>('POST','/devices/'+props.device.id+'/xiaomi/qr',{});
-    sessionId.value=data.sessionId;qr.value=data.qr;qrMessage.value=data.message;
+    sessionId.value=data.sessionId;qr.value=data.qr;loginUrl.value=data.loginUrl||data.qr;qrMessage.value=data.message;
     timer=setInterval(async()=>{
       try{
         const state=await get<{status:string;message:string}>('/devices/'+props.device.id+'/xiaomi/qr/'+sessionId.value);
@@ -41,6 +41,7 @@ async function sync(){
   }catch(cause){result.value={ok:false,message:errorMessage(cause)};await loadStatus();}
   finally{syncing.value=false;}
 }
+function openLogin(){if(loginUrl.value)window.open(loginUrl.value,"_blank");}
 onMounted(loadStatus);
 onBeforeUnmount(stopPoll);
 </script>
@@ -52,11 +53,11 @@ onBeforeUnmount(stopPoll);
     <p class="form-note" v-if="status?.hasCredentials">
       已连接{{status.accountLabel?'：'+status.accountLabel:''}}<span v-if="status.authorizationStatus==='EXPIRED'">（登录已失效，请重新扫码）</span>
     </p>
-    <p class="form-note" v-else>尚未连接。点击下方按钮生成二维码，用小米账号扫码确认：手机「设置 → 小米账号」右上角扫一扫，或米家 / 小米商城扫码（小米运动健康 App 的扫一扫只能绑设备）。</p>
+    <p class="form-note" v-else>尚未连接。点击下方按钮生成二维码，用小米账号扫码确认：请用小米手机「设置 → 小米账号」右上角的扫一扫，或小米商城 App 扫码确认。不要用小米运动健康扫一扫（只能绑设备，会提示不支持的二维码），不要用米家添加设备扫码，也不要用系统相机扫。</p>
     <Alert v-if="result" :type="result.ok?'success':'warning'" show-icon :message="result.message" class="page-alert"/>
     <div v-if="qr" class="xiaomi-qr">
       <QRCode :value="qr" :size="220"/>
-      <p class="form-note">{{qrMessage}}</p>
+      <p class="form-note">{{qrMessage}}</p><Button type="primary" @click="openLogin">在浏览器打开登录页（推荐）</Button><p class="form-note">新标签打开小米账号登录页，登录确认后这里会自动完成连接，无需扫码。</p>
     </div>
     <div class="xiaomi-controls">
       <Button :loading="busy" @click="startQr">{{status?.hasCredentials?'重新扫码连接':'扫码连接小米账号'}}</Button>
