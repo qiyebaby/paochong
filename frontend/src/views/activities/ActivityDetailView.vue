@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, onActivated, onDeactivated, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { Alert, Button, Descriptions, Empty, Modal, Spin, Table, Tabs } from 'ant-design-vue';
+import { Alert, Button, Descriptions, Empty, Modal, Spin, Tabs } from 'ant-design-vue';
 import { activityApi } from '../../api/activities';
 import { errorMessage } from '../../api/client';
 import { useTabsStore } from '../../stores/tabs';
@@ -11,6 +11,7 @@ import {get} from '../../api/client';
 import type {ActivityRoute} from '../../api/activity-route';
 import ActivityOverviewHeader from './ActivityOverviewHeader.vue';
 import ActivityOverview from './ActivityOverview.vue';
+import ActivityLapSegments from './ActivityLapSegments.vue';
 import ActivitySeriesChart from './ActivitySeriesChart.vue';
 import {fitSeries,lapSeries,seriesFor,type ActivitySamples} from './overview-data';
 import ActivityEditor from './ActivityEditor.vue';
@@ -21,7 +22,6 @@ import {closeWorkspaceTab} from '../../router/tab-navigation';
 const props = defineProps<{ id: string }>(); const router = useRouter(); const tabs = useTabsStore(); const data = ref<Activity>(); const summary = ref<CorosSummary>({}); const loading = ref(false); const error = ref(''); const feedback = ref(''); const editorOpen = ref(false); const deleteOpen = ref(false); const removing = ref(false); let request = 0; let active = false;
 const detail=ref<CorosDetail>();const route=ref<ActivityRoute>();const samples=ref<ActivitySamples>();const extraError=ref('');const selectedTab=ref('overview');let timer:ReturnType<typeof setInterval>|undefined;
 const sampled=computed(()=>fitSeries(samples.value)),laps=computed(()=>lapSeries(detail.value));const paceSeries=computed(()=>seriesFor('pace',sampled.value,laps.value)),heartSeries=computed(()=>seriesFor('heartRate',sampled.value,laps.value));
-const lapColumns=computed(()=>detail.value?.columns.map(column=>({title:column.title,dataIndex:column.key,key:column.key,width:150,ellipsis:true}))??[]);
 const display = computed(() => data.value ? { ...data.value, ...summary.value } : undefined);
 const averagePace = computed(() => { if (summary.value.deviceAveragePaceSeconds != null) return summary.value.deviceAveragePaceSeconds; const row = display.value; if (!row || !['OUTDOOR_RUN', 'INDOOR_RUN', 'TRAIL_RUN'].includes(row.sportType) || row.distanceM == null || row.distanceM <= 0) return null; const seconds = row.movingDurationS ?? row.durationS; return seconds != null && seconds > 0 ? seconds * 1000 / row.distanceM : null; });
 async function load(quiet=false){const id=props.id;const generation=++request;if(!quiet)loading.value=true;error.value='';try{const result=await activityApi.detail(id);if(generation!==request||id!==props.id)return;if(result.id!==id)throw new Error('运动记录编号不匹配，请重新打开详情');data.value=result;tabs.rename('/activities/'+id,activityTabTitle(result.sportType,result.startTime));if(result.providerCode==='COROS'){const values=await Promise.allSettled([corosDetailApi.get(id),get<ActivityRoute>('/activities/'+id+'/route'),get<ActivitySamples>('/activities/'+id+'/samples')]);if(generation!==request||id!==props.id)return;const messages:string[]=[];if(values[0].status==='fulfilled'){detail.value=values[0].value;summary.value=values[0].value.summary??{};}else messages.push('运动详情：'+errorMessage(values[0].reason));if(values[1].status==='fulfilled')route.value=values[1].value;else messages.push('GPS轨迹：'+errorMessage(values[1].reason));if(values[2].status==='fulfilled')samples.value=values[2].value;else messages.push('FIT采样：'+errorMessage(values[2].reason));extraError.value=messages.join('；');}else{detail.value=undefined;summary.value={};route.value=undefined;samples.value=undefined;extraError.value='';}}catch(cause){if(generation===request){error.value=errorMessage(cause);if(!quiet)data.value=undefined;}}finally{if(generation===request)loading.value=false;}}
@@ -42,7 +42,7 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);wa
                 <Tabs v-model:active-key="selectedTab" class="activity-overview-tabs" :destroy-inactive-tab-pane="true">
                     <template #rightExtra><div class="detail-tab-actions"><Button size="small" @click="router.push('/activities')">返回列表</Button><Button v-if="display.editable" size="small" @click="editorOpen=true">编辑</Button><Button size="small" danger @click="deleteOpen=true">删除</Button></div></template>
                     <Tabs.TabPane key="overview" tab="运动概览"><ActivityOverview :activity="display" :summary="summary" :average-pace="averagePace" :detail="detail" :route="route" :samples="samples" :loading="loading" :route-error="extraError"/></Tabs.TabPane>
-                    <Tabs.TabPane key="laps" tab="分圈详情"><section class="overview-tab-panel"><h2>设备原生分圈</h2><Table :columns="lapColumns" :data-source="detail?.laps??[]" size="small" :pagination="{pageSize:10,showSizeChanger:true}" :scroll="{x:Math.max(600,lapColumns.length*150)}"><template #emptyText><Empty :image="Empty.PRESENTED_IMAGE_SIMPLE" description="此记录尚未提供可用分圈数据"/></template></Table><p>未注明单位的分圈指标保留原始值，完整字段和导出可在“完整数据”查看。</p></section></Tabs.TabPane>
+                    <Tabs.TabPane key="laps" tab="分圈详情"><ActivityLapSegments :samples="samples?.samples" :detail="detail"/></Tabs.TabPane>
                     <Tabs.TabPane key="pace" tab="配速分析"><ActivitySeriesChart title="配速变化趋势" metric="pace" :points="paceSeries.points" :source="paceSeries.source" :average="averagePace" :best="samples?.bestPaceSeconds"/></Tabs.TabPane>
                     <Tabs.TabPane key="heart" tab="心率分析"><ActivitySeriesChart title="心率变化趋势" metric="heartRate" :points="heartSeries.points" :source="heartSeries.source" :average="display.averageHeartRate" :best="display.maxHeartRate??samples?.maxHeartRate"/></Tabs.TabPane>
                     <Tabs.TabPane key="dynamics" tab="跑步动态"><section class="overview-tab-panel"><h2>跑姿指标</h2><Descriptions :column="{xs:1,sm:2}" size="small"><Descriptions.Item label="平均步频">{{display.averageCadence??'—'}} spm</Descriptions.Item><Descriptions.Item label="平均步幅">{{summary.averageStrideLengthM??'—'}} m</Descriptions.Item><Descriptions.Item label="平均功率">{{summary.averagePowerW??'—'}} W</Descriptions.Item></Descriptions><p>触地时间、垂直振幅、左右平衡等指标尚未提供时保持空缺。</p></section><ActivitySeriesChart title="FIT步频采样（原始rpm）" metric="cadence" :points="sampled" source="FIT原始采样"/></Tabs.TabPane>
