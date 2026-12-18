@@ -174,6 +174,7 @@ public class GarminService {
             }
             if (scope != null && scope.limit() != null && scope.limit() > 0 && rows.size() > scope.limit()) rows = rows.subList(0, scope.limit());
             int received = 0, created = 0, existing = 0, updated = 0, fitOk = 0, fitFail = 0, fitUnavailable = 0, failed = 0;
+            String firstFitError = null;
             String token = token(user, deviceId, credential, false);
             for (var row : rows) {
                 received++;
@@ -199,7 +200,7 @@ public class GarminService {
                         }
                         changed |= enrich(user, result.id(), details.get(user, result.id()).summary());
                     } catch (GarminClient.AuthFailed e) { throw e; }
-                    catch (Exception e) { fitFail++; }
+                    catch (Exception e) { fitFail++; if (firstFitError == null) firstFitError = e.getMessage(); }
                     if (!result.created() && changed) updated++;
                 } catch (GarminClient.AuthFailed e) { throw e; }
                 catch (Exception e) { failed++; }
@@ -211,7 +212,7 @@ public class GarminService {
             log.setErrorMessage("佳明同步完成：拉取 " + received + " 条，新增/恢复 " + created
                 + " 条，已存在 " + existing + " 条，其中更新指标 " + updated + " 条，FIT 补齐 " + fitOk + " 条"
                 + (fitUnavailable > 0 ? "，暂未提供 FIT " + fitUnavailable + " 条" : "")
-                + (fitFail > 0 ? "，FIT/详情补齐失败 " + fitFail + " 条（下次同步重试）" : "")
+                + (fitFail > 0 ? "，FIT/详情补齐失败 " + fitFail + " 条（" + firstFitError + "，下次同步重试）" : "")
                 + (failed > 0 ? "，记录处理失败 " + failed + " 条（下次同步重试）" : ""));
             logs.updateById(log);
             return Map.of("received", received, "created", created, "existing", existing, "updated", updated,

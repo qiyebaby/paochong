@@ -69,12 +69,13 @@ public class GarminClient {
         catch (Exception e) { throw new ApiException(503, "无法连接佳明服务器，请检查网络后重试"); }
     }
 
-    private HttpResponse<byte[]> get(String region, String token, String path) {
+    private HttpResponse<byte[]> get(String region, String token, String path) { return get(region, token, path, "application/json"); }
+    private HttpResponse<byte[]> get(String region, String token, String path, String accept) {
         try {
             var req = HttpRequest.newBuilder(URI.create(base(region) + path))
                 .timeout(Duration.ofSeconds(30))
                 .header("Authorization", "Bearer " + token)
-                .header("Accept", "application/json")
+                .header("Accept", accept)
                 .GET().build();
             var resp = http.send(req, HttpResponse.BodyHandlers.ofByteArray());
             if (resp.statusCode() == 401 || resp.statusCode() == 403)
@@ -114,7 +115,9 @@ public class GarminClient {
 
     /** 下载活动原始文件 ZIP 并取出 .fit；无 FIT 返回 null。 */
     public byte[] downloadFit(String region, String token, String activityId) {
-        var resp = get(region, token, "/download-service/files/activity/" + activityId);
+        // FIT 下载必须带 zip Accept，application/json 或单独 application/zip 会被佳明以 406 拒绝
+        var resp = get(region, token, "/download-service/files/activity/" + activityId,
+            "application/zip, application/x-zip-compressed, application/octet-stream");
         if (resp.statusCode() == 404) return null;
         if (resp.statusCode() < 200 || resp.statusCode() >= 300)
             throw new ApiException(502, "佳明 FIT 下载失败（HTTP " + resp.statusCode() + "）");
