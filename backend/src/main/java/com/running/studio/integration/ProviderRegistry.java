@@ -12,6 +12,7 @@ public class ProviderRegistry {
     private final Map<String,RunningDataProvider> providers=new LinkedHashMap<>();
     public ProviderRegistry() {
         providers.put("COROS",new com.running.studio.integration.coros.CorosProvider());
+        providers.put("XIAOMI",new com.running.studio.integration.xiaomi.XiaomiProvider());
         for(var value:List.of(new UnintegratedProvider("GARMIN","Garmin 佳明","PLATFORM"),new UnintegratedProvider("FIT_FILE","FIT 文件","FILE_IMPORT"),new UnintegratedProvider("LOCAL_IMPORT","本地导入","LOCAL_IMPORT"))) providers.put(value.code(),value);
     }
     public RunningDataProvider get(String code) { var provider=providers.get(code);if(provider==null)throw new ApiException(400,"不支持的设备来源");return provider; }

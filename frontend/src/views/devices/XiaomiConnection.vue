@@ -1,0 +1,71 @@
+<script setup lang="ts">
+import {onBeforeUnmount,onMounted,ref} from 'vue';
+import {Alert,Button,QRCode,message} from 'ant-design-vue';
+import {send,get,errorMessage} from '../../api/client';
+import type {DeviceConfig} from '../../types/device';
+const props=defineProps<{device:DeviceConfig}>();
+const emit=defineEmits<{(e:'updated'):void}>();
+const status=ref<{authorizationStatus:string;accountLabel:string;hasCredentials:boolean}>();
+const qr=ref('');const sessionId=ref('');const qrMessage=ref('');const busy=ref(false);const syncing=ref(false);
+const result=ref<{ok:boolean;message:string}>();
+let timer:ReturnType<typeof setInterval>|undefined;
+async function loadStatus(){
+  try{status.value=await get('/devices/'+props.device.id+'/xiaomi/status');}
+  catch(cause){result.value={ok:false,message:errorMessage(cause)};}
+}
+function stopPoll(){if(timer){clearInterval(timer);timer=undefined;}}
+async function startQr(){
+  if(busy.value)return;
+  busy.value=true;result.value=undefined;qr.value='';stopPoll();
+  try{
+    const data=await send<{sessionId:string;qr:string;message:string}>('POST','/devices/'+props.device.id+'/xiaomi/qr',{});
+    sessionId.value=data.sessionId;qr.value=data.qr;qrMessage.value=data.message;
+    timer=setInterval(async()=>{
+      try{
+        const state=await get<{status:string;message:string}>('/devices/'+props.device.id+'/xiaomi/qr/'+sessionId.value);
+        qrMessage.value=state.message;
+        if(state.status==='AUTHORIZED'){stopPoll();qr.value='';message.success(state.message);await loadStatus();emit('updated');}
+        else if(state.status==='FAILED'||state.status==='EXPIRED'){stopPoll();result.value={ok:false,message:state.message};}
+      }catch{/* 轮询失败下次再试 */}
+    },2000);
+  }catch(cause){result.value={ok:false,message:errorMessage(cause)};}
+  finally{busy.value=false;}
+}
+async function sync(){
+  if(syncing.value)return;
+  syncing.value=true;result.value=undefined;
+  try{
+    const data=await send<{message:string}>('POST','/devices/'+props.device.id+'/xiaomi/sync',{}, {timeout:180000});
+    result.value={ok:true,message:data.message};message.success(data.message);
+    await loadStatus();emit('updated');
+  }catch(cause){result.value={ok:false,message:errorMessage(cause)};await loadStatus();}
+  finally{syncing.value=false;}
+}
+onMounted(loadStatus);
+onBeforeUnmount(stopPoll);
+</script>
+<template>
+  <div class="xiaomi-panel">
+    <h2>{{device.displayName}} · 小米连接 / 同步</h2>
+    <Alert type="warning" show-icon class="page-alert"
+      message="实验功能（非官方）：小米未向个人开放官方 API，这里通过扫码登录读取你自己账号的运动记录。协议可能被小米变更而失效，失效时重新扫码或改用文件导入。账号密码不会经过跑虫，登录凭证加密保存在本机。" />
+    <p class="form-note" v-if="status?.hasCredentials">
+      已连接{{status.accountLabel?'：'+status.accountLabel:''}}<span v-if="status.authorizationStatus==='EXPIRED'">（登录已失效，请重新扫码）</span>
+    </p>
+    <p class="form-note" v-else>尚未连接。点击下方按钮生成二维码，用小米账号扫码确认：手机「设置 → 小米账号」右上角扫一扫，或米家 / 小米商城扫码（小米运动健康 App 的扫一扫只能绑设备）。</p>
+    <Alert v-if="result" :type="result.ok?'success':'warning'" show-icon :message="result.message" class="page-alert"/>
+    <div v-if="qr" class="xiaomi-qr">
+      <QRCode :value="qr" :size="220"/>
+      <p class="form-note">{{qrMessage}}</p>
+    </div>
+    <div class="xiaomi-controls">
+      <Button :loading="busy" @click="startQr">{{status?.hasCredentials?'重新扫码连接':'扫码连接小米账号'}}</Button>
+      <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials" @click="sync">同步运动记录</Button>
+    </div>
+    <p class="form-note">同步会一次性拉取近 3 年运动记录并去重入库，之后每次点击增量补齐。详情采样与 GPS 轨迹暂未接入，先同步距离、时长、心率、卡路里等概要数据。</p>
+  </div>
+</template>
+<style scoped>
+.xiaomi-qr{display:flex;flex-direction:column;align-items:center;gap:8px;margin:16px 0}
+.xiaomi-controls{display:flex;gap:10px;margin:14px 0;flex-wrap:wrap}
+</style>

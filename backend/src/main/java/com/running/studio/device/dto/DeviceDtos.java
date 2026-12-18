@@ -6,7 +6,7 @@ import java.util.List;
 
 public final class DeviceDtos {
     private DeviceDtos() {}
-    public record Create(@NotBlank @Pattern(regexp="COROS|GARMIN|FIT_FILE|LOCAL_IMPORT") String providerCode,@NotBlank @Size(max=100) String displayName,@Size(max=120) String deviceModel,@Size(max=500) String notes,@NotNull Boolean enabled) {}
+    public record Create(@NotBlank @Pattern(regexp="COROS|GARMIN|XIAOMI|FIT_FILE|LOCAL_IMPORT") String providerCode,@NotBlank @Size(max=100) String displayName,@Size(max=120) String deviceModel,@Size(max=500) String notes,@NotNull Boolean enabled) {}
     public record Update(@NotBlank @Size(max=100) String displayName,@Size(max=120) String deviceModel,@Size(max=500) String notes,@NotNull Boolean enabled,@NotNull @Min(0) Integer version) {}
     public record DeviceView(String id,String providerCode,String providerName,String category,String displayName,String deviceModel,String notes,boolean enabled,int version,String connectionStatus,String authorizationStatus,Instant lastSuccessfulSyncAt,Instant lastCheckAt,Instant createdAt,Instant updatedAt) {}
     public record Summary(long configured,long enabled,long authorized) {}
