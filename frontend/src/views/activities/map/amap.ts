@@ -1,6 +1,6 @@
 import type {MapRuntime} from '../../../api/settings';
 export type AmapPoint=[number,number];
-export interface AmapOverlay {setOptions?:(options:Record<string,unknown>)=>void}
+export interface AmapOverlay {setOptions?:(options:Record<string,unknown>)=>void;on?:(event:string,callback:()=>void)=>void}
 export interface AmapMap {add(overlays:AmapOverlay[]):void;setFitView(overlays:AmapOverlay[],immediately:boolean,padding:number[],maxZoom:number):void;setMapStyle?:(style:string)=>void;getZoom?:()=>number;setZoom?:(zoom:number)=>void;destroy():void;resize?():void;on(event:string,callback:(event:{message?:string;info?:string})=>void):void;}
 export interface Amap {Map:new(element:HTMLElement,options:Record<string,unknown>)=>AmapMap;Polyline:new(options:Record<string,unknown>)=>AmapOverlay;CircleMarker:new(options:Record<string,unknown>)=>AmapOverlay;Marker:new(options:Record<string,unknown>)=>AmapOverlay;Pixel:new(x:number,y:number)=>unknown;}
 let pending:Promise<Amap>|undefined;let loadedKey='';let requestedKey='';
