@@ -9,6 +9,7 @@ import femaleRunnerDark from '../../assets/images/runner-female-dark.webp';
 import maleRunnerDark from '../../assets/images/runner-male-dark.webp';
 import {useThemeStore} from '../../stores/theme';
 import {distance,duration,pace,sport} from './format';
+import StudioIcon from '../../components/StudioIcon.vue';
 const props=defineProps<{activity:Activity;averagePace:number|null|undefined}>();
 const auth=useAuthStore();const themeStore=useThemeStore();
 const runner=computed(()=>themeStore.theme==='dark'?(auth.gender==='FEMALE'?femaleRunnerDark:maleRunnerDark):(auth.gender==='FEMALE'?femaleRunner:maleRunner));
@@ -25,7 +26,7 @@ const elapsed=computed(()=>duration(props.activity.durationS).replace(/^00:/,'')
    <header class="hero-meta"><time :datetime="activity.startTime">{{started}}</time><span class="hero-source" :title="source">{{source}}</span><span v-if="training" class="hero-training" :title="training">{{training}}</span></header>
    <div class="hero-main">
     <div class="hero-primary"><div class="hero-metric"><span>运动距离</span><strong>{{distance(activity.distanceM)}}<small>km</small></strong></div><div class="hero-metric"><span>总用时</span><strong>{{elapsed}}</strong></div><div class="hero-metric"><span>平均配速</span><strong>{{pace(averagePace).replace('/km','')}}<small v-if="averagePace!=null">/km</small></strong></div></div>
-    <div class="hero-secondary"><div v-if="activity.averageHeartRate!=null"><span>平均心率</span><b>{{activity.averageHeartRate}} <small>bpm</small></b></div><div v-if="activity.averageCadence!=null"><span>平均步频</span><b>{{activity.averageCadence}} <small>spm</small></b></div><div v-if="activity.totalAscent!=null"><span>累计爬升</span><b>{{activity.totalAscent}} <small>m</small></b></div><div v-if="activity.calories!=null"><span>卡路里</span><b>{{activity.calories}} <small>kcal</small></b></div></div>
+    <div class="hero-secondary"><div v-if="activity.averageHeartRate!=null"><span class="hero-label"><StudioIcon name="heart" class="icon-heart"/>平均心率</span><b>{{activity.averageHeartRate}} <small>bpm</small></b></div><div v-if="activity.averageCadence!=null"><span class="hero-label"><StudioIcon name="footprints" class="icon-cadence"/>平均步频</span><b>{{activity.averageCadence}} <small>spm</small></b></div><div v-if="activity.totalAscent!=null"><span class="hero-label"><StudioIcon name="mountain" class="icon-ascent"/>累计爬升</span><b>{{activity.totalAscent}} <small>m</small></b></div><div v-if="activity.calories!=null"><span class="hero-label"><StudioIcon name="flame" class="icon-cal"/>卡路里</span><b>{{activity.calories}} <small>kcal</small></b></div></div>
    </div>
   </div>
  </section>
@@ -60,4 +61,5 @@ const elapsed=computed(()=>duration(props.activity.durationS).replace(/^00:/,'')
 :global(html[data-theme='dark'] .hero-metric strong),:global(html[data-theme='dark'] .hero-secondary b){color:#f4f8f5}
 :global(html[data-theme='dark'] .hero-metric strong small),:global(html[data-theme='dark'] .hero-secondary small){color:#b9cec2}
 :global(html[data-theme='dark'] .hero-training){border-color:#2f6b4a;background:#12291c;color:#7fd6a8}
+.hero-label{display:flex;align-items:center;gap:4px}.hero-label svg{width:13px;height:13px;flex-shrink:0}.icon-heart{color:#ef646f}.icon-cadence{color:#e8a13a}.icon-ascent{color:#36a174}.icon-cal{color:#f0762b}
 </style>
