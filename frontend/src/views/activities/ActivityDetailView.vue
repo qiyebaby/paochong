@@ -56,7 +56,7 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);wa
         <ActivityEditor v-model:open="editorOpen" :activity="data" @saved="saved" />
         <Modal v-model:open="deleteOpen" title="删除运动记录" ok-text="删除" cancel-text="取消" :confirm-loading="removing"
             :ok-button-props="{ danger: true }" @ok="remove">
-            <p>确定删除此记录？此操作不会删除运动平台上的原始记录。</p>
+            <p>确定永久删除此记录及本地详情、轨迹缓存？设备来源记录重新同步后会作为新记录导入，运动平台上的原始记录保留。</p>
         </Modal>
     </div>
 </template>

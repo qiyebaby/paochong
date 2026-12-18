@@ -22,6 +22,17 @@ public class CorosSummaryMapper {
         if(result.containsKey("movingDurationS")&&result.containsKey("durationS")&&result.get("movingDurationS").compareTo(result.get("durationS"))>0)result.remove("movingDurationS");
         return Map.copyOf(result);
     }
+    /** Only the official whole-activity group supplies this fallback; ordinary or custom laps are excluded. */
+    public Map<String,BigDecimal> lapSummary(JsonNode node){
+        Map<String,BigDecimal> result=new LinkedHashMap<>();
+        if(node==null||!node.path("source").asText().equals("activityDetail"))return Map.of();
+        for(JsonNode group:node.path("lapGroups")){
+            if(!group.path("type").isIntegralNumber()||group.path("type").asInt()!=-1||!group.path("laps").isArray()||group.path("laps").size()!=1)continue;
+            JsonNode lap=group.path("laps").get(0);
+            for(String field:List.of("maxHr","avgHr","avgCadence"))if(lap.path(field).isNumber())field(field,lap.path(field).asText(),"",result);
+        }
+        return Map.copyOf(result);
+    }
     private void read(JsonNode node,Map<String,BigDecimal> result,int depth) {
         if(node==null||node.isNull()||node.isMissingNode()||depth>8)return;
         if(node.isTextual()) {
