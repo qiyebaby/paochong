@@ -18,7 +18,7 @@ const date = computed(() => {
         time: value.toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false, hour: '2-digit', minute: '2-digit' }), full: value.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }),
     };
 });
-function number(value: number | null | undefined) { return value == null ? '—' : value.toLocaleString('zh-CN', { maximumFractionDigits: 1 }); }
+function number(value: number | null | undefined) { return value == null || !Number.isFinite(value) ? '—' : String(Math.round(value)); }
 </script>
 
 <template>
@@ -53,28 +53,28 @@ function number(value: number | null | undefined) { return value == null ? '—'
             </span>
         </div>
         <div class="run-secondary">
-            <Tooltip :title="record.maxHeartRate == null ? '平均心率' : '平均心率 · 最高心率 ' + record.maxHeartRate + ' bpm'"
+            <Tooltip :title="record.maxHeartRate == null ? '平均心率' : '平均心率 · 最高心率 ' + number(record.maxHeartRate) + ' bpm'"
                 :color="appearance.surface" :overlay-inner-style="tooltipStyle" :trigger="['hover', 'focus']"
                 :mouse-enter-delay="0.15"><span class="run-secondary-item heart-metric" tabindex="0"
-                    :aria-label="'平均心率：' + (record.averageHeartRate ?? '暂无数据')">
+                    :aria-label="'平均心率：' + (record.averageHeartRate == null ? '暂无数据' : number(record.averageHeartRate))">
                     <StudioIcon name="heart" /><b>{{ number(record.averageHeartRate) }}</b><small>bpm</small>
                 </span></Tooltip>
             <Tooltip title="累计爬升" :color="appearance.surface" :overlay-inner-style="tooltipStyle"
                 :trigger="['hover', 'focus']" :mouse-enter-delay="0.15"><span class="run-secondary-item ascent-metric"
-                    tabindex="0" :aria-label="'累计爬升：' + (record.totalAscent ?? '暂无数据')"><svg viewBox="0 0 24 24"
+                    tabindex="0" :aria-label="'累计爬升：' + (record.totalAscent == null ? '暂无数据' : number(record.totalAscent))"><svg viewBox="0 0 24 24"
                         aria-hidden="true">
                         <path d="m3 20 7-14 4 7 3-5 4 12H3Zm4-8 3 2 2-2" />
                     </svg><b>{{ number(record.totalAscent) }}</b><small>m</small></span></Tooltip>
             <Tooltip title="卡路里 · 运动消耗热量" :color="appearance.surface" :overlay-inner-style="tooltipStyle"
                 :trigger="['hover', 'focus']" :mouse-enter-delay="0.15"><span class="run-secondary-item calories-metric"
-                    tabindex="0" :aria-label="'卡路里：' + (record.calories ?? '暂无数据')"><svg viewBox="0 0 24 24"
+                    tabindex="0" :aria-label="'卡路里：' + (record.calories == null ? '暂无数据' : number(record.calories))"><svg viewBox="0 0 24 24"
                         aria-hidden="true">
                         <path
                             d="M12 3c1 5 6 6 6 11a6 6 0 0 1-12 0c0-3 2-6 4-8 0 3 1 4 2 4 2-2 1-4 0-7Zm0 12c-3 3-2 6 0 6s3-3 0-6Z" />
                     </svg><b>{{ number(record.calories) }}</b><small>kcal</small></span></Tooltip>
             <Tooltip title="平均步频" :color="appearance.surface" :overlay-inner-style="tooltipStyle"
                 :trigger="['hover', 'focus']" :mouse-enter-delay="0.15"><span class="run-secondary-item cadence-metric"
-                    tabindex="0" :aria-label="'平均步频：' + (record.averageCadence ?? '暂无数据')">
+                    tabindex="0" :aria-label="'平均步频：' + (record.averageCadence == null ? '暂无数据' : number(record.averageCadence))">
                     <ActivitySportIcon sport-type="OUTDOOR_RUN" />
                     <b>{{ number(record.averageCadence) }}</b><small>spm</small>
                 </span></Tooltip>

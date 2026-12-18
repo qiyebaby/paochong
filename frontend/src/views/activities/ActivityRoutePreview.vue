@@ -54,7 +54,7 @@ function queueMap(){
    width=nextWidth;height=nextHeight;instance.resize?.();instance.setFitView(overlays,true,[8,26,8,8],18);
   };
   const scheduleFit=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(fit);};
-  instance.on('complete',()=>{if(id===renderGeneration&&active&&map===instance)mapReady.value=true;});
+  instance.on('complete',()=>{if(id===renderGeneration&&active&&map===instance){mapReady.value=true;width=0;height=0;scheduleFit();}});
   instance.on('error',()=>{if(id===renderGeneration)tileError.value=true;});
   fit();resize=new ResizeObserver(scheduleFit);resize.observe(canvas.value!);retainMap(instance,()=>active&&visible,()=>destroyMap());
   });

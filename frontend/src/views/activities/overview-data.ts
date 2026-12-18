@@ -4,7 +4,20 @@ export interface FitLap {index:number;startTime:string|null;endTime:string|null;
 export interface ActivitySamples {status:string;message:string;source:string;samples:FitSample[];originalCount:number;bestPaceSeconds:number|null;maxHeartRate:number|null;fetchedAt:string|null;laps?:FitLap[]}
 export interface SeriesPoint {distanceM:number;pace:number|null;heartRate:number|null;cadence:number|null;altitude:number|null}
 export type SeriesMetric='pace'|'heartRate'|'cadence'|'altitude';
-export function fitSeries(value:ActivitySamples|undefined):SeriesPoint[]{return (value?.samples??[]).filter(sample=>sample.distanceM!=null&&Number.isFinite(sample.distanceM)&&sample.distanceM>=0).map(sample=>({distanceM:sample.distanceM!,pace:sample.paceSeconds!=null&&sample.paceSeconds>0&&sample.paceSeconds<=1200?sample.paceSeconds:null,heartRate:sample.heartRate,cadence:sample.cadence==null?null:(sample.cadence<=120?sample.cadence*2:sample.cadence),altitude:sample.altitudeM}));}
+export function fitSeries(value:ActivitySamples|undefined):SeriesPoint[]{
+ const rows=(value?.samples??[]).filter(sample=>sample.distanceM!=null&&Number.isFinite(sample.distanceM)&&sample.distanceM>=0);
+ const median=(values:number[])=>{const sorted=[...values].sort((a,b)=>a-b);return sorted.length?sorted[Math.floor(sorted.length/2)]!:null;};
+ // FIT 步频为单脚 rpm（约 80~100），整段以中位数判定是否 ×2 换算 spm，避免逐点阈值跳变
+ const cadenceMedian=median(rows.map(sample=>sample.cadence).filter((v):v is number=>v!=null&&v>0));
+ const cadenceFactor=cadenceMedian!=null&&cadenceMedian<=120?2:1;
+ const paceMedian=median(rows.filter(sample=>sample.distanceM!>200).map(sample=>sample.paceSeconds).filter((v):v is number=>v!=null&&v>0&&v<=1200));
+ return rows.map(sample=>{
+  let pace=sample.paceSeconds!=null&&sample.paceSeconds>0&&sample.paceSeconds<=1200?sample.paceSeconds:null;
+  // 起步 0 速尖刺：前 200m 内与全程中位配速差过大视为无效
+  if(pace!=null&&paceMedian!=null&&sample.distanceM!<=200&&(pace>paceMedian*1.8||pace<paceMedian*0.5))pace=null;
+  return {distanceM:sample.distanceM!,pace,heartRate:sample.heartRate,cadence:sample.cadence==null?null:sample.cadence*cadenceFactor,altitude:sample.altitudeM};
+ });
+}
 function first(row:Record<string,string>,keys:string[]){return keys.map(key=>row[key]).find(value=>value!=null);}
 function amount(value:string|undefined,unit:'distance'|'heart'|'pace'):number|null{if(value==null)return null;const text=String(value).trim();if(unit==='distance'){const match=text.match(/^(\d+(?:\.\d+)?)\s*(km|m)$/i);return match?Number(match[1])*(match[2]!.toLowerCase()==='km'?1000:1):null;}if(unit==='heart'){const match=text.match(/^(\d+(?:\.\d+)?)\s*(?:bpm)?$/i);const value=match?Number(match[1]):0;return value>0&&value<=300?value:null;}const match=text.match(/^(\d{1,3})[:']([0-5]\d)\s*(?:"|″)?\s*\/\s*km$/i);if(match)return Number(match[1])*60+Number(match[2]);const seconds=text.match(/^(\d+(?:\.\d+)?)\s*s\/km$/i);return seconds?Number(seconds[1]):null;}
 export function lapSeries(value:CorosDetail|undefined):SeriesPoint[]{let distance=0;const result:SeriesPoint[]=[];for(const row of value?.laps??[]){let length=amount(first(row,['distance','lapDistance','Distance']),'distance');for(const [key,scale] of [['distanceM',1],['lapDistanceM',1],['distanceKm',1000],['lapDistanceKm',1000]] as const)if(row[key]!=null&&Number.isFinite(Number(row[key])))length=Number(row[key])*scale;if(length==null||length<=0)return [];distance+=length;let pace=amount(first(row,['avgPace','averagePace','Average Pace']),'pace');const explicit=first(row,['averagePaceSeconds','paceSecondsPerKm']);if(explicit!=null&&Number.isFinite(Number(explicit))&&Number(explicit)>0)pace=Number(explicit);if(pace!=null&&(!Number.isFinite(pace)||pace<=0||pace>3600))pace=null;result.push({distanceM:distance,pace,heartRate:amount(first(row,['avgHr','averageHeartRate','Average Heart Rate']),'heart'),cadence:null,altitude:null});}return result;}
