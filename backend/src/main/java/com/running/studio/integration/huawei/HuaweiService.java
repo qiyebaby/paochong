@@ -35,13 +35,16 @@ public class HuaweiService {
     private final RunningActivityMapper activities;
     private final CredentialCipher cipher;
     private final HuaweiClient client;
+    private final HuaweiDetailService detail;
     private final ObjectMapper json;
 
     public HuaweiService(DeviceService devices, DeviceAuthorizationMapper authorizations,
                          ProviderSyncLogMapper logs, RunningActivityMapper activities,
-                         CredentialCipher cipher, HuaweiClient client, ObjectMapper json) {
+                         CredentialCipher cipher, HuaweiClient client, ObjectMapper json,
+                         HuaweiDetailService detail) {
         this.devices = devices; this.authorizations = authorizations; this.logs = logs;
         this.activities = activities; this.cipher = cipher; this.client = client; this.json = json;
+        this.detail = detail;
     }
 
     private void requireHuawei(Long user, Long deviceId) {
@@ -168,29 +171,33 @@ public class HuaweiService {
             }
             LocalDate end = LocalDate.now();
             LocalDate start = (scope.isAll() || scope.hasLimit()) ? end.minusYears(3) : end.minusDays(scope.daysOrDefault());
-            java.util.List<HuaweiClient.Session> sessions;
+            HuaweiClient.FetchResult fetched;
             try {
-                sessions = client.fetchSessions(tokens, start, end);
+                fetched = client.fetchSessions(tokens, start, end);
             } catch (HuaweiClient.AuthExpired e) {
                 tokens = client.refresh(tokens);
                 saveTokens(user, deviceId, tokens);
-                sessions = client.fetchSessions(tokens, start, end);
+                fetched = client.fetchSessions(tokens, start, end);
             }
+            var sessions = fetched.sessions();
             sessions = new java.util.ArrayList<>(sessions);
             sessions.sort((a, b) -> Long.compare(b.startMs(), a.startMs()));
             if (scope.hasLimit() && sessions.size() > scope.limit()) sessions = sessions.subList(0, scope.limit());
-            int created = 0, existing = 0;
+            int created = 0, existing = 0, withHr = 0;
             for (var s : sessions) {
                 int r = upsert(user, deviceId, s);
                 if (r > 0) created++; else if (r == 0) existing++;
+                if (s.avgHr() != null) withHr++;
             }
             log.setStatus("SUCCEEDED"); log.setEndedAt(DeviceService.now());
             log.setTotalCount(sessions.size()); log.setSuccessCount(created + existing); log.setFailureCount(0);
             log.setErrorMessage("华为同步完成（" + scope.label() + "）：拉取 " + sessions.size() + " 条，新增/恢复 " + created
-                + " 条，已存在 " + existing + " 条");
+                + " 条，已存在更新 " + existing + " 条，含心率 " + withHr + " 条，分圈/采样已按分钟分段补齐；"
+                + "华为云端不提供GPS轨迹"
+                + (fetched.warning() == null ? "" : "；" + fetched.warning()));
             logs.updateById(log);
             return Map.of("received", sessions.size(), "created", created, "existing", existing,
-                "message", log.getErrorMessage());
+                "withHeartRate", withHr, "message", log.getErrorMessage());
         } catch (HuaweiClient.AuthExpired e) {
             markExpired(user, deviceId);
             failLog(log, "华为登录已失效，请重新授权连接后再同步");
@@ -235,24 +242,43 @@ public class HuaweiService {
                 .set("deleted", false).set("deleted_at", null).set("device_config_id", deviceId)
                 .set("external_sport_type", s.sportType()).set("sport_type", sportType).set("activity_name", name)
                 .set("distance_m", distance).set("duration_s", duration)
-                .set("average_heart_rate", s.avgHr()).set("average_cadence", s.cadence())
+                .set("average_heart_rate", s.avgHr()).set("max_heart_rate", s.maxHr())
+                .set("average_cadence", s.cadence())
+                .set("total_ascent", s.totalAscentM() == null ? null : BigDecimal.valueOf(s.totalAscentM()))
                 .set("calories", calories)
                 .setSql("version=version+1").set("updated_at", DeviceService.now()));
+            detail.save(user, prior.getId(), s);
             return 1;
         }
-        if (prior != null) return 0;
+        if (prior != null) {
+            // 已存在也更新指标并补齐详情/采样/分圈（旧记录心率为空靠重同步修复）
+            activities.update(null, new UpdateWrapper<RunningActivity>()
+                .eq("id", prior.getId()).eq("user_id", user)
+                .set("device_config_id", deviceId)
+                .set("distance_m", distance).set("duration_s", duration)
+                .set("average_heart_rate", s.avgHr()).set("max_heart_rate", s.maxHr())
+                .set("average_cadence", s.cadence())
+                .set("total_ascent", s.totalAscentM() == null ? null : BigDecimal.valueOf(s.totalAscentM()))
+                .set("calories", calories)
+                .setSql("version=version+1").set("updated_at", DeviceService.now()));
+            detail.save(user, prior.getId(), s);
+            return 0;
+        }
         var row = new RunningActivity();
         row.setUserId(user); row.setProviderCode(PROVIDER); row.setExternalActivityId(externalId);
         row.setDeviceConfigId(deviceId); row.setExternalSportType(s.sportType());
         row.setSportType(sportType); row.setActivityName(name);
         row.setStartTime(LocalDateTime.ofInstant(Instant.ofEpochMilli(s.startMs()), ZoneOffset.UTC));
         row.setDistanceM(distance); row.setDurationS(duration);
-        row.setAverageHeartRate(s.avgHr()); row.setAverageCadence(s.cadence());
+        row.setAverageHeartRate(s.avgHr()); row.setMaxHeartRate(s.maxHr());
+        row.setAverageCadence(s.cadence());
+        if (s.totalAscentM() != null) row.setTotalAscent(BigDecimal.valueOf(s.totalAscentM()));
         row.setCalories(calories);
         row.setRouteStatus("NOT_FETCHED");
         row.setVersion(0); row.setDeleted(false);
         row.setCreatedAt(DeviceService.now()); row.setUpdatedAt(row.getCreatedAt());
         activities.insert(row);
+        detail.save(user, row.getId(), s);
         return 1;
     }
 }
