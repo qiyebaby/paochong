@@ -8,7 +8,7 @@ import java.time.Instant;
 /** Reads only FIT record GPS fields. Coordinates in FIT are WGS84 semicircles. */
 public final class FitRouteParser {
     public record Point(double latitude, double longitude) {}
-    public record Sample(Instant timestamp,Double distanceM,Double paceSeconds,Integer heartRate,Integer cadence,Double altitudeM,Double latitude,Double longitude) {}
+    public record Sample(Instant timestamp,Double distanceM,Double paceSeconds,Integer heartRate,Integer cadence,Double altitudeM,Double latitude,Double longitude,Integer powerW) {}
     public record Route(List<List<Point>> segments, int pointCount,Instant startedAt,Instant endedAt,List<Sample> samples) {
         public Route(List<List<Point>> segments,int pointCount,Instant startedAt,Instant endedAt){this(segments,pointCount,startedAt,endedAt,List.of());}
     }
@@ -43,7 +43,7 @@ public final class FitRouteParser {
             }
             Definition def=definitions[local];if(def==null)throw invalid("缺少消息定义");
             Long latitude=null,longitude=null;long timestamp=-1;
-            Double distance=null,speed=null,altitude=null;Integer heartRate=null,cadence=null;
+            Double distance=null,speed=null,altitude=null;Integer heartRate=null,cadence=null,power=null;
             if(compressed){if(lastTimestamp<0||def.fields().isEmpty()||def.fields().get(0).number()!=253||def.fields().get(0).size()!=4||(def.fields().get(0).type()&31)!=6)throw invalid("压缩时间戳定义不完整");int offset=message&31;timestamp=(lastTimestamp&~31L)+offset;if(offset<(lastTimestamp&31))timestamp+=32;}
             for(int i=0;i<def.fields().size();i++) {
                 Field field=def.fields().get(i);if(compressed&&i==0)continue;
@@ -64,6 +64,7 @@ public final class FitRouteParser {
                         case 73->{if(field.size()==4)speed=value/1000.0;}
                         case 2->{if(field.size()==2&&altitude==null)altitude=value/5.0-500;}
                         case 78->{if(field.size()==4)altitude=value/5.0-500;}
+                        case 7->{if(field.size()==2&&value<=10000)power=(int)value;}
                         default->{}
                     }
                 }
@@ -77,7 +78,7 @@ public final class FitRouteParser {
             Double lat=latitude==null?null:latitude*180.0/2147483648.0,lon=longitude==null?null:longitude*180.0/2147483648.0;
             if(lat!=null&&Math.abs(lat)>90)lat=null;if(lon!=null&&Math.abs(lon)>180)lon=null;
             if(samples.size()>=400000)throw invalid("采样记录过多");
-            samples.add(new Sample(timestamp<0?null:Instant.ofEpochSecond(timestamp+631065600L),distance,measuredSpeed!=null&&measuredSpeed>0?1000.0/measuredSpeed:null,heartRate,cadence,altitude,lat,lon));
+            samples.add(new Sample(timestamp<0?null:Instant.ofEpochSecond(timestamp+631065600L),distance,measuredSpeed!=null&&measuredSpeed>0?1000.0/measuredSpeed:null,heartRate,cadence,altitude,lat,lon,power));
             previousDistance=distance;previousSampleTime=timestamp;
             if(latitude==null||longitude==null){gap=true;continue;}
             if(lat==null||lon==null){gap=true;continue;}
