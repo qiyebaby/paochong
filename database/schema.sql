@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS user_device_config (
   deleted_at TIMESTAMP(3),
   CONSTRAINT fk_device_user FOREIGN KEY (user_id) REFERENCES sys_user(id),
   CONSTRAINT uq_device_owner UNIQUE (id,user_id),
-  CONSTRAINT ck_device_provider CHECK (provider_code IN ('COROS','GARMIN','XIAOMI','FIT_FILE','LOCAL_IMPORT'))
+  CONSTRAINT ck_device_provider CHECK (provider_code IN ('COROS','GARMIN','XIAOMI','HUAWEI','FIT_FILE','LOCAL_IMPORT'))
 );
 CREATE INDEX IF NOT EXISTS idx_device_owner ON user_device_config(user_id,deleted,provider_code,updated_at);
 CREATE TABLE IF NOT EXISTS device_authorization (
@@ -188,4 +188,4 @@ CREATE TABLE IF NOT EXISTS user_profile_sync (
 
 -- schema8: Xiaomi Mi Fitness experimental source (unofficial QR sync).
 ALTER TABLE user_device_config DROP CONSTRAINT IF EXISTS ck_device_provider;
-ALTER TABLE user_device_config ADD CONSTRAINT ck_device_provider CHECK (provider_code IN ('COROS','GARMIN','XIAOMI','FIT_FILE','LOCAL_IMPORT'));
+ALTER TABLE user_device_config ADD CONSTRAINT ck_device_provider CHECK (provider_code IN ('COROS','GARMIN','XIAOMI','HUAWEI','FIT_FILE','LOCAL_IMPORT'));
