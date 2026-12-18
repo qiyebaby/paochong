@@ -27,7 +27,7 @@ const elapsed=computed(()=>duration(props.activity.durationS).replace(/^00:/,'')
    <div class="hero-main">
     <div class="hero-primary"><div class="hero-metric"><span>运动距离</span><strong>{{distance(activity.distanceM)}}<small>km</small></strong></div><div class="hero-metric"><span>总用时</span><strong>{{elapsed}}</strong></div><div class="hero-metric"><span>平均配速</span><strong>{{pace(averagePace).replace('/km','')}}<small v-if="averagePace!=null">/km</small></strong></div></div>
     <div class="hero-secondary"><div v-if="activity.averageHeartRate!=null"><span class="hero-label"><StudioIcon name="heart" class="icon-heart"/>平均心率</span><b>{{activity.averageHeartRate}} <small>bpm</small></b></div><div v-if="activity.averageCadence!=null"><span class="hero-label"><StudioIcon name="footprints" class="icon-cadence"/>平均步频</span><b>{{activity.averageCadence}} <small>spm</small></b></div><div v-if="activity.totalAscent!=null"><span class="hero-label"><StudioIcon name="mountain" class="icon-ascent"/>累计爬升</span><b>{{activity.totalAscent}} <small>m</small></b></div><div v-if="activity.calories!=null"><span class="hero-label"><StudioIcon name="flame" class="icon-cal"/>卡路里</span><b>{{activity.calories}} <small>kcal</small></b></div></div>
-   </div>
+<div class="hero-ring"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" fill="none" stroke="var(--hero-line)" stroke-width="7"/><circle cx="50" cy="50" r="44" fill="none" stroke="#36a174" stroke-width="7" stroke-linecap="round" stroke-dasharray="276" stroke-dashoffset="60" transform="rotate(-90 50 50)"/></svg><div><strong>{{(training??'基础有氧').split(' ')[0]}}</strong><span>本次训练</span></div></div></div>
   </div>
  </section>
 </template>
@@ -62,4 +62,5 @@ const elapsed=computed(()=>duration(props.activity.durationS).replace(/^00:/,'')
 :global(html[data-theme='dark'] .hero-metric strong small),:global(html[data-theme='dark'] .hero-secondary small){color:#b9cec2}
 :global(html[data-theme='dark'] .hero-training){border-color:#2f6b4a;background:#12291c;color:#7fd6a8}
 .hero-label{display:flex;align-items:center;gap:4px}.hero-label svg{width:13px;height:13px;flex-shrink:0}.icon-heart{color:#ef646f}.icon-cadence{color:#e8a13a}.icon-ascent{color:#36a174}.icon-cal{color:#f0762b}
+.hero-ring{position:relative;width:104px;height:104px;flex-shrink:0;margin-left:36px}.hero-ring svg{width:104px;height:104px}.hero-ring>div{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}.hero-ring strong{font-size:17px}.hero-ring span{font-size:10px;color:var(--hero-muted)}@container (max-width:900px){.hero-ring{display:none}}
 </style>
