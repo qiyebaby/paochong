@@ -23,6 +23,15 @@ const ZONES7=[
   {name:'最大摄氧 (I)',ratio:1.0,color:'#f0762b'},
   {name:'爆发力训练 (R)',ratio:Infinity,color:'#ef646f'},
 ];
+// 高驰 6 分区（心率版，名称与高驰一致，边界按最大心率比例）
+const ZONES6=[
+  {name:'积极恢复区',ratio:0.79,color:'#4aa8e8'},
+  {name:'有氧耐力区',ratio:0.89,color:'#31b2dd'},
+  {name:'有氧动力区',ratio:0.93,color:'#36a174'},
+  {name:'乳酸阈区',ratio:0.96,color:'#f2c230'},
+  {name:'速度耐力区',ratio:1.0,color:'#f0762b'},
+  {name:'无氧动力区',ratio:Infinity,color:'#ef646f'},
+];
 const ZONES5=[
   {name:'恢复区',ratio:0.741,color:'#7cc4f5'},
   {name:'有氧基础区',ratio:0.806,color:'#36a174'},
@@ -57,6 +66,7 @@ function durations(zones:typeof ZONES7){
 }
 const zones7=computed(()=>durations(ZONES7));
 const zones5=computed(()=>durations(ZONES5));
+const zones6=computed(()=>durations(ZONES6));
 const hasData=computed(()=>zones7.value.some(z=>z.seconds>0));
 function clock(seconds:number){
   const v=Math.round(seconds);
@@ -70,16 +80,24 @@ function clock(seconds:number){
   <template v-if="hasData">
     <div class="zones-columns">
       <div class="zones-column">
-        <h3>7 区间</h3>
-        <div v-for="zone in zones7" :key="zone.name" class="zone-row">
+        <h3>5 区间</h3>
+        <div v-for="zone in zones5" :key="zone.name" class="zone-row">
           <div class="zone-name"><strong>{{zone.name}}</strong><span>{{zone.range}} bpm</span></div>
           <div class="zone-track"><div class="zone-bar" :style="{width:Math.max(zone.percent,zone.seconds?1.5:0)+'%',background:zone.color}"/></div>
           <div class="zone-value"><strong>{{zone.percent.toFixed(1)}}%</strong><span>{{clock(zone.seconds)}}</span></div>
         </div>
       </div>
       <div class="zones-column">
-        <h3>5 区间</h3>
-        <div v-for="zone in zones5" :key="zone.name" class="zone-row">
+        <h3>6 区间（高驰）</h3>
+        <div v-for="zone in zones6" :key="zone.name" class="zone-row">
+          <div class="zone-name"><strong>{{zone.name}}</strong><span>{{zone.range}} bpm</span></div>
+          <div class="zone-track"><div class="zone-bar" :style="{width:Math.max(zone.percent,zone.seconds?1.5:0)+'%',background:zone.color}"/></div>
+          <div class="zone-value"><strong>{{zone.percent.toFixed(1)}}%</strong><span>{{clock(zone.seconds)}}</span></div>
+        </div>
+      </div>
+      <div class="zones-column">
+        <h3>7 区间</h3>
+        <div v-for="zone in zones7" :key="zone.name" class="zone-row">
           <div class="zone-name"><strong>{{zone.name}}</strong><span>{{zone.range}} bpm</span></div>
           <div class="zone-track"><div class="zone-bar" :style="{width:Math.max(zone.percent,zone.seconds?1.5:0)+'%',background:zone.color}"/></div>
           <div class="zone-value"><strong>{{zone.percent.toFixed(1)}}%</strong><span>{{clock(zone.seconds)}}</span></div>
@@ -89,7 +107,7 @@ function clock(seconds:number){
     <div class="zones-basis">
       <span v-if="fromProfile">本次区间基于：最大心率 {{maxHr}}，静息心率 {{restHr}}（个人资料）</span>
       <span v-else>本次区间基于：最大心率 {{maxHr}}（{{profileLoaded?'个人资料未填写，按本次活动估算':'读取个人资料中'}}），静息心率 {{restHr}}。在个人资料中填写最大/静息心率后自动按你的数值计算。</span>
-      <span>占比按 FIT 采样时长计算。</span>
+      <span>占比按 FIT 采样时长计算。6 区间为高驰心率分区（积极恢复→无氧动力），边界按最大心率比例划分。</span>
     </div>
   </template>
   <Empty v-else :image="Empty.PRESENTED_IMAGE_SIMPLE" description="暂无心率采样，无法计算分区"/>
@@ -99,9 +117,13 @@ function clock(seconds:number){
 .zones-panel{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:22px 26px;margin-bottom:16px;min-width:0}
 .zones-panel header{margin-bottom:8px}
 .zones-panel h2{font-size:16px;margin:0}
-.zones-columns{display:grid;grid-template-columns:1fr 1fr;gap:16px 48px}
+.zones-columns{display:grid;grid-template-columns:1fr 1fr 1fr;gap:0}
+.zones-column{padding:0 28px;min-width:0}
+.zones-column:first-child{padding-left:0}
+.zones-column:last-child{padding-right:0}
+.zones-column+.zones-column{border-left:1px solid var(--border)}
 .zones-column h3{font-size:14px;margin:10px 0 6px;color:var(--muted)}
-.zone-row{display:grid;grid-template-columns:150px minmax(0,1fr) 84px;align-items:center;gap:14px;padding:8px 0}
+.zone-row{display:grid;grid-template-columns:118px minmax(0,1fr) 72px;align-items:center;gap:12px;padding:8px 0}
 .zone-name{display:flex;flex-direction:column;gap:2px}
 .zone-name strong{font-size:14px;font-weight:600}
 .zone-name span{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
@@ -111,6 +133,6 @@ function clock(seconds:number){
 .zone-value strong{font-size:16px}
 .zone-value span{font-size:12px;color:var(--muted)}
 .zones-basis{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px;font-size:12px;color:var(--muted);line-height:1.7}
-@media(max-width:900px){.zones-columns{grid-template-columns:1fr}}
+@media(max-width:1200px){.zones-columns{grid-template-columns:1fr}.zones-column{padding:0}.zones-column+.zones-column{border-left:0;border-top:1px solid var(--border);margin-top:12px;padding-top:4px}}
 @media(max-width:640px){.zone-row{grid-template-columns:118px 1fr 72px;gap:10px}}
 </style>
