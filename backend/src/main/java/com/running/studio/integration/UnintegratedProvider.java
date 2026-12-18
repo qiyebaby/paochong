@@ -13,9 +13,9 @@ public record UnintegratedProvider(String code, String name, String category) im
     }
     public List<String> validateSyncPrerequisites(ProviderContext context) {
         List<String> reasons=new ArrayList<>();
-        if(!context.enabled()) reasons.add("配置已停用，请先启用本地配置");
-        if(category.equals("PLATFORM")) reasons.add("平台授权与同步尚未接入，本次不能执行真实同步");
-        else reasons.add("文件导入与解析尚未开放，本次不能执行数据导入");
+        if(!context.enabled()) reasons.add("此来源未启用，请先打开启用开关");
+        if(category.equals("PLATFORM")) reasons.add("该平台连接即将开放，暂时还不能同步");
+        else reasons.add("文件导入即将开放，暂时还不能导入");
         return reasons;
     }
     public void requestSync(ProviderContext context) { throw new ApiException(409,"当前来源尚未接入，不能执行真实同步"); }
