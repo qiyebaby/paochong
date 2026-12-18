@@ -9,7 +9,7 @@ import {distance,duration,pace,sport} from '../activities/format';
 import RunningTrendChart from './RunningTrendChart.vue';
 const range=ref<AnalyticsRange>('90D');const provider=ref<string>();const data=ref<RunningOverview>();const busy=ref(false);const error=ref('');let request=0;
 const ranges=[{value:'7D',label:'近7天'},{value:'30D',label:'近30天'},{value:'90D',label:'近90天'},{value:'MONTH',label:'本月'},{value:'YEAR',label:'今年'},{value:'ALL',label:'全部'}];
-const sourceNames:Record<string,string>={COROS:'COROS 高驰',MANUAL:'用户手工录入',GARMIN:'Garmin 佳明',FIT_FILE:'FIT 文件',LOCAL_IMPORT:'本地导入'};
+const sourceNames:Record<string,string>={COROS:'COROS 高驰',MANUAL:'用户手工录入',GARMIN:'Garmin 佳明',FIT_FILE:'FIT 导入',LOCAL_IMPORT:'本地导入'};
 const sources=Object.entries(sourceNames).map(([value,label])=>({value,label}));
 const metrics=computed(()=>data.value?.metrics);
 async function load(){const current=++request;busy.value=true;error.value='';try{const result=await analyticsApi.overview(range.value,provider.value);if(current===request)data.value=result;}catch(cause){if(current===request){error.value=errorMessage(cause);data.value=undefined;}}finally{if(current===request)busy.value=false;}}
