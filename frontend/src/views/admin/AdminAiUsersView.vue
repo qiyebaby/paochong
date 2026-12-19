@@ -37,7 +37,7 @@ const columns = [
   { title: '累计跑量', key: 'totalKm', width: 105 }, { title: '近30天', key: 'recentKm', width: 95 },
   { title: '记录', key: 'acts', width: 70 }, { title: '已加入跑团', key: 'clubs', width: 95 },
   { title: '最近活跃', key: 'active', width: 130 }, { title: '运行状态', key: 'status', width: 95 },
-  { title: '操作', key: 'actions', width: 300 },
+  { title: '操作', key: 'actions', width: 360 },
 ];
 
 function fmtTime(v: string | null) {
@@ -163,6 +163,14 @@ async function runOnce() {
   } catch (cause) { message.error(errorMessage(cause)); } finally { acting.value = false; }
 }
 
+async function loginAs(row: AiUserRow) {
+  try {
+    const { token } = await aiUserApi.impersonate(row.id);
+    window.open('/dashboard#impersonate=' + token, '_blank');
+    message.success(`已在新标签页以「${row.nickname}」身份登录，管理端会话不受影响`);
+  } catch (cause) { message.error(errorMessage(cause)); }
+}
+
 // ---------- 日志 ----------
 const logOpen = ref(false);
 const logUser = ref<AiUserRow>();
@@ -238,7 +246,7 @@ onActivated(() => { void load(); });
         <Button size="small" danger :disabled="!selected.length"
           @click="batchAction(selected, 'DELETE', `删除所选 ${selected.length} 个 AI 用户？其运动记录、跑团关系等数据将一并删除。`)">批量删除</Button>
       </div>
-      <Table :columns="columns" :data-source="records" :loading="busy" :pagination="false" row-key="id" size="middle" :scroll="{ x: 1330 }">
+      <Table :columns="columns" :data-source="records" :loading="busy" :pagination="false" row-key="id" size="middle" :scroll="{ x: 1420 }">
         <template #headerCell="{ column }">
           <Checkbox v-if="column.key === 'check'" :checked="allChecked" @change="(e: any) => toggleAll(e.target.checked)" />
         </template>
@@ -260,6 +268,7 @@ onActivated(() => { void load(); });
           <span v-else-if="column.key === 'status'" :class="record.running ? 'ai-on' : 'ai-off'">
             ● {{ record.running ? '运行中' : '已暂停' }}</span>
           <div v-else-if="column.key === 'actions'" class="ai-actions">
+            <button @click="loginAs(record as AiUserRow)">登录该用户</button>
             <button @click="openEdit(record as AiUserRow, 'edit')">编辑</button>
             <button @click="openEdit(record as AiUserRow, 'behavior')">行为配置</button>
             <button @click="openLogs(record as AiUserRow)">日志</button>

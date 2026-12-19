@@ -33,7 +33,7 @@ class AiUserIntegrationTest {
     @Autowired ObjectMapper json;
 
     @BeforeEach void clean() {
-        for (String table : List.of("ai_user_log", "ai_user_config", "running_activity_route",
+        for (String table : List.of("ai_impersonation_token", "ai_user_log", "ai_user_config", "running_activity_route",
                 "running_activity_visibility", "running_club_operation_log", "running_club_invitation",
                 "running_club_application", "running_club_member", "running_club",
                 "running_data_sharing", "running_activity"))
@@ -58,7 +58,7 @@ class AiUserIntegrationTest {
         assertEquals(10, count("SELECT COUNT(DISTINCT nickname) FROM sys_user WHERE is_ai=TRUE"));
         // 跑团已创建且 AI 用户已加入
         assertTrue(count("SELECT COUNT(*) FROM running_club WHERE deleted=FALSE") >= 1);
-        assertTrue(count("SELECT COUNT(DISTINCT user_id) FROM running_club_member WHERE status='ACTIVE'") >= 5);
+        assertTrue(count("SELECT COUNT(DISTINCT user_id) FROM running_club_member WHERE status='ACTIVE'") >= 3);
         // GPS：轨迹总长与声明距离误差 <2%，心率采样均值接近平均心率
         var act = jdbc.queryForMap("""
                 SELECT a.id,a.user_id,a.distance_m,a.average_heart_rate,a.duration_s,r.payload_json
@@ -110,5 +110,22 @@ class AiUserIntegrationTest {
         assertEquals(1, ai.overview().paused());
         ai.batchAction(List.of(ids.get(3)), "ENABLE");
         assertEquals(0, ai.overview().paused());
+    }
+
+    @Test void realisticNamesGenderAvatarsProbabilisticClubsAndImpersonate() {
+        ai.batch(20, "RANDOM", null, Map.of(), "RANDOM", true, 6);
+        assertEquals(20, count("SELECT COUNT(DISTINCT nickname) FROM sys_user WHERE is_ai=TRUE"));
+        // 性别有分布、头像均为本地 SVG 风景图
+        assertTrue(count("SELECT COUNT(DISTINCT gender_pref) FROM ai_user_config") >= 2);
+        assertEquals(20, count("SELECT COUNT(*) FROM user_profile p JOIN ai_user_config c ON c.user_id=p.user_id WHERE p.avatar LIKE 'data:image/svg+xml;base64,%'"));
+        // 不是所有人都加入跑团
+        long joined = count("SELECT COUNT(DISTINCT user_id) FROM running_club_member WHERE status='ACTIVE'");
+        assertTrue(joined < 20, "不应全员加入跑团，实际 " + joined);
+        // 一键登录令牌只存哈希且可查回用户
+        Long id = jdbc.queryForObject("SELECT user_id FROM ai_user_config LIMIT 1", Long.class);
+        String token = ai.impersonate(id, 1L);
+        assertEquals(1, count("SELECT COUNT(*) FROM ai_impersonation_token WHERE token_hash=? AND user_id=? AND expires_at>CURRENT_TIMESTAMP",
+                AiUserService.sha256(token), id));
+        assertEquals(0, count("SELECT COUNT(*) FROM ai_impersonation_token WHERE token_hash=?", token));
     }
 }

@@ -54,13 +54,25 @@ public class AiUserService {
         CITIES.put("福州", new double[]{26.0745, 119.2965}); CITIES.put("济南", new double[]{36.6512, 117.1201});
         CITIES.put("哈尔滨", new double[]{45.8038, 126.5350}); CITIES.put("沈阳", new double[]{41.8057, 123.4315});
     }
-    private static final String[] NICK_A = {"晨跑的", "追风", "山野", "夜跑", "城市", "慢慢", "向阳", "逐光", "听风", "踏浪",
-            "青山", "小绿芽", "云端", "江边", "林间", "星野", "清晨", "晚风", "长跑", "乐跑", "飞奔的", "自在", "元气", "耐力"};
-    private static final String[] NICK_B = {"小虫", "少年", "来信", "漫步者", "跑者", "阿哲", "小满", "一诺", "子衿", "大海",
-            "石头", "叶子", "阿May", "老陈", "小鹿", "南风", "北岛", "拾光", "行者", "小七", "阿凯", "朵朵", "阿宁", "晨光"};
+    // 昵称池：中文名 / 英文名 / 网名混合，避免清一色“晨跑的小虫”式假名
+    private static final String[] NICK_CN = {"林小满","陈一诺","王梓涵","李子衿","张嘉树","刘思远","周晓彤","吴浩然","郑雅婷","孙亦辰",
+            "胡天宇","朱雨桐","何俊杰","郭子墨","罗欣怡","梁志强","宋佳宁","谢明轩","韩雪儿","唐子豪","冯婉清","于天成","董小蕾","萧景行",
+            "程思雨","曹宇航","袁梦洁","邓子睿","许安然","傅天乐","沈佳琪","曾子昂","彭小慧","吕文博","苏晴雪","卢俊熙","蒋雨泽","蔡文静",
+            "贾天佑","丁小萌","魏子健","薛佳怡","叶天翔","阎小雨","余子涵","潘浩宇","杜佳乐","戴小琳","夏子峰","钟雨欣"};
+    private static final String[] NICK_EN = {"Alex","Mia","Leo","Emma","Ryan","Sophia","Kevin","Lily","Jason","Anna","David","Chloe",
+            "Eric","Grace","Tom","Nina","Jack","Ella","Sam","Ruby","Ben","Ivy","Max","Zoe","Luke","Amy","Owen","Eva","Noah","Maya",
+            "Lucas","Aria","Ethan","Luna","Henry","Nora","Adam","Cora","Finn","Rosa"};
+    private static final String[] NICK_NET = {"阿哲","小鹿乱撞","不吃香菜","半糖去冰","晚风吹过","山外山","一颗青梅","雾里看花","橘子汽水",
+            "南风知我意","北岛有鱼","拾光者","行者无疆","小七同学","阿凯说","朵朵开","阿宁","晨光微熹","老陈的茶","石头记","叶子黄了",
+            "May姐","大海啊大海","子非鱼","青衫客","白衣少年","红尘客栈","江湖夜雨","听雨楼","望舒","扶苏","长安故里","江南烟雨",
+            "塞北的雪","椰子冻","芋圆啵啵","拿铁不加糖","冰美式续命","周末睡懒觉","早起困难户","夜猫子本猫","佛系青年","元气少女",
+            "耐力怪","配速四分半","全马在路上","半马选手","越野小白","路跑爱好者","晨跑打卡","夜跑团长","跑步治愈","坚持第365天"};
+    private static final String[] USER_BASE = {"alex","mia","leo","emma","ryan","kevin","lily","jason","anna","david","eric","grace",
+            "xiaoman","yinuo","zihan","siyuan","haoran","yating","yichen","tianyu","yutong","jun","zimo","xinyi","jianing","mingxuan",
+            "runner","jogger","marathon","pace","stride","trail","morning","nightowl","breeze","summit"};
     private static final String[] SIGNATURES = {"热爱跑步，享受运动！", "每一步都算数。", "坚持向前，慢慢变强。",
             "跑过四季，遇见更好的自己。", "清晨的风，是最好的陪伴。", "不求快，只求稳。", "用脚步丈量城市。",
-            "跑步治愈一切不开心。", "目标全马，正在路上。", "小小跑虫，坚持向前。"};
+            "跑步治愈一切不开心。", "目标全马，正在路上。", "小小跑虫，坚持向前。", "先完成，再完美。", "跑完这圈就回家吃饭。", "配速不重要，快乐最重要。", "Keep running, keep smiling.", "Life is short, run more."};
     private static final String[] CLUB_NAMES = {"晨光跑团", "城市追风者", "山野来信跑团", "夜跑俱乐部", "江边晨跑队", "逐光跑团"};
     private static final String[] AVATAR_COLORS = {"#269B65", "#197A4E", "#65B985", "#2E86AB", "#E07A5F", "#7C6AAE", "#D9A441", "#4A90A4"};
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
@@ -135,7 +147,7 @@ public class AiUserService {
     public Row create(String nickname, Config cfg, int historyCount) {
         long id = createOne(nickname, cfg);
         if (historyCount > 0 && cfg.autoActivity()) backfillCount(id, cfg, historyCount);
-        if (cfg.autoClub()) joinClubs(id, 1 + random.nextInt(2));
+        maybeJoinClubs(id, cfg);
         return row(id);
     }
 
@@ -157,7 +169,7 @@ public class AiUserService {
             Config cfg = defaultConfig(userCity, level, slots, autoEnable);
             long id = createOne(null, cfg);
             if (historyCount > 0 && cfg.autoActivity()) backfillCount(id, cfg, historyCount);
-            if (cfg.autoClub()) joinClubs(id, 1 + random.nextInt(2));
+            maybeJoinClubs(id, cfg);
             created++;
         }
         ensureClubs();
@@ -170,13 +182,13 @@ public class AiUserService {
         if (nick.length() > 100) throw new ApiException(400, "昵称过长");
         long id = IdWorker.getId();
         String username;
-        do { username = "runner_" + randomCode(8).toLowerCase(Locale.ROOT); }
+        do { username = pick(USER_BASE) + (random.nextBoolean() ? "_" : "") + (10 + random.nextInt(9890)); }
         while (count("SELECT COUNT(*) FROM sys_user WHERE username=?", username) > 0);
         jdbc.update("INSERT INTO sys_user(id,username,nickname,password_hash,role,enabled,is_ai,created_at) VALUES(?,?,?,?,'USER',TRUE,TRUE,CURRENT_TIMESTAMP)",
                 id, username, nick, encoder.encode(UUID.randomUUID().toString()));
         int age = switch (cfg.ageRange()) { case "18-20" -> 19; case "30-40" -> 35; case "40-50" -> 45; case "50+" -> 55; default -> 26; };
         jdbc.update("INSERT INTO user_profile(user_id,avatar,age,signature,max_heart_rate,resting_heart_rate) VALUES(?,?,?,?,?,?)",
-                id, avatar(nick), age, cfg.signature() == null || cfg.signature().isBlank() ? pick(SIGNATURES) : cfg.signature(),
+                id, avatar(nick, cfg.genderPref()), age, cfg.signature() == null || cfg.signature().isBlank() ? pick(SIGNATURES) : cfg.signature(),
                 220 - age, 55 + random.nextInt(15));
         club.ensureRunnerCode(id);
         if (count("SELECT COUNT(*) FROM running_data_sharing WHERE user_id=?", id) == 0)
@@ -255,6 +267,7 @@ public class AiUserService {
         jdbc.update("DELETE FROM running_club_invitation WHERE invitee_user_id=? OR inviter_user_id=?", id, id);
         jdbc.update("DELETE FROM running_club_operation_log WHERE operator_user_id=? OR target_user_id=?", id, id);
         jdbc.update("DELETE FROM running_data_sharing WHERE user_id=?", id);
+        jdbc.update("DELETE FROM ai_impersonation_token WHERE user_id=?", id);
         jdbc.update("DELETE FROM ai_user_log WHERE user_id=?", id);
         jdbc.update("DELETE FROM ai_user_config WHERE user_id=?", id);
         jdbc.update("DELETE FROM user_profile WHERE user_id=?", id);
@@ -502,7 +515,7 @@ public class AiUserService {
             // 其他 AI 用户随即加入新团
             for (Map<String, Object> u : jdbc.queryForList(
                     "SELECT user_id FROM ai_user_config WHERE running=TRUE AND auto_club=TRUE AND user_id<>? ORDER BY RANDOM() LIMIT 6", owner))
-                joinClubs(((Number) u.get("user_id")).longValue(), 1);
+                if (random.nextInt(100) < 50) joinClubs(((Number) u.get("user_id")).longValue(), 1);
         }
     }
 
@@ -550,12 +563,43 @@ public class AiUserService {
     }
 
     public Config defaultConfig(String city, String level, List<String> slots, boolean running) {
+        String gender = random.nextInt(100) < 45 ? "FEMALE" : random.nextInt(100) < 82 ? "MALE" : "HIDDEN";
+        String age = pick(new String[]{"18-20", "20-30", "20-30", "20-30", "30-40", "30-40", "40-50"});
+        boolean autoClub = random.nextInt(100) < 75; // 不是所有人都想加入跑团
         return switch (level) {
-            case "BEGINNER" -> new Config(city, level, "HIDDEN", "20-30", bd(2), bd(5), 420, 510, 3, false, slots, running, true, true, true, false, 65, 1, null);
-            case "ADVANCED" -> new Config(city, level, "HIDDEN", "20-30", bd(8), bd(16), 285, 345, 5, true, slots, running, true, true, true, true, 80, 1, null);
-            case "LONG" -> new Config(city, level, "HIDDEN", "30-40", bd(12), bd(24), 330, 420, 4, true, slots, running, true, true, true, false, 75, 1, null);
-            default -> new Config(city, "NORMAL", "HIDDEN", "20-30", bd(3), bd(10), 360, 450, 4, false, slots, running, true, true, true, false, 70, 1, null);
+            case "BEGINNER" -> new Config(city, level, gender, age, bd(2), bd(5), 420, 510, 3, false, slots, running, true, autoClub, true, false, 65, 1, null);
+            case "ADVANCED" -> new Config(city, level, gender, age, bd(8), bd(16), 285, 345, 5, true, slots, running, true, autoClub, true, true, 80, 1, null);
+            case "LONG" -> new Config(city, level, gender, age, bd(12), bd(24), 330, 420, 4, true, slots, running, true, autoClub, true, false, 75, 1, null);
+            default -> new Config(city, "NORMAL", gender, age, bd(3), bd(10), 360, 450, 4, false, slots, running, true, autoClub, true, false, 70, 1, null);
         };
+    }
+
+    /** 概率加入跑团：约 45% 的 AI 用户会加入（其中少数加 2 个），其余保持独跑。 */
+    private void maybeJoinClubs(long id, Config cfg) {
+        if (!cfg.autoClub()) return;
+        int roll = random.nextInt(100);
+        if (roll < 35) joinClubs(id, 1);
+        else if (roll < 45) joinClubs(id, 2);
+    }
+
+    /** 管理端一键登录：签发 2 小时有效的独立令牌（仅存哈希），新标签页凭令牌以该用户身份访问用户端，不影响管理端会话。 */
+    @Transactional
+    public String impersonate(Long id, Long adminId) {
+        requireAi(id);
+        jdbc.update("DELETE FROM ai_impersonation_token WHERE expires_at<CURRENT_TIMESTAMP OR user_id=?", id);
+        byte[] raw = new byte[32]; random.nextBytes(raw);
+        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+        jdbc.update("INSERT INTO ai_impersonation_token(token_hash,user_id,admin_id,expires_at) VALUES(?,?,?,?)",
+                sha256(token), id, adminId, Timestamp(Instant.now().plus(Duration.ofHours(2))));
+        log(id, "IMPERSONATE", "管理员一键登录该用户（独立令牌，2 小时有效）");
+        return token;
+    }
+
+    public static String sha256(String value) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (Exception e) { throw new IllegalStateException(e); }
     }
 
     private void validate(Config cfg) {
@@ -603,24 +647,49 @@ public class AiUserService {
     }
 
     private String randomNickname() {
-        for (int i = 0; i < 30; i++) {
-            String nick = pick(NICK_A) + pick(NICK_B);
+        for (int i = 0; i < 40; i++) {
+            int roll = random.nextInt(100);
+            String nick;
+            if (roll < 40) nick = pick(NICK_CN);
+            else if (roll < 65) nick = pick(NICK_EN) + (random.nextInt(100) < 45 ? String.valueOf(10 + random.nextInt(90)) : "");
+            else if (roll < 90) nick = pick(NICK_NET);
+            else nick = pick(NICK_EN) + " " + pick(new String[]{"Chen", "Wang", "Li", "Liu", "Zhang", "Yang", "Zhou", "Wu"});
             if (count("SELECT COUNT(*) FROM sys_user WHERE nickname=?", nick) == 0) return nick;
         }
-        return pick(NICK_A) + pick(NICK_B) + random.nextInt(100);
+        return pick(NICK_NET) + random.nextInt(1000);
     }
 
-    private String avatar(String nickname) {
-        String color = pick(AVATAR_COLORS);
-        String initial = nickname.substring(0, 1);
-        String svg = "<svg xmlns='http://www.w3.org/2000/svg' width='128' height='128'>"
-                + "<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'>"
-                + "<stop offset='0' stop-color='" + color + "'/><stop offset='1' stop-color='#65B985'/></linearGradient></defs>"
-                + "<rect width='128' height='128' fill='url(#g)'/>"
-                + "<circle cx='96' cy='30' r='16' fill='rgba(255,255,255,.25)'/>"
-                + "<text x='64' y='82' font-size='52' font-family='sans-serif' font-weight='700' fill='#fff' text-anchor='middle'>"
-                + initial + "</text></svg>";
-        return "data:image/svg+xml;base64," + Base64.getEncoder().encodeToString(svg.getBytes(StandardCharsets.UTF_8));
+    /** 本地生成头像（不依赖外链）：女性偏风景/花海/晚霞，男性偏山川/城市/跑道，隐藏随机。 */
+    private String avatar(String nickname, String genderPref) {
+        boolean female = "FEMALE".equals(genderPref) || (!"MALE".equals(genderPref) && random.nextBoolean());
+        String[][] femaleScenes = {{"#F6C6D8", "#F9E2AE", "#E88CA0"}, {"#BFE3D0", "#E9F5ED", "#65B985"},
+                {"#FAD9C1", "#F6A6B2", "#D96C85"}, {"#C9D7F5", "#F3E5F5", "#8E7CC3"}};
+        String[][] maleScenes = {{"#1F4E5F", "#2E86AB", "#65B985"}, {"#26352D", "#197A4E", "#9BC53D"},
+                {"#2B3A55", "#4A90A4", "#F2C14E"}, {"#3E4A3D", "#269B65", "#E07A5F"}};
+        String[] c = female ? femaleScenes[random.nextInt(femaleScenes.length)] : maleScenes[random.nextInt(maleScenes.length)];
+        int sunX = 24 + random.nextInt(80), sunY = 22 + random.nextInt(26);
+        StringBuilder svg = new StringBuilder("<svg xmlns='http://www.w3.org/2000/svg' width='128' height='128'>")
+                .append("<defs><linearGradient id='g' x1='0' y1='0' x2='0' y2='1'>")
+                .append("<stop offset='0' stop-color='").append(c[0]).append("'/>")
+                .append("<stop offset='1' stop-color='").append(c[1]).append("'/></linearGradient></defs>")
+                .append("<rect width='128' height='128' fill='url(#g)'/>")
+                .append("<circle cx='").append(sunX).append("' cy='").append(sunY).append("' r='13' fill='")
+                .append(female ? "#FFF3D6" : "#F2C14E").append("' opacity='.95'/>");
+        if (female) {
+            // 远山 + 花海
+            svg.append("<path d='M0 84 Q32 58 64 80 T128 74 V128 H0 Z' fill='").append(c[2]).append("' opacity='.55'/>")
+               .append("<path d='M0 100 Q36 82 72 98 T128 94 V128 H0 Z' fill='").append(c[2]).append("' opacity='.8'/>");
+            for (int i = 0; i < 14; i++)
+                svg.append("<circle cx='").append(random.nextInt(128)).append("' cy='").append(98 + random.nextInt(26))
+                   .append("' r='").append(2 + random.nextInt(3)).append("' fill='#FFFFFF' opacity='.85'/>");
+        } else {
+            // 山峰 + 跑道弧线
+            svg.append("<path d='M0 96 L34 52 L58 82 L84 44 L128 96 V128 H0 Z' fill='").append(c[2]).append("' opacity='.75'/>")
+               .append("<path d='M0 112 Q64 92 128 110' stroke='#FFFFFF' stroke-width='4' fill='none' opacity='.8'/>")
+               .append("<path d='M0 122 Q64 104 128 120' stroke='").append(c[2]).append("' stroke-width='3' fill='none' opacity='.9'/>");
+        }
+        svg.append("</svg>");
+        return "data:image/svg+xml;base64," + Base64.getEncoder().encodeToString(svg.toString().getBytes(StandardCharsets.UTF_8));
     }
 
     private int slotHour(List<String> slots) {

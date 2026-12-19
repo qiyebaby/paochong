@@ -362,3 +362,12 @@ CREATE TABLE IF NOT EXISTS ai_user_log (
 );
 CREATE INDEX IF NOT EXISTS idx_ai_log_user ON ai_user_log(user_id,created_at);
 CREATE INDEX IF NOT EXISTS idx_ai_log_created ON ai_user_log(created_at);
+
+CREATE TABLE IF NOT EXISTS ai_impersonation_token (
+  token_hash VARCHAR(64) PRIMARY KEY,
+  user_id BIGINT NOT NULL,
+  admin_id BIGINT,
+  expires_at TIMESTAMP(3) NOT NULL,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_ai_impersonate_user FOREIGN KEY(user_id) REFERENCES sys_user(id) ON DELETE CASCADE
+);

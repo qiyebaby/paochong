@@ -10,7 +10,14 @@ http.interceptors.response.use(response => response, error => {
   if(axios.isAxiosError(error)&&error.response?.status===403)window.dispatchEvent(new Event('studio-permissions-changed'));
   return Promise.reject(error);
 });
+export const IMPERSONATE_KEY = 'paochong-impersonate-token';
+export function impersonating(): boolean { try { return !!sessionStorage.getItem(IMPERSONATE_KEY); } catch { return false; } }
 http.interceptors.request.use(async config => {
+  // 一键登录 AI 用户：令牌只存本标签页 sessionStorage，用户端请求带令牌头，管理端请求不带，两边会话互不影响
+  try {
+    const token = sessionStorage.getItem(IMPERSONATE_KEY);
+    if (token && !(config.url ?? '').startsWith('/admin/')) config.headers.set('X-Paochong-Impersonate', token);
+  } catch { /* storage restricted */ }
   if (['post','put','patch','delete'].includes(config.method?.toLowerCase() ?? '')) {
     const response = await http.get<ApiResponse<{token:string;headerName:string}>>('/auth/csrf');
     if (response.data.code !== 0) throw new Error('无法获取请求校验信息');
