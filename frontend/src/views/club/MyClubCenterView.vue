@@ -16,7 +16,7 @@ const tab=ref<CenterTab>(tabFromQuery(route.query.tab));
 watch(()=>route.query.tab,value=>{tab.value=tabFromQuery(value);});
 function changeTab(key:string|number){
  const next=tabFromQuery(key);tab.value=next;
- void router.replace({path:'/club/mine',query:next==='clubs'?{}:{tab:next}});
+ void router.replace({path:'/club/mine',query:next==='clubs'?{club:route.query.club}:{tab:next}});
 }
 const pending=ref(0);
 async function refreshPending(){

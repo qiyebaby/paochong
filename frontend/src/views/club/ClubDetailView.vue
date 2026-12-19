@@ -2,37 +2,56 @@
 import {computed,onActivated,onBeforeUnmount,onDeactivated,onMounted,ref,watch} from 'vue';
 import {useRoute,useRouter} from 'vue-router';
 import {Empty,Input,Modal,Spin,Tabs,message} from 'ant-design-vue';
-import {clubManageApi,clubMemberApi,clubTypeLabels,joinTypeLabels,roleLabels,type ClubCard as Club} from '../../api/club';
+import {clubManageApi,clubMemberApi,clubStatsApi,clubTypeLabels,joinTypeLabels,roleLabels,type ClubCard as Club,type ClubRankRow} from '../../api/club';
 import {errorMessage} from '../../api/client';
 import {toastOnError} from '../../error-toast';
 import StudioIcon from '../../components/StudioIcon.vue';
+import {plazaCoverCity,plazaCoverDawn,plazaCoverForest} from '../../assets/images/club-plaza';
 import ClubEditor from './ClubEditor.vue';
 import ClubMembersPanel from './ClubMembersPanel.vue';
 import ClubFeedPanel from './ClubFeedPanel.vue';
 import ClubLeaderboardPanel from './ClubLeaderboardPanel.vue';
 import ClubComparePanel from './ClubComparePanel.vue';
+const props=defineProps<{clubId?:string;embedded?:boolean}>();
+const emit=defineEmits<{(e:'changed'):void}>();
 const route=useRoute();const router=useRouter();
+const effectiveId=computed(()=>props.clubId??(route.params.id?String(route.params.id):''));
 const club=ref<Club>();const loading=ref(false);const editorOpen=ref(false);const tab=ref('activity');
 const logoFailed=ref(false);
+const activeMembers=ref<ClubRankRow[]>([]);
 const error=ref('');toastOnError(error);
 let active=false;let request=0;
 const isOwner=computed(()=>club.value?.myRole==='OWNER');
 const isMember=computed(()=>!!club.value?.myRole);
 const isManager=computed(()=>club.value?.myRole==='OWNER'||club.value?.myRole==='ADMIN');
 const acting=ref(false);const applyOpen=ref(false);const applyMessage=ref('');
-function km(m:number){return (m/1000).toFixed(1);}
-function date(value:string){return new Date(value).toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric'});}
+const covers=[plazaCoverCity,plazaCoverDawn,plazaCoverForest];
+const cover=computed(()=>covers[Math.abs([...(club.value?.id??'0')].reduce((sum,ch)=>sum+ch.charCodeAt(0),0))%covers.length]);
+const goalPercent=computed(()=>{
+ if(!club.value||!club.value.weekGoalDistanceM)return 0;
+ return Math.min(100,Math.round(club.value.weekDistanceM/club.value.weekGoalDistanceM*100));
+});
+const goalRemainKm=computed(()=>club.value?Math.max(0,(club.value.weekGoalDistanceM-club.value.weekDistanceM)/1000):0);
+function km(m:number){return (m/1000).toLocaleString('zh-CN',{minimumFractionDigits:1,maximumFractionDigits:1});}
+function date(value:string){const d=new Date(value);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
 async function load(){
- if(!route.params.id)return;
+ if(!effectiveId.value)return;
  const id=++request;loading.value=true;
- try{const result=await clubManageApi.detail(String(route.params.id));if(id===request){club.value=result;logoFailed.value=false;error.value='';}}
- catch(cause){if(id===request)error.value=errorMessage(cause);}
+ try{
+  const result=await clubManageApi.detail(effectiveId.value);
+  if(id!==request)return;
+  club.value=result;logoFailed.value=false;error.value='';
+  if(result.myRole){
+   try{activeMembers.value=(await clubStatsApi.leaderboard(result.id,'MONTH','DISTANCE')).rows.slice(0,6);}
+   catch{activeMembers.value=[];}
+  }else activeMembers.value=[];
+ }catch(cause){if(id===request)error.value=errorMessage(cause);}
  finally{if(id===request)loading.value=false;}
 }
-function saved(updated:Club){club.value=updated;}
+function saved(updated:Club){club.value=updated;emit('changed');}
 async function act(action:()=>Promise<{message:string}>){
  acting.value=true;
- try{const result=await action();message.success(result.message);window.dispatchEvent(new Event('club-notifications-changed'));window.dispatchEvent(new Event('club-notifications-changed'));await load();}
+ try{const result=await action();message.success(result.message);window.dispatchEvent(new Event('club-notifications-changed'));await load();emit('changed');}
  catch(cause){message.error(errorMessage(cause));}
  finally{acting.value=false;}
 }
@@ -58,57 +77,95 @@ async function copyCode(){
 }
 function start(){if(active)return;active=true;void load();}
 function stop(){active=false;++request;}
-watch(()=>route.params.id,()=>{if(active)void load();});
+watch(effectiveId,()=>{tab.value='activity';if(active)void load();});
 onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
 </script>
 <template>
  <Spin :spinning="loading">
   <template v-if="club">
    <section class="club-hero">
-    <img v-if="club.logo&&!logoFailed" class="hero-logo" :src="club.logo" alt="" referrerpolicy="no-referrer" @error="logoFailed=true"/>
-    <div v-else class="hero-logo fallback">{{club.name.trim().slice(0,1)||'跑'}}</div>
-    <div class="hero-main">
-     <div class="hero-title"><h1>{{club.name}}</h1>
-      <span v-if="club.myRole" class="role-tag">{{roleLabels[club.myRole]??club.myRole}}</span>
-      <span v-else-if="club.joinStatus==='PENDING'" class="role-tag muted">申请待审核</span>
-      <span v-else-if="club.joinStatus==='INVITED'" class="role-tag muted">已收到邀请</span></div>
-     <p class="hero-desc">{{club.description||'这个跑团还没有填写简介。'}}</p>
-     <div class="hero-meta">
-      <span><StudioIcon name="users"/>团长 {{club.ownerNickname}}</span>
-      <span>{{club.memberCount}} 名成员</span>
-      <span>{{clubTypeLabels[club.clubType]??club.clubType}}</span>
-      <span>{{joinTypeLabels[club.joinType]??club.joinType}}</span>
-      <span v-if="club.region">{{club.region}}</span>
-      <span>创建于 {{date(club.createdAt)}}</span>
-      <button type="button" class="code-button" @click="copyCode">编码 {{club.clubCode}} · 复制</button>
+    <img class="hero-cover" :src="cover" alt=""/>
+    <div class="hero-shade"></div>
+    <div class="hero-content">
+     <img v-if="club.logo&&!logoFailed" class="hero-logo" :src="club.logo" alt="" referrerpolicy="no-referrer" @error="logoFailed=true"/>
+     <div v-else class="hero-logo fallback">{{club.name.trim().slice(0,1)||'跑'}}</div>
+     <div class="hero-main">
+      <div class="hero-title"><h1>{{club.name}}</h1>
+       <span v-if="club.myRole" class="role-tag">{{roleLabels[club.myRole]??club.myRole}}</span>
+       <span v-else-if="club.joinStatus==='PENDING'" class="role-tag muted">申请待审核</span>
+       <span v-else-if="club.joinStatus==='INVITED'" class="role-tag muted">已收到邀请</span></div>
+      <button type="button" class="code-line" @click="copyCode">跑团编号：{{club.clubCode}} · 复制</button>
+      <p class="hero-desc">{{club.description||'热爱跑步，享受每一步。'}}</p>
+      <div class="hero-meta">
+       <span>创建时间：{{date(club.createdAt)}}</span>
+       <span class="owner"><img v-if="club.ownerAvatar" :src="club.ownerAvatar" alt=""/><i v-else>{{club.ownerNickname.slice(0,1)}}</i>团长：{{club.ownerNickname}}</span>
+       <span>成员：{{club.memberCount}}人</span>
+       <span>{{clubTypeLabels[club.clubType]??club.clubType}}</span>
+       <span v-if="club.region">{{club.region}}</span>
+       <span v-if="club.joinedAt">加入：{{date(club.joinedAt)}}</span>
+       <span v-if="club.myRole">身份：{{roleLabels[club.myRole]??club.myRole}}</span>
+       <span v-else>{{joinTypeLabels[club.joinType]??club.joinType}}</span>
+      </div>
+     </div>
+     <div class="hero-actions">
+      <button v-if="isManager" type="button" class="hero-btn" @click="tab='settings'">邀请跑友</button>
+      <button v-if="isManager" type="button" class="hero-btn" @click="editorOpen=true">跑团设置</button>
+      <button v-if="isManager" type="button" class="hero-btn" @click="tab='settings'">管理跑团</button>
+      <button v-if="isMember&&!isManager" type="button" class="hero-btn" @click="copyCode">分享跑团编码</button>
+      <button v-if="!isMember&&club.joinStatus==='NONE'&&club.joinType!=='INVITE'" type="button" class="hero-btn primary" :disabled="acting" @click="join">{{club.joinType==='PUBLIC'?'直接加入':'申请加入'}}</button>
+      <button v-if="!isMember&&club.joinStatus==='PENDING'" type="button" class="hero-btn" :disabled="acting" @click="act(()=>clubMemberApi.cancelApplication(club!.id))">撤回申请</button>
+      <button v-if="!isMember&&club.joinStatus==='INVITED'" type="button" class="hero-btn primary" @click="router.push('/club/mine?tab=notifications')">处理邀请</button>
+      <span v-if="!isMember&&club.joinStatus==='NONE'&&club.joinType==='INVITE'" class="role-tag muted">仅邀请加入</span>
      </div>
     </div>
-    <div class="hero-actions">
-     <button v-if="isManager" type="button" class="studio-button hero-edit" @click="editorOpen=true">修改资料</button>
-     <button v-if="!isMember&&club.joinStatus==='NONE'&&club.joinType!=='INVITE'" type="button" class="studio-button hero-join" :disabled="acting" @click="join">{{club.joinType==='PUBLIC'?'直接加入':'申请加入'}}</button>
-     <button v-if="!isMember&&club.joinStatus==='PENDING'" type="button" class="studio-button hero-edit" :disabled="acting" @click="act(()=>clubMemberApi.cancelApplication(club!.id))">撤回申请</button>
-     <button v-if="!isMember&&club.joinStatus==='INVITED'" type="button" class="studio-button hero-join" @click="router.push('/club/mine?tab=notifications')">处理邀请</button>
-     <span v-if="!isMember&&club.joinStatus==='NONE'&&club.joinType==='INVITE'" class="role-tag muted">仅邀请加入</span>
-    </div>
    </section>
-   <section v-if="club.announcement" class="announcement panel"><strong>跑团公告</strong><p>{{club.announcement}}</p></section>
    <section class="stat-grid">
-    <div class="stat-card"><span>本周总跑量</span><strong>{{km(club.weekDistanceM)}}<small> km</small></strong></div>
-    <div class="stat-card"><span>本月总跑量</span><strong>{{km(club.monthDistanceM)}}<small> km</small></strong></div>
-    <div class="stat-card"><span>累计总跑量</span><strong>{{km(club.totalDistanceM)}}<small> km</small></strong></div>
-    <div class="stat-card"><span>本月人均跑量</span><strong>{{km(club.monthAverageDistanceM)}}<small> km</small></strong></div>
-    <div class="stat-card"><span>本月活跃成员</span><strong>{{club.monthActiveMembers}}<small> / {{club.memberCount}} 人</small></strong></div>
+    <div class="stat-card"><span><StudioIcon name="footprints"/>本周总跑量</span><strong>{{km(club.weekDistanceM)}}<small> km</small></strong></div>
+    <div class="stat-card"><span><StudioIcon name="calendar"/>本月总跑量</span><strong>{{km(club.monthDistanceM)}}<small> km</small></strong></div>
+    <div class="stat-card"><span><StudioIcon name="users"/>跑团成员</span><strong>{{club.memberCount}}<small> 人</small></strong></div>
+    <div class="stat-card"><span><StudioIcon name="flame"/>近30天活跃成员</span><strong>{{club.last30ActiveMembers}}<small> 人</small></strong></div>
    </section>
    <section class="panel tab-panel">
     <Tabs v-model:active-key="tab" :destroy-inactive-tab-pane="true">
      <Tabs.TabPane key="activity" tab="跑团动态">
-      <ClubFeedPanel v-if="isMember" :club-id="club.id"/>
+      <div v-if="isMember" class="activity-layout">
+       <div class="feed-col"><ClubFeedPanel :club-id="club.id" :club-name="club.name"/></div>
+       <aside class="rail">
+        <section class="rail-card">
+         <h3>本周跑团目标</h3>
+         <div class="goal-ring" :style="{background:`conic-gradient(#269B65 ${goalPercent}%,#E9F5ED 0)`}">
+          <span>{{goalPercent}}%</span>
+         </div>
+         <p class="goal-text">{{km(club.weekDistanceM)}} / {{km(club.weekGoalDistanceM)}} km</p>
+         <div class="goal-bar"><i :style="{width:goalPercent+'%'}"></i></div>
+         <p class="rail-muted">{{goalRemainKm>0?'距离目标还差 '+goalRemainKm.toFixed(1)+' km':'本周目标已达成，继续保持！'}}</p>
+        </section>
+        <section class="rail-card">
+         <h3>本月活跃成员</h3>
+         <div v-if="activeMembers.length" class="active-avatars">
+          <span v-for="member in activeMembers" :key="member.userId" :title="member.nickname+' · 本月 '+km(member.totalDistanceM)+' km'">
+           <img v-if="member.avatar" :src="member.avatar" alt=""/><i v-else>{{member.nickname.slice(0,1)}}</i>
+          </span>
+         </div>
+         <p v-else class="rail-muted">本月暂无活跃成员记录</p>
+         <button type="button" class="rail-link" @click="tab='ranking'">查看排行榜 ›</button>
+        </section>
+        <section class="rail-card">
+         <h3>跑团公告</h3>
+         <p class="announcement-text">{{club.announcement||'团长还没有发布公告。'}}</p>
+        </section>
+        <section class="rail-card">
+         <h3>即将开始的活动</h3>
+         <p class="rail-muted">暂无即将开始的活动，团长发布后会显示在这里。</p>
+        </section>
+       </aside>
+      </div>
       <Empty v-else description="加入跑团后可查看成员授权共享的跑步记录"/>
      </Tabs.TabPane>
      <Tabs.TabPane v-if="isMember" key="members" tab="成员列表">
       <ClubMembersPanel :club-id="club.id" :my-role="club.myRole" mode="members" @changed="load"/>
      </Tabs.TabPane>
-     <Tabs.TabPane key="ranking" tab="排行榜">
+     <Tabs.TabPane key="ranking" tab="跑团排行榜">
       <ClubLeaderboardPanel v-if="isMember" :club-id="club.id"/>
       <Empty v-else description="加入跑团后可查看成员排行榜"/>
      </Tabs.TabPane>
@@ -137,30 +194,64 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
  </Modal>
 </template>
 <style scoped>
-.club-hero{display:flex;align-items:center;gap:16px;padding:18px 22px;border:1px solid var(--border);border-radius:14px;color:var(--text);background:linear-gradient(120deg,var(--blue-soft),var(--surface) 62%);box-shadow:var(--shadow);margin-bottom:14px}
-.hero-logo{width:56px;height:56px;border-radius:14px;object-fit:cover;flex-shrink:0;background:var(--surface)}
-.hero-logo.fallback{display:grid;place-items:center;font-size:24px;font-weight:700;color:#fff;background:linear-gradient(135deg,#2563eb,#38bdf8)}
-.hero-main{flex:1;min-width:0}.hero-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.hero-title h1{margin:0;font-size:20px;line-height:1.35}
-.role-tag{padding:2px 10px;border-radius:999px;background:var(--blue-soft);color:var(--blue-text);font-size:12px}.role-tag.muted{background:var(--soft);color:var(--muted)}
-.hero-desc{margin:4px 0 0;color:var(--muted);font-size:13px;line-height:1.55;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.hero-meta{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:8px;font-size:12px;color:var(--muted)}
-.hero-meta span{display:flex;align-items:center;gap:5px}.hero-meta svg{width:14px;height:14px}
-.code-button{padding:2px 10px;border:1px solid var(--border);border-radius:999px;background:var(--surface);color:var(--muted);cursor:pointer;font-size:12px;font-family:Consolas,monospace}
-.code-button:hover{border-color:var(--blue);color:var(--blue-text)}
-.hero-actions{display:flex;gap:10px;align-items:center;flex-shrink:0;flex-wrap:wrap}
-.hero-join{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}
+.club-hero{position:relative;border-radius:16px;overflow:hidden;margin-bottom:16px;box-shadow:var(--shadow);min-height:176px}
+.hero-cover{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.hero-shade{position:absolute;inset:0;background:linear-gradient(90deg,rgba(10,46,29,.78) 0%,rgba(25,122,78,.55) 52%,rgba(25,122,78,.18) 100%)}
+.hero-content{position:relative;display:flex;align-items:center;gap:20px;padding:26px 28px;color:#fff}
+.hero-logo{width:92px;height:92px;border-radius:50%;object-fit:cover;flex-shrink:0;background:#fff;border:4px solid rgba(255,255,255,.85)}
+.hero-logo.fallback{display:grid;place-items:center;font-size:36px;font-weight:700;color:#197A4E;background:#E9F5ED}
+.hero-main{flex:1;min-width:0}
+.hero-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.hero-title h1{margin:0;font-size:26px;line-height:1.35;color:#fff;text-shadow:0 1px 8px rgba(0,0,0,.35)}
+.role-tag{padding:2px 10px;border-radius:999px;background:#269B65;color:#fff;font-size:12px;font-weight:600}
+.role-tag.muted{background:rgba(255,255,255,.85);color:#197A4E}
+.code-line{display:block;margin-top:4px;padding:0;border:0;background:none;color:rgba(255,255,255,.88);font-size:12px;font-family:Consolas,monospace;cursor:pointer}
+.code-line:hover{text-decoration:underline}
+.hero-desc{margin:6px 0 0;color:rgba(255,255,255,.95);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hero-meta{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;margin-top:14px;font-size:12px;color:rgba(255,255,255,.92)}
+.hero-meta .owner{display:inline-flex;align-items:center;gap:6px}
+.hero-meta .owner img,.hero-meta .owner i{width:22px;height:22px;border-radius:50%;object-fit:cover;background:#E9F5ED;color:#197A4E;display:grid;place-items:center;font-style:normal;font-size:11px;font-weight:700}
+.hero-actions{display:flex;flex-direction:column;gap:10px;flex-shrink:0}
+.hero-btn{padding:9px 22px;border:0;border-radius:10px;background:rgba(255,255,255,.94);color:#26352D;font-size:13px;font-weight:600;cursor:pointer;box-shadow:0 2px 10px rgba(10,46,29,.18)}
+.hero-btn:hover{background:#E9F5ED;color:#197A4E}
+.hero-btn.primary{background:#269B65;color:#fff}
+.hero-btn.primary:hover{background:#197A4E;color:#fff}
 .apply-hint{color:var(--muted);font-size:13px}
+.stat-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:16px}
+.stat-card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:20px 22px;box-shadow:var(--shadow)}
+.stat-card span{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--muted);margin-bottom:8px}
+.stat-card span :deep(svg){width:17px;height:17px;color:#269B65}
+.stat-card strong{font-size:28px;font-weight:700;color:var(--text);font-variant-numeric:tabular-nums}
+.stat-card small{font-size:13px;font-weight:500;color:var(--muted)}
+.tab-panel{padding:8px 24px 24px;border-radius:14px}
+.tab-panel :deep(.ant-tabs-tab-active .ant-tabs-tab-btn){color:#197A4E;font-weight:600}
+.tab-panel :deep(.ant-tabs-ink-bar){background:#269B65}
+.activity-layout{display:grid;grid-template-columns:minmax(0,1fr) 272px;gap:22px;align-items:start}
+.feed-col{min-width:0}
+.rail{display:grid;gap:16px}
+.rail-card{border:1px solid var(--border);border-radius:14px;padding:18px;background:var(--surface)}
+.rail-card h3{margin:0 0 14px;font-size:14px;font-weight:700;color:var(--text)}
+.goal-ring{width:92px;height:92px;margin:0 auto 12px;border-radius:50%;display:grid;place-items:center}
+.goal-ring span{width:72px;height:72px;border-radius:50%;background:var(--surface);display:grid;place-items:center;font-size:19px;font-weight:700;color:#197A4E}
+.goal-text{text-align:center;font-weight:600;color:var(--text);margin:0 0 10px;font-variant-numeric:tabular-nums}
+.goal-bar{height:7px;border-radius:999px;background:#E9F5ED;overflow:hidden;margin-bottom:10px}
+.goal-bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#65B985,#269B65)}
+.rail-muted{font-size:12px;color:var(--muted);line-height:1.7;margin:0}
+.active-avatars{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.active-avatars img,.active-avatars i{width:38px;height:38px;border-radius:50%;object-fit:cover;background:#E9F5ED;color:#197A4E;display:grid;place-items:center;font-style:normal;font-weight:700}
+.rail-link{padding:0;border:0;background:none;color:#269B65;font-size:12px;cursor:pointer}
+.rail-link:hover{text-decoration:underline}
+.announcement-text{font-size:13px;color:var(--muted);line-height:1.8;white-space:pre-wrap;margin:0}
 .leave-block{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 0 4px;border-top:1px solid var(--border);margin-top:6px}
 .leave-block p{margin:5px 0 0;color:var(--muted);font-size:12px}
 .studio-button.danger{color:#dc2626;border-color:#fecaca}
-.announcement{padding:14px 22px;margin-bottom:14px;border-radius:12px}.announcement strong{font-size:14px}
-.announcement p{margin:6px 0 0;color:var(--muted);font-size:13px;line-height:1.7;white-space:pre-wrap}
-.stat-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px;margin-bottom:14px}
-.stat-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:18px 20px;box-shadow:var(--shadow)}
-.stat-card span{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
-.stat-card strong{font-size:25px;font-weight:700;color:var(--blue-text)}.stat-card small{font-size:13px;font-weight:500;color:var(--muted)}
-.tab-panel{padding:8px 24px 24px;border-radius:12px}
-.studio-button.primary{background:var(--blue);border-color:var(--blue);color:#fff}
-@media(max-width:1100px){.stat-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@media(max-width:760px){.stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.club-hero{flex-wrap:wrap}}
+.studio-button.primary{background:#269B65;border-color:#269B65;color:#fff}
+:global([data-theme='dark'] .hero-shade){background:linear-gradient(90deg,rgba(4,26,16,.88) 0%,rgba(13,61,38,.72) 52%,rgba(13,61,38,.38) 100%)}
+:global([data-theme='dark'] .goal-ring span){color:#65B985}
+:global([data-theme='dark'] .goal-bar){background:#17301F}
+:global([data-theme='dark'] .active-avatars img),:global([data-theme='dark'] .active-avatars i){background:#17301F;color:#65B985}
+:global([data-theme='dark'] .tab-panel .ant-tabs-tab-active .ant-tabs-tab-btn){color:#65B985}
+@media(max-width:1280px){.activity-layout{grid-template-columns:1fr}.rail{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}}
+@media(max-width:1100px){.stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.hero-content{flex-wrap:wrap}.hero-actions{flex-direction:row;flex-wrap:wrap}}
 </style>

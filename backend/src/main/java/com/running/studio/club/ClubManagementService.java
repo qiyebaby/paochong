@@ -47,7 +47,8 @@ public class ClubManagementService {
     public record ClubCard(String id, String clubCode, String name, String logo, String description, String region,
                            String clubType, String joinType, String announcement, String ownerNickname, String ownerAvatar,
                            long memberCount, BigDecimal weekDistanceM, BigDecimal monthDistanceM, BigDecimal last30DistanceM,
-                           BigDecimal totalDistanceM, BigDecimal monthAverageDistanceM, long monthActiveMembers,
+                           BigDecimal totalDistanceM, BigDecimal monthAverageDistanceM, long monthActiveMembers, long last30ActiveMembers,
+                           long unreadCount, BigDecimal weekGoalDistanceM,
                            String myRole, String joinStatus, Instant joinedAt, Instant createdAt) {}
     public record ClubPage(List<ClubCard> records, long total, int page, int pageSize) {}
     public record MyClubs(List<ClubCard> created, List<ClubCard> joined) {}
@@ -207,7 +208,7 @@ public class ClubManagementService {
 
     /**
      * 卡片查询：成员数实时数 ACTIVE 成员；跑量汇总成员未关闭基础共享的跑步记录。
-     * 参数顺序固定：week, month, last30, month, user(application), user(invite), user(role)。
+     * 参数顺序固定：week, month, last30, month, last30, user(application), user(invite), user(role)。未读数在 mine/detail 独立回填。
      */
     private String cardSelect() {
         return """
@@ -219,6 +220,8 @@ public class ClubManagementService {
                   COALESCE(SUM(CASE WHEN a.start_time>=? THEN a.distance_m ELSE 0 END),0) AS last30_distance,
                   COALESCE(SUM(a.distance_m),0) AS total_distance,
                   COUNT(DISTINCT CASE WHEN a.start_time>=? THEN a.user_id END) AS month_active,
+                  COUNT(DISTINCT CASE WHEN a.start_time>=? THEN a.user_id END) AS last30_active,
+0 AS unread_count,
                   mine.role AS my_role,mine.joined_at,
                   CASE WHEN mine.user_id IS NOT NULL THEN 'JOINED'
                        WHEN EXISTS(SELECT 1 FROM running_club_application ap WHERE ap.club_id=c.id AND ap.user_id=? AND ap.status='PENDING') THEN 'PENDING'
@@ -255,15 +258,18 @@ public class ClubManagementService {
                 row.getString("club_type"), row.getString("join_type"), row.getString("announcement"),
                 row.getString("owner_nickname"), row.getString("owner_avatar"), members, row.getBigDecimal("week_distance"), month,
                 row.getBigDecimal("last30_distance"),
-                row.getBigDecimal("total_distance"), average, row.getLong("month_active"),
+                row.getBigDecimal("total_distance"), average, row.getLong("month_active"), row.getLong("last30_active"),
+                row.getLong("unread_count"),
+                decimalSetting("club.weekly-goal-per-member-km", "5").multiply(BigDecimal.valueOf(1000L * Math.max(1, members))),
                 row.getString("my_role"), row.getString("join_status"),
                 joined == null ? null : joined.toInstant(), created == null ? null : created.toInstant());
     }
 
     private List<Object> cardArgs(Long user) {
         List<Object> args = new ArrayList<>();
+        Timestamp last30 = Timestamp.from(Instant.now().minus(Duration.ofDays(30)));
         args.add(weekStart()); args.add(monthStart());
-        args.add(Timestamp.from(Instant.now().minus(Duration.ofDays(30)))); args.add(monthStart());
+        args.add(last30); args.add(monthStart()); args.add(last30);
         args.add(user); args.add(user); args.add(user);
         return args;
     }
@@ -334,12 +340,39 @@ public class ClubManagementService {
         return new ClubPage(records, total, safePage, safeSize);
     }
 
+    /** 未读动态数：上次阅读（或加入）之后其他成员授权共享的记录数，独立查询避免聚合相关子查询。 */
+    private List<ClubCard> withUnread(Long user, List<ClubCard> cards) {
+        return cards.stream().map(card -> {
+            if (card.myRole() == null) return card;
+            long unread = count("""
+                    SELECT COUNT(*) FROM running_activity ua
+                    JOIN running_club_member um ON um.club_id=? AND um.user_id=ua.user_id AND um.status='ACTIVE'
+                    LEFT JOIN running_data_sharing ush ON ush.user_id=ua.user_id
+                    LEFT JOIN running_club_read_state rs ON rs.club_id=? AND rs.user_id=?
+                    JOIN running_club_member mine ON mine.club_id=? AND mine.user_id=? AND mine.status='ACTIVE'
+                    WHERE ua.user_id<>? AND ua.deleted=FALSE
+                      AND ua.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
+                      AND COALESCE(ush.share_activity,TRUE)=TRUE
+                      AND NOT EXISTS(SELECT 1 FROM running_activity_visibility uvis WHERE uvis.activity_id=ua.id AND uvis.hidden=TRUE)
+                      AND (COALESCE(ush.share_history,TRUE)=TRUE OR ua.start_time>=um.joined_at)
+                      AND ua.start_time>COALESCE(rs.last_read_at,mine.joined_at)
+                    """, Long.parseLong(card.id()), Long.parseLong(card.id()), user,
+                    Long.parseLong(card.id()), user, user);
+            return new ClubCard(card.id(), card.clubCode(), card.name(), card.logo(), card.description(), card.region(),
+                    card.clubType(), card.joinType(), card.announcement(), card.ownerNickname(), card.ownerAvatar(),
+                    card.memberCount(), card.weekDistanceM(), card.monthDistanceM(), card.last30DistanceM(),
+                    card.totalDistanceM(), card.monthAverageDistanceM(), card.monthActiveMembers(),
+                    card.last30ActiveMembers(), unread, card.weekGoalDistanceM(), card.myRole(), card.joinStatus(),
+                    card.joinedAt(), card.createdAt());
+        }).toList();
+    }
+
     /** 我的跑团：我创建的与我加入的（不含自己创建的）分开返回。 */
     public MyClubs mine(Long user) {
         requireUser(user);
         String sql = cardSelect() + " WHERE c.status='ACTIVE' AND c.deleted=FALSE AND mine.user_id IS NOT NULL "
                 + cardGroup() + " ORDER BY mine.joined_at DESC,c.id DESC";
-        List<ClubCard> all = jdbc.query(sql, (row, index) -> mapCard(row), cardArgs(user).toArray());
+        List<ClubCard> all = withUnread(user, jdbc.query(sql, (row, index) -> mapCard(row), cardArgs(user).toArray()));
         return new MyClubs(
                 all.stream().filter(club -> "OWNER".equals(club.myRole())).toList(),
                 all.stream().filter(club -> !"OWNER".equals(club.myRole())).toList());
@@ -353,7 +386,18 @@ public class ClubManagementService {
         args.add(clubId);
         var rows = jdbc.query(sql, (row, index) -> mapCard(row), args.toArray());
         if (rows.isEmpty()) throw new ApiException(404, "跑团不存在");
-        return rows.get(0);
+        return withUnread(user, rows).get(0);
+    }
+
+    /** 标记跑团动态已读：未读数按上次阅读时间之后其他成员共享记录计算。 */
+    @Transactional
+    public void markRead(Long user, long clubId) {
+        requireUser(user);
+        var member = jdbc.queryForList(
+                "SELECT user_id FROM running_club_member WHERE club_id=? AND user_id=? AND status='ACTIVE'", clubId, user);
+        if (member.isEmpty()) throw new ApiException(403, "只有跑团成员可以标记动态已读");
+        jdbc.update("MERGE INTO running_club_read_state(club_id,user_id,last_read_at) KEY(club_id,user_id) VALUES(?,?,CURRENT_TIMESTAMP)",
+                clubId, user);
     }
 
     /** 广场顶部平台统计：有效跑团数与加入跑团的成员人数（去重）。 */
