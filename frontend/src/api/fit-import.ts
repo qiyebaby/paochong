@@ -10,6 +10,7 @@ export interface FitImportResult { imported: number; skippedDuplicates: number; 
 export interface ManualImportRecord {
   id: string; fileName: string; format: string; successCount: number;
   skippedCount: number; failedCount: number; username: string; createdAt: string;
+  activityId: string | null; activityStartTime: string | null;
 }
 export interface ManualImportRecordPage { records: ManualImportRecord[]; total: number; page: number; pageSize: number; }
 
