@@ -27,14 +27,15 @@ const recordsLoading = ref(false);
 const recordsError = ref('');
 
 const columns = [
-  {title: '选择', key: 'select', width: 64},
-  {title: '文件', dataIndex: 'fileName', key: 'fileName'},
-  {title: '格式', key: 'format', width: 90},
-  {title: '日期', key: 'date', width: 170},
-  {title: '距离', key: 'distance', width: 100},
-  {title: '时长', key: 'duration', width: 100},
-  {title: '设备', dataIndex: 'device', key: 'device', width: 130},
-  {title: '状态', key: 'status', width: 220},
+  {title: '', key: 'select', width: 44},
+  {title: '文件', dataIndex: 'fileName', key: 'fileName', ellipsis: true},
+  {title: '格式', key: 'format', width: 76},
+  {title: '日期', key: 'date', width: 160},
+  {title: '距离', key: 'distance', width: 96},
+  {title: '时长', key: 'duration', width: 92},
+  {title: '设备', dataIndex: 'device', key: 'device', width: 150, ellipsis: true},
+  {title: '状态', key: 'status', width: 110},
+  {title: '操作', key: 'actions', width: 64},
 ];
 const recordColumns = [
   {title: '导入时间', key: 'createdAt', width: 180},
@@ -52,6 +53,11 @@ const pagedItems = computed(() => {
   const start = (previewPage.value - 1) * previewPageSize.value;
   return items.slice(start, start + previewPageSize.value);
 });
+const duplicateCount = computed(() => preview.value?.items.filter(item => item.valid && item.duplicate).length ?? 0);
+const invalidCount = computed(() => preview.value?.items.filter(item => !item.valid).length ?? 0);
+const allDuplicate = computed(() => !!preview.value?.items.length && importable.value.length === 0);
+const allChecked = computed(() => importable.value.length > 0 && selected.value.length === importable.value.length);
+const someChecked = computed(() => selected.value.length > 0 && !allChecked.value);
 const formatColor = (format: string) => ({FIT: 'blue', TCX: 'purple', GPX: 'cyan'} as Record<string, string>)[format] ?? 'default';
 
 function accept(data: FitPreview) {
@@ -124,6 +130,21 @@ function selectAllImportable() {
 function clearSelection() {
   selected.value = [];
 }
+function clearPreview() {
+  preview.value = undefined;
+  selected.value = [];
+  previewPage.value = 1;
+}
+function removeItems(indexes: number[]) {
+  if (!preview.value || !indexes.length) return;
+  const drop = new Set(indexes);
+  preview.value = {...preview.value, items: preview.value.items.filter(item => !drop.has(item.index))};
+  selected.value = selected.value.filter(index => !drop.has(index));
+  const maxPage = Math.max(1, Math.ceil(preview.value.items.length / previewPageSize.value));
+  if (previewPage.value > maxPage) previewPage.value = maxPage;
+  if (!preview.value.items.length) clearPreview();
+}
+function removeSelected() { removeItems([...selected.value]); }
 function toggle(index: number, checked: boolean) {
   selected.value = checked ? [...selected.value, index] : selected.value.filter(value => value !== index);
 }
@@ -138,7 +159,7 @@ function duration(seconds: number | null) {
 onMounted(loadRecords);
 </script>
 <template>
-  <div class="page-heading"><div><h1>手动导入</h1><p>导入佳明、高驰等设备导出的 FIT / TCX / GPX 轨迹文件，轨迹、分圈与采样与同步记录同等完整。重复记录（相同开始时间、距离与时长）默认跳过。</p></div></div>
+  <div class="page-heading"><div><h1>手动导入</h1><p>FIT / TCX / GPX 轨迹文件导入，重复记录默认跳过。</p></div></div>
   <Alert v-if="error" type="error" show-icon :message="error" class="page-alert"/>
   <Alert v-if="result" type="success" show-icon class="page-alert"
     :message="`导入完成：成功 ${result.imported} 条，跳过重复 ${result.skippedDuplicates} 条，失败 ${result.failed} 条`"
@@ -156,30 +177,39 @@ onMounted(loadRecords);
         <Button type="primary" :loading="busy" @click="fileInput?.click()">选择文件</Button>
       </section>
       <section class="panel fit-url">
-        <strong>远程链接导入</strong>
-        <span>粘贴公开可访问的 FIT / TCX / GPX / ZIP 直链（http/https，内网地址会被拒绝）</span>
-        <div class="fit-url-row">
-          <Input v-model:value="url" placeholder="https://example.com/activity.gpx" allow-clear @press-enter="importUrl"/>
-          <Button :loading="busy" @click="importUrl">拉取并预览</Button>
-        </div>
+        <strong>远程链接</strong>
+        <Input v-model:value="url" placeholder="粘贴 FIT / TCX / GPX / ZIP 公开直链（http/https）" allow-clear @press-enter="importUrl"/>
+        <Button :loading="busy" @click="importUrl">拉取并预览</Button>
       </section>
       <section v-if="preview" class="panel fit-preview">
+        <Alert v-if="allDuplicate" type="warning" show-icon class="fit-all-dup"
+          message="全部为重复 / 无效记录，没有可导入项"
+          description="可清空预览后重新选择文件，或删除不需要的行。">
+          <template #action><Button size="small" @click="clearPreview">清空预览</Button></template>
+        </Alert>
         <div class="fit-preview-head">
           <strong>导入预览</strong>
-          <span>共 {{preview.items.length}} 条 · 可导入 {{importable.length}} 条 · 重复 {{preview.duplicateCount}} 条 · 无效 {{preview.invalidCount}} 条 · 已选 {{selected.length}} 条</span>
-          <Button :disabled="!importable.length || selected.length === importable.length" @click="selectAllImportable">全选可导入</Button>
-          <Button :disabled="!selected.length" @click="clearSelection">取消全选</Button>
-          <Button type="primary" :loading="busy" :disabled="!selected.length" @click="confirm">确认导入 {{selected.length}} 条</Button>
+          <span class="fit-stats">共 <b>{{preview.items.length}}</b> 条 · 可导入 <b class="ok">{{importable.length}}</b> · 重复 <b class="dup">{{duplicateCount}}</b> · 无效 <b class="bad">{{invalidCount}}</b> · 已选 <b>{{selected.length}}</b></span>
+          <Button size="small" :disabled="!selected.length" @click="removeSelected">删除选中</Button>
+          <Button size="small" @click="clearPreview">清空预览</Button>
+          <Button type="primary" size="large" class="fit-confirm" :loading="busy" :disabled="!selected.length" @click="confirm">确认导入 {{selected.length}} 条</Button>
         </div>
         <Table :columns="columns" :data-source="pagedItems" row-key="index" size="small"
-          :pagination="{current: previewPage, pageSize: previewPageSize, total: preview.items.length, showSizeChanger: true, pageSizeOptions: ['10', '20', '50'], showTotal: (total: number) => `共 ${total} 条`}"
+          :pagination="preview.items.length > previewPageSize ? {current: previewPage, pageSize: previewPageSize, total: preview.items.length, showSizeChanger: true, pageSizeOptions: ['10', '20', '50'], showTotal: (total: number) => `共 ${total} 条`} : false" :scroll="{y: 520}"
           @change="(pagination: any) => onPreviewPage(pagination.current, pagination.pageSize)">
+          <template #headerCell="{column}">
+            <Checkbox v-if="column.key === 'select'" :checked="allChecked" :indeterminate="someChecked"
+              :disabled="!importable.length" title="全选可导入"
+              @change="(event: any) => event.target.checked ? selectAllImportable() : clearSelection()"/>
+            <template v-else>{{column.title}}</template>
+          </template>
           <template #bodyCell="{column, record}">
-            <template v-if="column.key === 'select'">
+            <template v-if="column.key === 'fileName'"><span class="fit-file" :title="record.fileName">{{record.fileName}}</span></template>
+            <template v-else-if="column.key === 'select'">
               <Checkbox :checked="selected.includes(record.index)" :disabled="!record.valid || record.duplicate"
                 @change="(event: any) => toggle(record.index, event.target.checked)"/>
             </template>
-            <template v-else-if="column.key === 'format'"><Tag :color="formatColor(record.format)">{{record.format}}</Tag></template>
+            <template v-else-if="column.key === 'format'"><Tag :color="formatColor(record.format || record.fileName.split('.').pop()?.toUpperCase())">{{record.format || record.fileName.split('.').pop()?.toUpperCase()}}</Tag></template>
             <template v-else-if="column.key === 'date'">{{date(record.startTime)}}</template>
             <template v-else-if="column.key === 'distance'">{{record.distanceM == null ? '—' : (record.distanceM / 1000).toFixed(2) + ' km'}}</template>
             <template v-else-if="column.key === 'duration'">{{duration(record.durationS)}}</template>
@@ -187,7 +217,10 @@ onMounted(loadRecords);
               <Tag v-if="!record.valid" color="red">无效</Tag>
               <Tag v-else-if="record.duplicate" color="orange">重复跳过</Tag>
               <Tag v-else color="green">可导入</Tag>
-              <span class="fit-note">{{record.error || record.duplicateReason || ''}}</span>
+              <span v-if="record.error || record.duplicateReason" class="fit-note" :title="record.error || record.duplicateReason">{{record.error || record.duplicateReason}}</span>
+            </template>
+            <template v-else-if="column.key === 'actions'">
+              <Button type="link" size="small" danger @click="removeItems([record.index])">删除</Button>
             </template>
           </template>
         </Table>
@@ -225,10 +258,17 @@ onMounted(loadRecords);
 .fit-drop.dragging{border-color:var(--blue);background:var(--blue-soft)}
 .fit-drop svg{width:26px;height:26px;color:var(--blue);flex-shrink:0}
 .fit-drop span,.fit-url span{color:var(--muted);font-size:13px}
-.fit-url{display:flex;flex-direction:column;gap:6px;padding:18px 20px;margin-bottom:12px}
-.fit-url-row{display:flex;gap:10px;margin-top:6px}
-.fit-url-row .ant-input-affix-wrapper{flex:1}
-.fit-preview,.fit-records{padding:18px 20px}
+.fit-url{display:flex;align-items:center;gap:12px;padding:12px 20px;margin-bottom:12px}
+.fit-url strong{white-space:nowrap}
+.fit-url .ant-input-affix-wrapper{flex:1}
+.fit-preview,.fit-records{padding:16px 20px}
+.fit-all-dup{margin-bottom:12px}
+.fit-stats b{font-size:15px;color:var(--text)}
+.fit-stats b.ok{color:#16a34a}.fit-stats b.dup{color:#d97706}.fit-stats b.bad{color:#dc2626}
+.fit-confirm{font-weight:600;padding-inline:22px}
+.fit-file{display:block;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fit-preview :deep(.ant-table-cell){white-space:nowrap}
+.fit-note{display:inline-block;max-width:0;overflow:hidden;vertical-align:middle}
 .fit-preview-head{display:flex;align-items:center;gap:14px;margin-bottom:12px;flex-wrap:wrap}
 .fit-preview-head span{color:var(--muted);font-size:13px;flex:1}
 .fit-note{color:var(--muted);font-size:12px;margin-left:6px}
