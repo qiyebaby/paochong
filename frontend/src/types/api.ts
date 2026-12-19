@@ -6,4 +6,9 @@ export interface Overview {
  lifetime: import('../api/analytics').RunningMetrics;
  month: import('../api/analytics').RunningMetrics;
  recentWeek: import('../api/analytics').RunningMetrics;
+ week: import('../api/analytics').RunningMetrics;
+ lastMonth: import('../api/analytics').RunningMetrics;
+ streakDays: number;
+ weeklyTrend: import('../api/analytics').TrendPoint[];
+ duplicates: {startTime:string;records:import('./activity').Activity[]}[];
 }
