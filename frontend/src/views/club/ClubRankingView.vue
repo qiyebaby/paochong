@@ -10,7 +10,7 @@ const router=useRouter();
 const clubs=ref<ClubCard[]>([]);const clubId=ref<string>();const loading=ref(false);
 const error=ref('');toastOnError(error);
 let active=false;let request=0;
-const options=computed(()=>clubs.value.map(c=>({value:c.id,label:c.name+' · '+c.memberCount+' 人'})));
+const options=computed(()=>clubs.value.map(c=>({value:c.id,label:c.name})));
 async function load(){
  const id=++request;loading.value=true;
  try{
@@ -27,12 +27,13 @@ function stop(){active=false;++request;}
 onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
 </script>
 <template>
- <div class="ranking-head">
-  <Select v-if="clubs.length" v-model:value="clubId" :options="options" class="club-select" placeholder="选择跑团"/>
- </div>
  <Spin :spinning="loading">
   <section v-if="clubId" class="panel ranking-panel">
-   <ClubLeaderboardPanel :key="clubId" :club-id="clubId"/>
+   <ClubLeaderboardPanel :key="clubId" :club-id="clubId">
+    <template #toolbar-end>
+     <Select v-if="clubs.length" v-model:value="clubId" :options="options" class="club-select" placeholder="选择跑团"/>
+    </template>
+   </ClubLeaderboardPanel>
   </section>
   <Empty v-else-if="!loading" description="你还没有加入任何跑团，加入后可查看排行榜">
    <button type="button" class="studio-button primary" @click="router.push('/club/plaza')">去跑团广场看看</button>
@@ -40,8 +41,7 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
  </Spin>
 </template>
 <style scoped>
-.ranking-head{display:flex;justify-content:flex-end;margin-bottom:12px}
-.club-select{width:260px}
+.club-select{width:200px}
 .ranking-panel{padding:16px 20px;border-radius:12px}
 .studio-button.primary{background:var(--blue);border-color:var(--blue);color:#fff}
 </style>

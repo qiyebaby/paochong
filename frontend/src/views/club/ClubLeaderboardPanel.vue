@@ -46,6 +46,7 @@ onMounted(load);onActivated(load);watch(()=>props.clubId,load);
   <div class="toolbar">
    <Segmented v-model:value="period" :options="periodOptions" @change="load"/>
    <Select v-model:value="metric" :options="metricOptions" class="metric-select" @change="load"/>
+   <div class="toolbar-end"><slot name="toolbar-end"/></div>
   </div>
   <template v-if="data&&data.rows.length">
    <div class="podium">
@@ -72,10 +73,11 @@ onMounted(load);onActivated(load);watch(()=>props.clubId,load);
      <span>{{pace(row.averagePaceSeconds)}}</span><span>{{km(row.longestDistanceM)}}</span>
      <span>{{duration(row.totalDurationS)}}</span>
     </div>
+    <div v-for="n in Math.max(0,pageSize-pageRows.length)" :key="'blank-'+n" class="row blank" aria-hidden="true"></div>
    </div>
-   <div v-if="data.rows.length>pageSize" class="pager">
+   <div class="pager">
     <Pagination v-model:current="page" v-model:page-size="pageSize" :total="data.rows.length"
-     :page-size-options="['10','20','50']" show-size-changer size="small"
+     :page-size-options="['10','20']" show-size-changer size="small"
      :show-total="(total:number)=>'共 '+total+' 人'"/>
    </div>
   </template>
@@ -85,30 +87,32 @@ onMounted(load);onActivated(load);watch(()=>props.clubId,load);
 <style scoped>
 .toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}
 .metric-select{width:150px}
+.toolbar-end{margin-left:auto;display:flex;align-items:center}
 /* 领奖台：中间第一最高，左第二、右第三逐级降低，底部对齐 */
-.podium{display:flex;align-items:flex-end;justify-content:center;gap:14px;max-width:820px;margin:2px auto 14px}
-.podium-slot{flex:1;max-width:250px;display:flex;flex-direction:column}
-.podium-card{display:flex;flex-direction:column;align-items:center;gap:3px;padding:10px 12px 10px;border-radius:14px 14px 0 0;border:1px solid var(--border);border-bottom:0;background:var(--surface);text-align:center}
-.place-1 .podium-card{background:linear-gradient(160deg,#fff3cf,#fff);border-color:#f0cd6e;padding-top:14px}
+.podium{display:flex;align-items:flex-end;justify-content:center;gap:12px;max-width:700px;margin:0 auto 12px}
+.podium-slot{flex:1;max-width:215px;display:flex;flex-direction:column}
+.podium-card{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 10px 8px;border-radius:14px 14px 0 0;border:1px solid var(--border);border-bottom:0;background:var(--surface);text-align:center}
+.place-1 .podium-card{background:linear-gradient(160deg,#fff3cf,#fff);border-color:#f0cd6e;padding-top:10px}
 .place-2 .podium-card{background:linear-gradient(160deg,#eef2f8,#fff);border-color:#c3cede}
 .place-3 .podium-card{background:linear-gradient(160deg,#fbe9d7,#fff);border-color:#e2b98c}
-.pedestal{display:grid;place-items:center;font-size:20px;font-weight:800;color:#fff;border-radius:0 0 10px 10px}
-.place-1 .pedestal{height:50px;background:linear-gradient(180deg,#f6c453,#e8a91c)}
-.place-2 .pedestal{height:36px;background:linear-gradient(180deg,#b8c4d6,#93a5bd)}
-.place-3 .pedestal{height:24px;background:linear-gradient(180deg,#e0aa72,#c98a4b)}
-.medal{font-size:24px;line-height:1}
-.place-1 .medal{font-size:30px}
-.podium-card img,.avatar-fallback{width:44px;height:44px;border-radius:50%;object-fit:cover;background:var(--blue-soft);display:grid;place-items:center;font-weight:700;font-size:19px;color:var(--blue-text)}
-.place-1 .podium-card img,.place-1 .avatar-fallback{width:54px;height:54px;font-size:23px}
+.pedestal{display:grid;place-items:center;font-size:16px;line-height:1;font-weight:800;color:#fff;border-radius:0 0 10px 10px}
+.place-1 .pedestal{height:38px;background:linear-gradient(180deg,#f6c453,#e8a91c)}
+.place-2 .pedestal{height:28px;background:linear-gradient(180deg,#b8c4d6,#93a5bd)}
+.place-3 .pedestal{height:20px;background:linear-gradient(180deg,#e0aa72,#c98a4b)}
+.medal{font-size:20px;line-height:1}
+.place-1 .medal{font-size:24px}
+.podium-card img,.avatar-fallback{width:36px;height:36px;border-radius:50%;object-fit:cover;background:var(--blue-soft);display:grid;place-items:center;font-weight:700;font-size:16px;color:var(--blue-text)}
+.place-1 .podium-card img,.place-1 .avatar-fallback{width:44px;height:44px;font-size:19px}
 .podium-card strong{font-size:14px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .place-1 .podium-card strong{font-size:15px}
-.podium-value{font-size:19px;font-weight:700;color:var(--blue-text);line-height:1.2}
-.place-1 .podium-value{font-size:24px}
+.podium-value{font-size:17px;font-weight:700;color:var(--blue-text);line-height:1.2}
+.place-1 .podium-value{font-size:20px}
 .podium-card small{color:var(--muted);font-size:12px}
 /* 列表：紧凑行高，默认 10 条一页尽量一屏看完 */
 .rank-table{border:1px solid var(--border);border-radius:10px;overflow:hidden}
-.row{display:grid;grid-template-columns:56px 2fr 1fr 1fr 1fr 1fr 1fr;gap:12px;align-items:center;padding:6px 14px;border-top:1px solid var(--border);font-size:13px}
-.row:first-child{border-top:0}.row.head{background:var(--blue-soft);color:var(--muted);font-size:12px;font-weight:600;padding:8px 14px}
+.row{display:grid;grid-template-columns:56px 2fr 1fr 1fr 1fr 1fr 1fr;gap:12px;align-items:center;height:40px;box-sizing:border-box;padding:0 14px;border-top:1px solid var(--border);font-size:13px}
+.row.blank{background:transparent}
+.row:first-child{border-top:0}.row.head{background:var(--blue-soft);color:var(--muted);font-size:12px;font-weight:600;height:34px}
 .row.top{background:#fffbeb}.row.self{box-shadow:inset 3px 0 0 var(--blue)}
 .rank{font-size:15px;font-weight:700;text-align:center}
 .person{display:flex;align-items:center;gap:8px;min-width:0}
@@ -116,6 +120,6 @@ onMounted(load);onActivated(load);watch(()=>props.clubId,load);
 .person i{display:grid;place-items:center;font-style:normal;font-weight:700;font-size:13px;color:#fff;background:linear-gradient(135deg,#2563eb,#38bdf8)}
 .person strong{font-size:13px;white-space:nowrap}
 .person small{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pager{display:flex;justify-content:flex-end;margin-top:10px}
+.pager{display:flex;justify-content:flex-end;align-items:center;height:28px;margin-top:8px}
 @media(max-width:900px){.row{grid-template-columns:44px 2fr 1fr 1fr}.row>span:nth-child(5),.row>span:nth-child(6),.row>span:nth-child(7){display:none}.podium{gap:8px}.person small{display:none}}
 </style>
