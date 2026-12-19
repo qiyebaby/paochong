@@ -27,3 +27,5 @@ UPDATE sys_setting SET setting_value='8',updated_at=CURRENT_TIMESTAMP WHERE sett
 INSERT INTO sys_role_permission(role_code,permission_code) SELECT 'USER','fit:import' WHERE NOT EXISTS(SELECT 1 FROM sys_role_permission WHERE role_code='USER' AND permission_code='fit:import') AND (SELECT setting_value FROM sys_setting WHERE setting_key='schema.version')IN ('1','2','3','4','5','6','7','8');
 DELETE FROM sys_platform WHERE code='FIT_FILE';
 UPDATE sys_setting SET setting_value='9',updated_at=CURRENT_TIMESTAMP WHERE setting_key='schema.version' AND setting_value='8';
+INSERT INTO sys_role_permission(role_code,permission_code) SELECT 'USER','club:access' WHERE NOT EXISTS(SELECT 1 FROM sys_role_permission WHERE role_code='USER' AND permission_code='club:access') AND (SELECT setting_value FROM sys_setting WHERE setting_key='schema.version')IN ('1','2','3','4','5','6','7','8','9');
+UPDATE sys_setting SET setting_value='10',updated_at=CURRENT_TIMESTAMP WHERE setting_key='schema.version' AND setting_value='9';

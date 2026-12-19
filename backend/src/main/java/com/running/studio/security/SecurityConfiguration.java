@@ -39,6 +39,7 @@ public class SecurityConfiguration {
             .requestMatchers("/api/dashboard/overview", "/api/activities/**", "/api/analytics/**").hasAuthority("running:access")
             .requestMatchers("/api/devices/*/coros/**").access((authz,context)->new org.springframework.security.authorization.AuthorizationDecision(authz.get().getAuthorities().stream().anyMatch(a->a.getAuthority().equals("device:manage"))&&authz.get().getAuthorities().stream().anyMatch(a->a.getAuthority().equals("running:access"))))
             .requestMatchers("/api/fit-import/**").access((authz,context)->new org.springframework.security.authorization.AuthorizationDecision(authz.get().getAuthorities().stream().anyMatch(a->a.getAuthority().equals("fit:import"))&&authz.get().getAuthorities().stream().anyMatch(a->a.getAuthority().equals("running:access"))))
+            .requestMatchers("/api/club/**").access((authz,context)->new org.springframework.security.authorization.AuthorizationDecision(authz.get().getAuthorities().stream().anyMatch(a->a.getAuthority().equals("club:access"))&&authz.get().getAuthorities().stream().anyMatch(a->a.getAuthority().equals("running:access"))))
             .requestMatchers("/api/devices/**", "/api/device-sync-logs").hasAuthority("device:manage")
             .requestMatchers("/api/platforms").authenticated()
             .requestMatchers("/error").permitAll()
@@ -55,7 +56,7 @@ public class SecurityConfiguration {
                 mapper.writeValue(response.getOutputStream(), ApiResponse.error(403, "请求未通过安全校验，请刷新后重试"));
             })
             .authenticationEntryPoint((request, response, exception) -> {
-                int status=request.getRequestURI().startsWith("/api/profile") || request.getRequestURI().startsWith("/api/admin") || request.getRequestURI().equals("/api/platforms") || request.getRequestURI().startsWith("/api/maps/") || request.getRequestURI().startsWith("/_AMapService/") || request.getRequestURI().startsWith("/api/devices") || request.getRequestURI().equals("/api/device-sync-logs") || request.getRequestURI().startsWith("/api/fit-import") || request.getRequestURI().startsWith("/api/activities") || request.getRequestURI().startsWith("/api/analytics") || request.getRequestURI().equals("/api/dashboard/overview") || request.getRequestURI().equals("/api/system/info") ? 401 : 403;
+                int status=request.getRequestURI().startsWith("/api/profile") || request.getRequestURI().startsWith("/api/admin") || request.getRequestURI().equals("/api/platforms") || request.getRequestURI().startsWith("/api/maps/") || request.getRequestURI().startsWith("/_AMapService/") || request.getRequestURI().startsWith("/api/devices") || request.getRequestURI().equals("/api/device-sync-logs") || request.getRequestURI().startsWith("/api/fit-import") || request.getRequestURI().startsWith("/api/club") || request.getRequestURI().startsWith("/api/activities") || request.getRequestURI().startsWith("/api/analytics") || request.getRequestURI().equals("/api/dashboard/overview") || request.getRequestURI().equals("/api/system/info") ? 401 : 403;
                 response.setStatus(status); response.setContentType("application/json;charset=UTF-8");
                 mapper.writeValue(response.getOutputStream(), ApiResponse.error(status, status==401?"请先登录":"当前操作未开放"));
             }));

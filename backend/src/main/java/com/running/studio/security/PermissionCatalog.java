@@ -3,7 +3,7 @@ import java.util.*;
 public final class PermissionCatalog {
  private PermissionCatalog(){}
  public static final Map<String,String> ADMIN=Map.of("user:read","查看用户","user:write","维护用户","platform:read","查看设备平台","platform:write","维护设备平台","permission:manage","管理权限","settings:read","查看系统配置","settings:write","维护系统配置");
- public static final Map<String,String> USER=Map.of("running:access","访问跑步数据","device:manage","管理设备（同步需跑步访问权限）","fit:import","手动导入（需跑步访问权限）");
+ public static final Map<String,String> USER=Map.of("running:access","访问跑步数据","device:manage","管理设备（同步需跑步访问权限）","fit:import","手动导入（需跑步访问权限）","club:access","访问跑团中心（需跑步访问权限）");
  public static Map<String,String> forRole(String role){return role.equals("ADMIN")?ADMIN:USER;}
  public static void validate(String role,Collection<String> values){if(role==null||!Set.of("ADMIN","USER").contains(role)||values==null||values.stream().anyMatch(Objects::isNull)||!forRole(role).keySet().containsAll(values))throw new com.running.studio.common.ApiException(400,"角色或权限配置不合法");}
 }
