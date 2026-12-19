@@ -83,4 +83,33 @@ class XmlRouteParserTest {
         assertThrows(IllegalArgumentException.class,
             () -> parser.parseGpx(gpx.getBytes(StandardCharsets.UTF_8)));
     }
+
+    @Test void parsesMiFitnessGpxWithoutEleOrHeartRateUsingExtensionTotals() {
+        // Mi Fitness GPX 1.0 shape: name/desc at root, totals in trk/extensions,
+        // trkpt with only lat/lon/time. GPS points below span ~2km by haversine
+        // while totalDistance declares 1500m; the declared total must win and
+        // the cumulative curve must be scaled to it.
+        StringBuilder points = new StringBuilder();
+        for (int i = 0; i <= 20; i++) {
+            points.append("<trkpt lat=\"").append(22.6544 + i * 0.0009)
+                .append("\" lon=\"114.1285\"><time>2026-08-06T20:")
+                .append(String.format("%02d", 20 + i)).append(":33.000Z</time></trkpt>");
+        }
+        String gpx = "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>"
+            + "<gpx version=\"1.0\" xmlns=\"http://www.topografix.com/GPX/1/1\">"
+            + "<name>20260806户外跑步</name><desc>Export from Mi Fitness</desc>"
+            + "<trk><extensions><totalDistance>1500</totalDistance>"
+            + "<cumulativeClimb>12.5</cumulativeClimb><cumulativeDecrease>11.0</cumulativeDecrease>"
+            + "</extensions><trkseg>" + points + "</trkseg></trk></gpx>";
+        var route = parser.parseGpx(gpx.getBytes(StandardCharsets.UTF_8));
+        assertEquals(21, route.pointCount());
+        assertEquals(1500.0, route.summary().get("distanceM"));
+        assertEquals(12.5, route.summary().get("totalAscent"));
+        assertEquals(11.0, route.summary().get("totalDescentM"));
+        assertEquals(1.0, route.summary().get("sport"));
+        assertNull(route.summary().get("averageHeartRate"));
+        double lastSample = route.samples().get(route.samples().size() - 1).distanceM();
+        assertEquals(1500.0, lastSample, 0.01);
+        assertFalse(route.laps().isEmpty());
+    }
 }

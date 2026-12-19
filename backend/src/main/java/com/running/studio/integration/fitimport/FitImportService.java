@@ -216,7 +216,7 @@ public class FitImportService {
     }
 
     private String name(StagedItem item) {
-        String base = item.fileName() == null ? "" : item.fileName().replaceAll("(?i)\\.(fit|tcx|gpx)$", "").trim();
+        String base = item.fileName() == null ? "" : item.fileName().replaceAll("(?i)\\.[A-Za-z0-9]{1,8}$", "").trim();
         if (base.isBlank() || base.length() > 60) base = "手动导入记录";
         return base;
     }
@@ -261,11 +261,15 @@ public class FitImportService {
                 try (var zip = new ZipInputStream(new ByteArrayInputStream(upload.bytes()))) {
                     ZipEntry entry; long zipTotal = 0;
                     while ((entry = zip.getNextEntry()) != null) {
-                        String entryLower = entry.getName().toLowerCase(Locale.ROOT);
-                        if (entry.isDirectory() || !(entryLower.endsWith(".fit") || entryLower.endsWith(".tcx") || entryLower.endsWith(".gpx"))) continue;
+                        if (entry.isDirectory()) continue;
                         byte[] bytes = zip.readNBytes(MAX_FILE_BYTES + 1);
                         zipTotal += bytes.length;
                         if (zipTotal > MAX_TOTAL_BYTES) throw new ApiException(400, "压缩包解压后超过 100MB 上限");
+                        // Extensionless entries (e.g. Mi Fitness GPX exports) are
+                        // kept when their content sniffs as a track file.
+                        String entryLower = entry.getName().toLowerCase(Locale.ROOT);
+                        boolean named = entryLower.endsWith(".fit") || entryLower.endsWith(".tcx") || entryLower.endsWith(".gpx");
+                        if (!named && detectFormat(entry.getName(), bytes) == null) continue;
                         String entryName = entry.getName();
                         result.add(new NamedBytes(entryName.substring(entryName.lastIndexOf('/') + 1), bytes));
                         if (result.size() > MAX_FILES) throw new ApiException(400, "一次最多导入 " + MAX_FILES + " 条记录");

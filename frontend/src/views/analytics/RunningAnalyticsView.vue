@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import {computed,onMounted,onBeforeUnmount,onActivated,onDeactivated,ref} from 'vue';
 import './analytics.css';
-import {Alert,Button,Empty,Select,Spin} from 'ant-design-vue';
+import {Button,Empty,Select,Spin} from 'ant-design-vue';
+import {toastOnError} from '../../error-toast';
 import {analyticsApi} from '../../api/analytics';
 import type {AnalyticsRange,RunningOverview} from '../../api/analytics';
 import {errorMessage} from '../../api/client';
 import {distance,duration,pace,sport} from '../activities/format';
 import RunningTrendChart from './RunningTrendChart.vue';
-const range=ref<AnalyticsRange>('90D');const provider=ref<string>();const data=ref<RunningOverview>();const busy=ref(false);const error=ref('');let request=0;
+const range=ref<AnalyticsRange>('90D');const provider=ref<string>();const data=ref<RunningOverview>();const busy=ref(false);const error=ref('');toastOnError(error);let request=0;
 const ranges=[{value:'7D',label:'近7天'},{value:'30D',label:'近30天'},{value:'90D',label:'近90天'},{value:'MONTH',label:'本月'},{value:'YEAR',label:'今年'},{value:'ALL',label:'全部'}];
 const sourceNames:Record<string,string>={COROS:'COROS 高驰',GARMIN:'Garmin 佳明',HUAWEI:'华为运动健康',XIAOMI:'小米运动健康',MANUAL:'手动录入',LOCAL_IMPORT:'本地导入'};
 const sources=Object.entries(sourceNames).map(([value,label])=>({value,label}));
@@ -19,7 +20,6 @@ let active=false;let refreshTimer:ReturnType<typeof setInterval>|undefined;funct
 <template>
  <div class="page-heading"><div><div class="overline">RUNNING ANALYTICS</div><h1>跑步数据分析</h1><p>查看真实跑量与训练趋势，按北京时间统计。</p></div><Button :loading="busy" @click="load">刷新数据</Button></div>
  <div class="analytics-filters"><Select v-model:value="range" :options="ranges" @change="load"/><Select v-model:value="provider" :options="sources" placeholder="全部来源" allow-clear @change="load"/><span v-if="data" class="cell-muted">{{data.startDate}} — {{data.endDate}}</span></div>
- <Alert v-if="error" type="error" show-icon :message="error" class="page-alert"/>
  <Spin :spinning="busy"><template v-if="data">
   <div class="analytics-metrics"><article class="metric-card"><div class="metric-top">累计跑量</div><div class="metric-number">{{distance(metrics?.distanceM)}}<small> km</small></div><div class="metric-caption">{{metrics?.distanceSamples}} 次有效距离</div></article><article class="metric-card"><div class="metric-top">跑步次数</div><div class="metric-number">{{metrics?.runCount}}</div><div class="metric-caption">当前时间范围内的记录</div></article><article class="metric-card"><div class="metric-top">训练时长</div><div class="metric-number analytics-time">{{duration(metrics?.durationS)}}</div><div class="metric-caption">{{metrics?.durationSamples}} 次有效时长</div></article><article class="metric-card"><div class="metric-top">平均配速</div><div class="metric-number analytics-pace">{{pace(metrics?.averagePaceSeconds)}}</div><div class="metric-caption">{{metrics?.paceSamples}} 次 · 按距离加权</div></article><article class="metric-card"><div class="metric-top">平均心率</div><div class="metric-number">{{metrics?.averageHeartRate==null?'—':Math.round(metrics.averageHeartRate)}}<small> bpm</small></div><div class="metric-caption">{{metrics?.heartRateSamples}} 次 · 按时长加权</div></article></div>
   <section class="panel analytics-chart-panel"><div class="panel-heading"><div><h2>跑量趋势</h2><p>{{data.granularity==='MONTH'?'按月':'按日'}}汇总已保存的跑步距离</p></div><span class="tag blue">真实记录</span></div><RunningTrendChart :points="data.trend" metric="distanceM" :empty="!data.metrics.runCount||data.metrics.distanceM===null" label="跑量趋势"/></section>

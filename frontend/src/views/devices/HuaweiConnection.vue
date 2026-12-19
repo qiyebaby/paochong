@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,onMounted,ref} from 'vue';
+import {computed,onMounted,ref,watch} from 'vue';
 import {Alert,Button,Input,QRCode,message} from 'ant-design-vue';
 import {send,get,errorMessage} from '../../api/client';
 import type {DeviceConfig} from '../../types/device';
@@ -9,7 +9,7 @@ const props=defineProps<{device:DeviceConfig}>();
 const emit=defineEmits<{(e:'updated'):void}>();
 const status=ref<{authorizationStatus:string;accountLabel:string;hasCredentials:boolean}>();
 const authUrl=ref('');const answer=ref('');const busy=ref(false);const connecting=ref(false);const syncing=ref(false);
-const result=ref<{ok:boolean;message:string}>();
+const result=ref<{ok:boolean;message:string}>();watch(result,value=>{if(value){if(value.ok)message.success(value.message);else message.warning(value.message);result.value=undefined;}});
 const syncScopeKey=ref(DEFAULT_SYNC_SCOPE);const scopeLabel=computed(()=>syncScopeLabel(syncScopeKey.value));
 async function loadStatus(){
   try{status.value=await get('/devices/'+props.device.id+'/huawei/status');}
@@ -35,7 +35,7 @@ async function connect(){
   connecting.value=true;result.value=undefined;
   try{
     const data=await send<{message:string}>('POST','/devices/'+props.device.id+'/huawei/connect',{answer:answer.value.trim()});
-    answer.value='';result.value={ok:true,message:data.message};message.success(data.message);
+    answer.value='';result.value={ok:true,message:data.message};
     await loadStatus();emit('updated');
   }catch(cause){result.value={ok:false,message:errorMessage(cause)};}
   finally{connecting.value=false;}
@@ -45,7 +45,7 @@ async function sync(){
   syncing.value=true;result.value=undefined;
   try{
     const data=await send<{message:string}>('POST','/devices/'+props.device.id+'/huawei/sync',syncScopePayload(syncScopeKey.value), {timeout:300000});
-    result.value={ok:true,message:data.message};message.success(data.message);
+    result.value={ok:true,message:data.message};
     await loadStatus();emit('updated');
   }catch(cause){result.value={ok:false,message:errorMessage(cause)};await loadStatus();}
   finally{syncing.value=false;}
@@ -68,7 +68,6 @@ onMounted(loadStatus);
       <li>点「允许」后会跳转到一个打不开的地址（hms://redirect_url?code=...），这是正常的。手机操作时，把地址栏的完整链接发回电脑（如微信文件传输助手）；电脑触摸模拟时直接复制地址栏。</li>
       <li>把完整链接粘贴到下面输入框，点「完成连接」。授权码有效期短，请尽快粘贴。</li>
     </ol>
-    <Alert v-if="result" :type="result.ok?'success':'warning'" show-icon :message="result.message" class="page-alert"/>
     <div class="huawei-controls">
       <Button :loading="busy" @click="genUrl">{{status?.hasCredentials?'重新授权连接':'生成授权链接并打开'}}</Button>
     </div>

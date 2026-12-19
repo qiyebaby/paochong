@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,onBeforeUnmount,onMounted,ref} from 'vue';
+import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue';
 import {Alert,Button,QRCode,message} from 'ant-design-vue';
 import {send,get,errorMessage} from '../../api/client';
 import type {DeviceConfig} from '../../types/device';
@@ -9,7 +9,7 @@ const props=defineProps<{device:DeviceConfig}>();
 const emit=defineEmits<{(e:'updated'):void}>();
 const status=ref<{authorizationStatus:string;accountLabel:string;hasCredentials:boolean}>();
 const qr=ref('');const loginUrl=ref('');const sessionId=ref('');const qrMessage=ref('');const busy=ref(false);const syncing=ref(false);
-const result=ref<{ok:boolean;message:string}>();
+const result=ref<{ok:boolean;message:string}>();watch(result,value=>{if(value){if(value.ok)message.success(value.message);else message.warning(value.message);result.value=undefined;}});
 const syncScopeKey=ref(DEFAULT_SYNC_SCOPE);const scopeLabel=computed(()=>syncScopeLabel(syncScopeKey.value));
 let timer:ReturnType<typeof setInterval>|undefined;
 async function loadStatus(){
@@ -40,7 +40,7 @@ async function sync(){
   syncing.value=true;result.value=undefined;
   try{
     const data=await send<{message:string}>('POST','/devices/'+props.device.id+'/xiaomi/sync',syncScopePayload(syncScopeKey.value), {timeout:180000});
-    result.value={ok:true,message:data.message};message.success(data.message);
+    result.value={ok:true,message:data.message};
     await loadStatus();emit('updated');
   }catch(cause){result.value={ok:false,message:errorMessage(cause)};await loadStatus();}
   finally{syncing.value=false;}
@@ -58,7 +58,6 @@ onBeforeUnmount(stopPoll);
       已连接{{status.accountLabel?'：'+status.accountLabel:''}}<span v-if="status.authorizationStatus==='EXPIRED'">（登录已失效，请重新扫码）</span>
     </p>
     <p class="form-note" v-else>尚未连接。点击下方按钮生成二维码，用小米账号扫码确认：请用小米手机「设置 → 小米账号」右上角的扫一扫，或小米商城 App 扫码确认。不要用小米运动健康扫一扫（只能绑设备，会提示不支持的二维码），不要用米家添加设备扫码，也不要用系统相机扫。</p>
-    <Alert v-if="result" :type="result.ok?'success':'warning'" show-icon :message="result.message" class="page-alert"/>
     <div v-if="qr" class="xiaomi-qr">
       <QRCode :value="qr" :size="220"/>
       <p class="form-note">{{qrMessage}}</p><Button type="primary" @click="openLogin">在浏览器打开登录页（推荐）</Button><p class="form-note">新标签打开小米账号登录页，登录确认后这里会自动完成连接，无需扫码。</p>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {reactive,ref,watch} from 'vue';
-import {Alert,Button,DatePicker,Drawer,Form,Input,Select} from 'ant-design-vue';
+import {Button,DatePicker,Drawer,Form,Input,Select} from 'ant-design-vue';
+import {toastOnError} from '../../error-toast';
 import NullableNumberInput from '../../components/NullableNumberInput.vue';
 import {activityApi} from '../../api/activities';
 import {errorMessage} from '../../api/client';
@@ -8,13 +9,12 @@ import type {Activity,ActivityInput} from '../../types/activity';
 import {duration,localDateTime,parseDuration} from './format';
 const props=defineProps<{open:boolean;activity?:Activity}>();const emit=defineEmits<{(event:'update:open',value:boolean):void;(event:'saved',value:Activity):void}>();
 const form=reactive({activityName:'',sportType:'OUTDOOR_RUN',startTime:'',distanceKm:null as number|null,duration:'',movingDuration:'',averageHeartRate:null as number|null,maxHeartRate:null as number|null,averageCadence:null as number|null,totalAscent:null as number|null,calories:null as number|null,notes:''});
-const saving=ref(false);const error=ref('');
+const saving=ref(false);const error=ref('');toastOnError(error);
 watch(()=>[props.open,props.activity],()=>{if(!props.open)return;const row=props.activity;form.activityName=row?.activityName??'';form.sportType=row?.sportType??'OUTDOOR_RUN';form.startTime=row?localDateTime(row.startTime):'';form.distanceKm=row?.distanceM==null?null:row.distanceM/1000;form.duration=row?.durationS==null?'':duration(row.durationS);form.movingDuration=row?.movingDurationS==null?'':duration(row.movingDurationS);form.averageHeartRate=row?.averageHeartRate??null;form.maxHeartRate=row?.maxHeartRate??null;form.averageCadence=row?.averageCadence??null;form.totalAscent=row?.totalAscent??null;form.calories=row?.calories??null;form.notes=row?.notes??'';error.value='';},{immediate:true});
 async function save(){if(saving.value)return;error.value='';const seconds=parseDuration(form.duration);const moving=form.movingDuration?parseDuration(form.movingDuration):null;const start=new Date(form.startTime.replace(' ','T'));if(!form.activityName.trim()||!form.startTime||!Number.isFinite(start.getTime())||!form.distanceKm||form.distanceKm<=0||seconds===null){error.value='请填写名称、实际运动时间、正数距离和有效HH:mm:ss计时时长';return;}if(form.movingDuration&&moving===null||moving!==null&&moving>seconds){error.value='移动时长须有效且不能大于计时时长';return;}const body:ActivityInput={activityName:form.activityName.trim(),sportType:form.sportType,startTime:start.toISOString(),distanceM:Number((form.distanceKm*1000).toFixed(3)),durationS:seconds,movingDurationS:moving,averageHeartRate:form.averageHeartRate,maxHeartRate:form.maxHeartRate,averageCadence:form.averageCadence,totalAscent:form.totalAscent,calories:form.calories,notes:form.notes.trim()||null};saving.value=true;try{const result=props.activity?await activityApi.update(props.activity.id,{...body,version:props.activity.version}):await activityApi.create(body);emit('saved',result);emit('update:open',false);}catch(cause){error.value=errorMessage(cause);}finally{saving.value=false;}}
 </script>
 <template>
   <Drawer :open="open" :title="activity?'编辑手工运动记录':'手工添加跑步记录'" :width="600" :mask-closable="!saving" @close="emit('update:open',false)">
-    <Alert v-if="error" type="error" show-icon :message="error" class="page-alert"/>
     <div class="form-note">来源固定为“手动录入”。请填写真实运动信息；缺失心率等可不填，不会产生设备同步或授权记录。</div>
     <Form :model="form" layout="vertical" @finish="save" @finishFailed="error='请检查必填项'">
       <Form.Item name="activityName" label="运动名称" :rules="[{required:true,whitespace:true,message:'请输入运动名称'}]"><Input v-model:value="form.activityName" :maxlength="100" placeholder="例如：周末轻松跑"/></Form.Item>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import {computed,onMounted,ref} from 'vue';
-import {Alert,Button,Input,message,Radio} from 'ant-design-vue';
+import {computed,onMounted,ref,watch} from 'vue';
+import {Button,Input,message,Radio} from 'ant-design-vue';
 import SyncScopeSelect from './SyncScopeSelect.vue';
 import {DEFAULT_SYNC_SCOPE,syncScopeLabel,syncScopePayload} from './sync-scope';
 import {send,get,errorMessage} from '../../api/client';
@@ -12,7 +12,7 @@ const syncScope=computed(()=>syncScopePayload(syncScopeKey.value));
 const props=defineProps<{device:DeviceConfig}>();
 const emit=defineEmits<{(e:'updated'):void}>();
 const apiKey=ref('');const region=ref('CN');const busy=ref(false);const syncing=ref(false);
-const result=ref<{ok:boolean;message:string}>();
+const result=ref<{ok:boolean;message:string}>();watch(result,value=>{if(value){if(value.ok)message.success(value.message);else message.warning(value.message);result.value=undefined;}});
 const status=ref<{authorizationStatus:string;accountLabel:string;hasCredentials:boolean;region:string}>();
 const regionLabel=computed(()=>region.value==='CN'?'中国区':'全球');
 const host=computed(()=>region.value==='CN'?'connect.garmin.cn':'connect.garmin.com');
@@ -67,7 +67,6 @@ onMounted(loadStatus);
       <Button @click="openExternal(loginUrl)">打开{{regionLabel}}佳明登录 ↗</Button>
       <Button type="primary" @click="openExternal(keyUrl)">打开{{regionLabel}}生成 KEY 页面 ↗</Button>
     </div>
-    <Alert v-if="result" :type="result.ok?'success':'warning'" show-icon :message="result.message" class="page-alert"/>
     <div class="garmin-controls">
       <Input.Password v-model:value="apiKey" placeholder="粘贴佳明 Personal API 密钥" autocomplete="off"/>
       <Button type="primary" :loading="busy" :disabled="!apiKey.trim()" @click="connect">{{status?.hasCredentials?'更新密钥':'保存并连接'}}</Button>

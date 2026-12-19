@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, onActivated, onDeactivated, ref } from 'vue';
-import { Alert, Empty, Spin } from 'ant-design-vue';
+import { Empty, Spin } from 'ant-design-vue';
+import {toastOnError} from '../../error-toast';
 import { studioApi } from '../../api/studio';
 import { errorMessage } from '../../api/client';
 import type { Overview } from '../../types/api';
@@ -15,7 +16,7 @@ import {useAuthStore} from '../../stores/auth';const auth=useAuthStore();
 const clock=ref(new Date());
 const greeting=computed(()=>{const hour=clock.value.getHours();return (hour<6?'夜深了':hour<12?'上午好':hour<18?'下午好':'晚上好')+'，跑虫';});
 const welcomeDate=computed(()=>clock.value.toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric',weekday:'long'})+' · 每一步，都是给自己的奖励。');
-const data = ref<Overview>(); const loading = ref(false); const error = ref(''); const updatedAt = ref('');
+const data = ref<Overview>(); const loading = ref(false); const error = ref('');toastOnError(error); const updatedAt = ref('');
 const current = computed(() => data.value?.current); const metrics = computed(() => current.value?.metrics);
 const cards=computed(()=>[{key:'distance',title:'累计跑量',value:distance(metrics.value?.distanceM),unit:'km',hint:'所有已保存的跑步记录',icon:'route' as const,tone:'blue'},{key:'runs',title:'跑步次数',value:metrics.value?.runCount??'—',unit:'次',hint:'训练时长 '+duration(metrics.value?.durationS),icon:'run' as const,tone:'green'},{key:'pace',title:'平均配速',value:pace(metrics.value?.averagePaceSeconds),hint:'按有效跑步距离加权',icon:'gauge' as const,tone:'amber'},{key:'heart',title:'平均心率',value:metrics.value?.averageHeartRate==null?'—':Math.round(metrics.value.averageHeartRate),unit:'bpm',hint:'按有效训练时长加权',icon:'heart' as const,tone:'rose'}]);
 let active = false; let request = 0; let timer: ReturnType<typeof setInterval> | undefined;
@@ -34,7 +35,6 @@ function stop() { active=false;if(timer)clearInterval(timer);timer=undefined;win
 onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(()=>{stop();++request;});
 </script>
 <template>
- <Alert v-if="error" type="error" show-icon :message="error" description="暂时无法更新运动数据，请稍后重试。" class="page-alert"/>
  <Spin :spinning="loading">
   <VbenWorkbenchHeader :title="greeting" :description="welcomeDate"><div class="welcome-total"><span><StudioIcon name="route"/>累计跑量</span><strong>{{distance(data?.lifetime.distanceM)}}<small>km</small></strong></div><div class="welcome-total"><span><StudioIcon name="trophy"/>累计跑步</span><strong>{{data?.lifetime.runCount??'—'}}<small>次</small></strong></div></VbenWorkbenchHeader>
   <VbenOverviewCards :items="cards"/>

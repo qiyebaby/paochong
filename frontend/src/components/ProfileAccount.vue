@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import {computed,defineAsyncComponent,onBeforeUnmount,ref,watch} from 'vue';
-import {Alert,Button,Dropdown,Menu,Modal} from 'ant-design-vue';
+import {Button,Dropdown,Menu,Modal} from 'ant-design-vue';
+import {toastOnError} from '../error-toast';
 import {profileApi,type UserProfile} from '../api/profile';
 import {useAuthStore} from '../stores/auth';
 import {errorMessage} from '../api/client';
 import defaultAvatar from '../assets/images/logo-mark.webp';
 const ProfileSettings=defineAsyncComponent(()=>import('./ProfileSettings.vue'));
 const emit=defineEmits<{(event:'logout'):void}>();
-const auth=useAuthStore();const profile=ref<UserProfile>();const open=ref(false);const prompt=ref(false);const loading=ref(false);const error=ref('');const avatarFailed=ref(false);
+const auth=useAuthStore();const profile=ref<UserProfile>();const open=ref(false);const prompt=ref(false);const loading=ref(false);const error=ref('');toastOnError(error);const avatarFailed=ref(false);
 const dropdownOpen=ref(false);
 const nickname=computed(()=>profile.value?.nickname??(auth.status?.user?.nickname&&auth.status.user.nickname!==auth.status.user.username?auth.status.user.nickname:'跑虫'));
 const avatar=computed(()=>!avatarFailed.value&&profile.value?.avatar?profile.value.avatar:defaultAvatar);
@@ -26,7 +27,7 @@ onBeforeUnmount(()=>{alive=false;generation++;if(reminder)clearTimeout(reminder)
 <template>
  <Dropdown v-model:open="dropdownOpen" :trigger="['click']" placement="bottomRight"><button class="profile-account-trigger" type="button" :aria-label="'账户菜单：'+nickname" aria-haspopup="menu" :aria-expanded="dropdownOpen"><img :src="avatar" alt="" referrerpolicy="no-referrer" @error="avatarFailed=true"/><span>{{nickname}}</span><svg class="profile-menu-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button><template #overlay><Menu class="profile-account-menu" @click="menuClick"><Menu.Item key="identity" disabled>{{nickname}} · {{auth.status?.user?.role==='ADMIN'?'管理端':'用户端'}}</Menu.Item><Menu.Divider/><Menu.Item key="profile">个人信息</Menu.Item><Menu.Item key="logout" danger>退出登录</Menu.Item></Menu></template></Dropdown>
  <ProfileSettings v-if="open&&profile" :profile="profile" :prompt="prompt" @close="close" @saved="saved"/>
- <Modal v-else-if="open" :open="true" title="个人信息设置" :footer="null" @cancel="close"><Alert v-if="error" type="error" show-icon :message="error"/><p v-else>正在读取个人信息…</p><Button :loading="loading" @click="load">重新读取</Button></Modal>
+ <Modal v-else-if="open" :open="true" title="个人信息设置" :footer="null" @cancel="close"><p>{{loading?'正在读取个人信息…':'个人信息读取失败，请重新读取'}}</p><Button :loading="loading" @click="load">重新读取</Button></Modal>
 </template>
 <style scoped>
 .profile-account-trigger{display:flex;align-items:center;gap:8px;min-width:0;padding:5px 8px;border:1px solid transparent;border-radius:10px;background:transparent;color:var(--text);cursor:pointer}.profile-account-trigger:hover,.profile-account-trigger:focus-visible{background:var(--blue-soft);border-color:var(--blue);outline:none}.profile-account-trigger>img{width:32px;height:32px;border-radius:50%;object-fit:cover;background:white;flex-shrink:0}.profile-account-trigger>span{max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:600}.profile-account-trigger>small{font-size:10px;padding:3px 6px;border-radius:5px;background:var(--blue-soft);color:var(--blue-text);white-space:nowrap}@media(max-width:760px){.profile-account-trigger{padding:3px;gap:5px}.profile-account-trigger>span{max-width:76px}.profile-account-trigger>small{display:none}}@media(max-width:520px){.profile-account-trigger>span{display:none}}
