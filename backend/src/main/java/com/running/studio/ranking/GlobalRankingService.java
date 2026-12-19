@@ -1,5 +1,7 @@
 package com.running.studio.ranking;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.running.studio.common.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -28,7 +30,7 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class GlobalRankingService {
-    public record Row(int rank, String nickname, String avatar, String runnerCode, boolean self,
+    public record Row(int rank, String userId, String nickname, String avatar, String runnerCode, boolean self,
                       long runCount, BigDecimal totalDistanceM, BigDecimal averagePaceSeconds,
                       BigDecimal longestDistanceM, Long bestSeconds, Integer rankChange) {}
     public record MyRank(String nickname, String avatar, Integer rank, long runCount,
@@ -36,6 +38,21 @@ public class GlobalRankingService {
                          BigDecimal gapDistanceM, Long gapSeconds) {}
     public record Board(String board, Instant from, Instant to, Instant updatedAt,
                         long participantCount, List<Row> rows, MyRank mine) {}
+    public record ProfileActivity(String activityId, String activityName, String sportType, Instant startTime,
+                                  BigDecimal distanceM, Integer durationS, Integer averageHeartRate,
+                                  Integer averageCadence, boolean hidden, boolean detailAvailable) {}
+    /** 公开资料：昵称/头像/编码/签名始终可见；统计与记录仅在对方开启基础共享（或本人）时返回。 */
+    public record RunnerProfile(String userId, String nickname, String avatar, String runnerCode, String signature,
+                                boolean self, boolean shareActivity, boolean detailAvailable,
+                                BigDecimal last30DistanceM, BigDecimal totalDistanceM, Long runCount,
+                                List<ProfileActivity> activities) {}
+    public record Point(double latitude, double longitude) {}
+    public record RunnerActivityDetail(String activityId, String userId, String nickname, String avatar,
+                                       String activityName, String sportType, Instant startTime, BigDecimal distanceM,
+                                       Integer durationS, Integer movingDurationS, Integer averageHeartRate,
+                                       Integer maxHeartRate, Integer averageCadence, BigDecimal totalAscent,
+                                       BigDecimal calories, BigDecimal vo2max, boolean gpsShared,
+                                       List<List<Point>> routeSegments) {}
 
     private record User(long id, String nickname, String avatar, String runnerCode) {}
     private record Act(long userId, BigDecimal distanceM, Integer durationS) {}
@@ -46,8 +63,9 @@ public class GlobalRankingService {
     private static final Map<String, Double> BEST_TARGETS = Map.of(
             "BEST5K", 5000.0, "BEST10K", 10000.0, "BEST_HALF", 21097.5, "BEST_FULL", 42195.0);
     private final JdbcTemplate jdbc;
+    private final ObjectMapper json;
 
-    public GlobalRankingService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+    public GlobalRankingService(JdbcTemplate jdbc, ObjectMapper json) { this.jdbc = jdbc; this.json = json; }
 
     private List<User> publicUsers() {
         return jdbc.query("""
@@ -186,12 +204,131 @@ public class GlobalRankingService {
             Stat s = stats.get(i);
             int rank = rankMap.get(s.user().id());
             Integer previous = previousRanks.get(s.user().id());
-            rows.add(new Row(rank, s.user().nickname(), s.user().avatar(), s.user().runnerCode(),
+            rows.add(new Row(rank, String.valueOf(s.user().id()), s.user().nickname(), s.user().avatar(), s.user().runnerCode(),
                     s.user().id() == viewer, s.count(), s.total(), s.pace(), s.longest(), s.best(),
                     previous == null ? null : previous - rank));
         }
         MyRank mine = myRank(viewer, stats, rankMap, performance);
         return new Board(board, current[0], current[1], Instant.now(), stats.size(), rows, mine);
+    }
+
+
+    private Map<String, Object> profileRow(long target) {
+        var rows = jdbc.queryForList("""
+                SELECT u.id,u.nickname,p.avatar,p.runner_code,p.signature,
+                  COALESCE(s.share_activity,TRUE) AS share_activity,
+                  COALESCE(s.share_detail,FALSE) AS share_detail,
+                  COALESCE(s.share_heart_rate,FALSE) AS share_hr,
+                  COALESCE(s.share_running_dynamics,FALSE) AS share_dyn,
+                  COALESCE(s.share_gps,FALSE) AS share_gps
+                FROM sys_user u
+                LEFT JOIN user_profile p ON p.user_id=u.id
+                LEFT JOIN running_data_sharing s ON s.user_id=u.id
+                WHERE u.id=? AND u.role='USER' AND u.enabled=TRUE
+                """, target);
+        if (rows.isEmpty()) throw new ApiException(404, "跑友不存在");
+        return rows.get(0);
+    }
+
+    /** 榜单跑友公开资料；未开放基础共享时只返回公开资料，不返回统计与运动记录。 */
+    public RunnerProfile profile(Long viewer, long target) {
+        var r = profileRow(target);
+        boolean self = viewer == target;
+        boolean share = self || Boolean.TRUE.equals(r.get("share_activity"));
+        boolean detail = self || Boolean.TRUE.equals(r.get("share_detail"));
+        BigDecimal last30 = null, total = null;
+        Long count = null;
+        List<ProfileActivity> activities = List.of();
+        if (share) {
+            Instant since = Instant.now().minusSeconds(30L * 24 * 3600);
+            var sums = jdbc.queryForList("""
+                    SELECT COALESCE(SUM(CASE WHEN a.start_time>=? THEN a.distance_m END),0) AS last30,
+                           COALESCE(SUM(a.distance_m),0) AS total,COUNT(*) AS cnt
+                    FROM running_activity a
+                    LEFT JOIN running_activity_visibility v ON v.activity_id=a.id
+                    WHERE a.user_id=? AND a.deleted=FALSE
+                      AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
+                      AND (? OR COALESCE(v.hidden,FALSE)=FALSE)
+                    """, Timestamp.from(since), target, self);
+            last30 = (BigDecimal) sums.get(0).get("last30");
+            total = (BigDecimal) sums.get(0).get("total");
+            count = ((Number) sums.get(0).get("cnt")).longValue();
+            boolean hr = self || Boolean.TRUE.equals(r.get("share_hr"));
+            boolean dyn = self || Boolean.TRUE.equals(r.get("share_dyn"));
+            activities = jdbc.query("""
+                    SELECT a.id,a.activity_name,a.sport_type,a.start_time,a.distance_m,a.duration_s,
+                      a.average_heart_rate,a.average_cadence,COALESCE(v.hidden,FALSE) AS hidden
+                    FROM running_activity a
+                    LEFT JOIN running_activity_visibility v ON v.activity_id=a.id
+                    WHERE a.user_id=? AND a.deleted=FALSE
+                      AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
+                      AND (? OR COALESCE(v.hidden,FALSE)=FALSE)
+                    ORDER BY a.start_time DESC,a.id DESC LIMIT 20
+                    """, (row, i) -> new ProfileActivity(String.valueOf(row.getLong("id")),
+                            row.getString("activity_name"), row.getString("sport_type"),
+                            row.getTimestamp("start_time").toInstant(), row.getBigDecimal("distance_m"),
+                            (Integer) row.getObject("duration_s"),
+                            hr ? (Integer) row.getObject("average_heart_rate") : null,
+                            dyn ? (Integer) row.getObject("average_cadence") : null,
+                            row.getBoolean("hidden"), detail), target, self);
+        }
+        return new RunnerProfile(String.valueOf(target), (String) r.get("nickname"), (String) r.get("avatar"),
+                (String) r.get("runner_code"), (String) r.get("signature"), self,
+                Boolean.TRUE.equals(r.get("share_activity")), detail, last30, total, count, activities);
+    }
+
+    /** 跑友单次运动详情：需对方同时开启基础共享与详情共享（本人除外），GPS/心率/动态按各自开关脱敏。 */
+    public RunnerActivityDetail activityDetail(Long viewer, long target, long activityId) {
+        var profile = profileRow(target);
+        boolean self = viewer == target;
+        if (!self && !Boolean.TRUE.equals(profile.get("share_activity")))
+            throw new ApiException(403, "该跑友未开放运动记录查看");
+        if (!self && !Boolean.TRUE.equals(profile.get("share_detail")))
+            throw new ApiException(403, "该跑友未开放运动详情查看");
+        var rows = jdbc.queryForList("""
+                SELECT a.*,COALESCE(v.hidden,FALSE) AS hidden
+                FROM running_activity a
+                LEFT JOIN running_activity_visibility v ON v.activity_id=a.id
+                WHERE a.id=? AND a.user_id=? AND a.deleted=FALSE
+                  AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
+                """, activityId, target);
+        if (rows.isEmpty()) throw new ApiException(404, "运动记录不存在");
+        var r = rows.get(0);
+        if (!self && Boolean.TRUE.equals(r.get("hidden")))
+            throw new ApiException(403, "该跑友未共享这条运动记录");
+        boolean hr = self || Boolean.TRUE.equals(profile.get("share_hr"));
+        boolean dyn = self || Boolean.TRUE.equals(profile.get("share_dyn"));
+        boolean gps = self || Boolean.TRUE.equals(profile.get("share_gps"));
+        return new RunnerActivityDetail(String.valueOf(activityId), String.valueOf(target),
+                (String) profile.get("nickname"), (String) profile.get("avatar"),
+                (String) r.get("activity_name"), (String) r.get("sport_type"),
+                ((Timestamp) r.get("start_time")).toInstant(), (BigDecimal) r.get("distance_m"),
+                (Integer) r.get("duration_s"), (Integer) r.get("moving_duration_s"),
+                hr ? (Integer) r.get("average_heart_rate") : null,
+                hr ? (Integer) r.get("max_heart_rate") : null,
+                dyn ? (Integer) r.get("average_cadence") : null,
+                (BigDecimal) r.get("total_ascent"), (BigDecimal) r.get("calories"),
+                (BigDecimal) r.get("vo2max"), gps, gps ? route(activityId, target) : List.of());
+    }
+
+    private List<List<Point>> route(long activityId, long owner) {
+        var rows = jdbc.queryForList(
+                "SELECT payload_json FROM running_activity_route WHERE activity_id=? AND user_id=? AND status='AVAILABLE'",
+                String.class, activityId, owner);
+        if (rows.isEmpty() || rows.get(0) == null) return List.of();
+        try {
+            JsonNode segments = json.readTree(rows.get(0)).path("segments");
+            List<List<Point>> result = new ArrayList<>();
+            for (JsonNode segment : segments) {
+                List<Point> points = new ArrayList<>();
+                for (JsonNode point : segment)
+                    points.add(new Point(point.path("latitude").asDouble(), point.path("longitude").asDouble()));
+                if (!points.isEmpty()) result.add(points);
+            }
+            return result;
+        } catch (Exception e) {
+            return List.of();
+        }
     }
 
     private MyRank myRank(Long viewer, List<Stat> stats, Map<Long, Integer> rankMap, boolean performance) {
