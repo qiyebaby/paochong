@@ -20,8 +20,9 @@ import org.springframework.web.bind.annotation.RestController;
 public class ClubController {
     private final ClubService club;
     private final ClubManagementService clubs;
+    private final ClubMemberService members;
 
-    public ClubController(ClubService club, ClubManagementService clubs) { this.club = club; this.clubs = clubs; }
+    public ClubController(ClubService club, ClubManagementService clubs, ClubMemberService members) { this.club = club; this.clubs = clubs; this.members = members; }
 
     @GetMapping("/me")
     public ApiResponse<ClubService.Me> me(Authentication auth) {
@@ -69,6 +70,85 @@ public class ClubController {
     @GetMapping("/clubs/{id}")
     public ApiResponse<ClubManagementService.ClubCard> detail(Authentication auth, @PathVariable long id) {
         return ApiResponse.success(clubs.detail(CurrentUser.id(auth), id));
+    }
+
+    @PostMapping("/clubs/{id}/apply")
+    public ApiResponse<ClubMemberService.JoinResult> apply(Authentication auth, @PathVariable long id,
+            @Valid @RequestBody(required = false) ClubMemberService.ApplyInput input) {
+        return ApiResponse.success(members.apply(CurrentUser.id(auth), id, input));
+    }
+
+    @PostMapping("/clubs/{id}/cancel-application")
+    public ApiResponse<ClubMemberService.JoinResult> cancelApplication(Authentication auth, @PathVariable long id) {
+        return ApiResponse.success(members.cancelApplication(CurrentUser.id(auth), id));
+    }
+
+    @GetMapping("/clubs/{id}/members")
+    public ApiResponse<List<ClubMemberService.Member>> members(Authentication auth, @PathVariable long id,
+            @RequestParam(required = false) String keyword) {
+        return ApiResponse.success(members.members(CurrentUser.id(auth), id, keyword));
+    }
+
+    @GetMapping("/clubs/{id}/applications")
+    public ApiResponse<List<ClubMemberService.Application>> applications(Authentication auth, @PathVariable long id) {
+        return ApiResponse.success(members.applications(CurrentUser.id(auth), id));
+    }
+
+    @PostMapping("/clubs/{id}/applications/{applicationId}/approve")
+    public ApiResponse<ClubMemberService.JoinResult> approve(Authentication auth, @PathVariable long id, @PathVariable long applicationId) {
+        return ApiResponse.success(members.review(CurrentUser.id(auth), id, applicationId, true));
+    }
+
+    @PostMapping("/clubs/{id}/applications/{applicationId}/reject")
+    public ApiResponse<ClubMemberService.JoinResult> reject(Authentication auth, @PathVariable long id, @PathVariable long applicationId) {
+        return ApiResponse.success(members.review(CurrentUser.id(auth), id, applicationId, false));
+    }
+
+    @PostMapping("/clubs/{id}/invite")
+    public ApiResponse<ClubMemberService.JoinResult> invite(Authentication auth, @PathVariable long id,
+            @Valid @RequestBody ClubMemberService.InviteInput input) {
+        return ApiResponse.success(members.invite(CurrentUser.id(auth), id, input));
+    }
+
+    @GetMapping("/invitations")
+    public ApiResponse<List<ClubMemberService.Invitation>> invitations(Authentication auth) {
+        return ApiResponse.success(members.myInvitations(CurrentUser.id(auth)));
+    }
+
+    @PostMapping("/invitations/{id}/accept")
+    public ApiResponse<ClubMemberService.JoinResult> acceptInvitation(Authentication auth, @PathVariable long id) {
+        return ApiResponse.success(members.respondInvitation(CurrentUser.id(auth), id, true));
+    }
+
+    @PostMapping("/invitations/{id}/reject")
+    public ApiResponse<ClubMemberService.JoinResult> rejectInvitation(Authentication auth, @PathVariable long id) {
+        return ApiResponse.success(members.respondInvitation(CurrentUser.id(auth), id, false));
+    }
+
+    @PostMapping("/clubs/{id}/leave")
+    public ApiResponse<ClubMemberService.JoinResult> leave(Authentication auth, @PathVariable long id) {
+        return ApiResponse.success(members.leave(CurrentUser.id(auth), id));
+    }
+
+    @PostMapping("/clubs/{id}/members/{userId}/remove")
+    public ApiResponse<ClubMemberService.JoinResult> remove(Authentication auth, @PathVariable long id, @PathVariable long userId) {
+        return ApiResponse.success(members.remove(CurrentUser.id(auth), id, userId));
+    }
+
+    @PutMapping("/clubs/{id}/members/{userId}/role")
+    public ApiResponse<ClubMemberService.JoinResult> changeRole(Authentication auth, @PathVariable long id,
+            @PathVariable long userId, @Valid @RequestBody ClubMemberService.RoleInput input) {
+        return ApiResponse.success(members.changeRole(CurrentUser.id(auth), id, userId, input));
+    }
+
+    @GetMapping("/clubs/{id}/logs")
+    public ApiResponse<List<ClubMemberService.OperationLog>> logs(Authentication auth, @PathVariable long id) {
+        return ApiResponse.success(members.logs(CurrentUser.id(auth), id));
+    }
+
+    @GetMapping("/notifications")
+    public ApiResponse<ClubMemberService.NotificationCenter> notifications(Authentication auth) {
+        return ApiResponse.success(members.notifications(CurrentUser.id(auth)));
     }
 
     @GetMapping("/regions")

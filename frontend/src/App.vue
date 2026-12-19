@@ -26,6 +26,9 @@ const title = computed(() => String(route.meta.title ?? '跑虫'));
 const signedIn = computed(() => auth.status?.authenticated && !['/login','/register'].includes(route.path));
 const antConfig = computed(() => ({ algorithm: appearance.theme === 'dark' ? antTheme.darkAlgorithm : antTheme.defaultAlgorithm, token: { colorPrimary: visual.settings.primary, colorTextLightSolid:visual.buttonText, colorBgContainer:visual.surface, colorBgElevated:visual.surface, colorBgLayout:visual.background, colorText:visual.text, colorTextSecondary:visual.muted, colorTextPlaceholder:visual.placeholder, colorBorder:visual.border, borderRadius:visual.settings.radius, fontSize:15,fontSizeSM:13,fontFamily: 'Segoe UI, Microsoft YaHei UI, Microsoft YaHei, sans-serif' } }));
 const permissionScope=computed(()=>auth.status?.user?.permissions?.join('|')??'');
+const clubPending=ref(0);
+async function refreshClubPending(){if(!auth.can('club:access')||auth.status?.user?.role==='ADMIN'){clubPending.value=0;return;}try{const {clubMemberApi}=await import('./api/club');clubPending.value=(await clubMemberApi.notifications()).pendingCount;}catch{clubPending.value=0;}}
+watch(()=>route.path,()=>{void refreshClubPending();},{immediate:true});
 function registerCurrentTab(){if(auth.status?.authenticated&&route.meta.requiresAuth&&canVisit(auth.status,route.path))tabs.open(route.path,String(route.meta.title??'页面'));}
 watch(()=>[accountScope.value,home.value,permissionScope.value],()=>{if(auth.status?.authenticated){tabs.configure(accountScope.value,home.value,path=>canVisit(auth.status,path));registerCurrentTab();}},{immediate:true});
 watch(()=>route.path,registerCurrentTab,{immediate:true});
@@ -54,6 +57,7 @@ onMounted(()=>{window.addEventListener('studio-session-expired',sessionExpired);
     <RouterLink v-if="!isAdmin&&auth.can('club:access')" to="/club/plaza" class="nav-link"><StudioIcon name="users" />跑团广场</RouterLink>
     <RouterLink v-if="!isAdmin&&auth.can('club:access')" to="/club/mine" class="nav-link"><StudioIcon name="trophy" />我的跑团</RouterLink>
     <RouterLink v-if="!isAdmin&&auth.can('club:access')" to="/club/my-runner" class="nav-link"><StudioIcon name="users" />我的跑友</RouterLink>
+    <RouterLink v-if="!isAdmin&&auth.can('club:access')" to="/club/notifications" class="nav-link"><StudioIcon name="trophy" />跑团通知<span v-if="clubPending" class="nav-badge">{{clubPending>99?'99+':clubPending}}</span></RouterLink>
     <div class="sidebar-note runner-note"><StudioIcon name="run" /><p>{{isAdmin?'让每一位跑者安心出发':'小小跑虫，坚持向前。'}}</p></div>
    </aside>
    <div class="workspace">
@@ -69,7 +73,7 @@ onMounted(()=>{window.addEventListener('studio-session-expired',sessionExpired);
 </template>
 
 <style scoped>
-.appearance-tools{display:flex;align-items:center;gap:4px;padding-right:10px;border-right:1px solid var(--border);flex-shrink:0}.appearance-tools .studio-button{display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--muted);cursor:pointer}.appearance-tools .studio-button:hover{background:var(--blue-soft);color:var(--blue)}.appearance-tools svg{width:18px;height:18px}
+.nav-badge{margin-left:auto;padding:0 8px;border-radius:999px;background:#dc2626;color:#fff;font-size:11px;line-height:18px}.appearance-tools{display:flex;align-items:center;gap:4px;padding-right:10px;border-right:1px solid var(--border);flex-shrink:0}.appearance-tools .studio-button{display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--muted);cursor:pointer}.appearance-tools .studio-button:hover{background:var(--blue-soft);color:var(--blue)}.appearance-tools svg{width:18px;height:18px}
 @media(min-width:761px){
  .records-workspace .workspace{height:100dvh;display:flex;flex-direction:column;overflow:hidden}
  .records-workspace .workspace>main{flex:1;min-height:0;display:flex;flex-direction:column;padding:10px 14px;overflow:hidden}

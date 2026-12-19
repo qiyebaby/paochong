@@ -32,7 +32,7 @@ import org.springframework.test.web.servlet.MockMvc;
 class ClubIntegrationTest {
     static final Path DIRECTORY=TestDatabase.directory();
     @DynamicPropertySource static void properties(DynamicPropertyRegistry values){values.add("studio.data-directory",()->DIRECTORY.toString().replace('\\','/'));values.add("spring.datasource.password",()->"isolated-club-tests");}
-    @Autowired JdbcTemplate jdbc;@Autowired ObjectMapper json;@Autowired ClubService club;@Autowired ClubManagementService clubs;@Autowired LocalAccountService accounts;@Autowired MockMvc mvc;@Autowired PasswordEncoder passwords;
+    @Autowired JdbcTemplate jdbc;@Autowired ObjectMapper json;@Autowired ClubService club;@Autowired ClubManagementService clubs;@Autowired ClubMemberService members;@Autowired LocalAccountService accounts;@Autowired MockMvc mvc;@Autowired PasswordEncoder passwords;
 
     @BeforeEach void clean(){
         for(String table:List.of("running_club_operation_log","running_club_invitation","running_club_application","running_club_member","running_club","running_data_sharing","running_activity","user_profile"))
@@ -40,7 +40,9 @@ class ClubIntegrationTest {
         jdbc.update("INSERT INTO sys_user(id,username,nickname) SELECT 2,'club-other','晨跑者' WHERE NOT EXISTS(SELECT 1 FROM sys_user WHERE id=2)");
         jdbc.update("UPDATE sys_user SET nickname='跑虫',password_hash=?,enabled=TRUE,role='USER',permissions_custom=FALSE WHERE id=1",passwords.encode("club-password"));
         jdbc.update("UPDATE sys_user SET nickname='晨跑者',password_hash=?,enabled=TRUE,role='USER',permissions_custom=FALSE WHERE id=2",passwords.encode("club-password"));
-        jdbc.update("DELETE FROM sys_user_permission WHERE user_id IN (1,2)");
+        jdbc.update("INSERT INTO sys_user(id,username,nickname) SELECT 3,'club-third','夜跑者' WHERE NOT EXISTS(SELECT 1 FROM sys_user WHERE id=3)");
+        jdbc.update("UPDATE sys_user SET nickname='夜跑者',password_hash=?,enabled=TRUE,role='USER',permissions_custom=FALSE WHERE id=3",passwords.encode("club-password"));
+        jdbc.update("DELETE FROM sys_user_permission WHERE user_id IN (1,2,3)");
         jdbc.update("DELETE FROM sys_setting WHERE setting_key LIKE 'club.create.%'");
     }
 
@@ -156,6 +158,80 @@ class ClubIntegrationTest {
         assertEquals("清晨跑团·升级",updated.name());
         assertEquals("PUBLIC",clubs.detail(2L,clubId).joinType());
         assertThrows(com.running.studio.common.ApiException.class,()->clubs.detail(2L,999999L));
+    }
+
+    long createClubForOwner(){
+        insertActivity(401,1,"OUTDOOR_RUN",Instant.now().minusSeconds(3600),120000);
+        return Long.parseLong(clubs.create(1L,input("清晨跑团")).id());
+    }
+
+    @Test void applicationReviewInviteLeaveRemoveAndRoles(){
+        long clubId=createClubForOwner();
+        String code2=club.ensureRunnerCode(2L); String code3=club.ensureRunnerCode(3L);
+        // 审核加入：申请、重复申请拦截、普通用户不能审核、团长同意。
+        assertEquals("PENDING",members.apply(2L,clubId,new ClubMemberService.ApplyInput("想一起晨跑")).status());
+        assertThrows(com.running.studio.common.ApiException.class,()->members.apply(2L,clubId,null));
+        assertEquals("PENDING",clubs.detail(2L,clubId).joinStatus());
+        var apps=members.applications(1L,clubId); assertEquals(1,apps.size());
+        assertEquals("想一起晨跑",apps.get(0).message()); assertEquals(code2,apps.get(0).runnerCode());
+        assertThrows(com.running.studio.common.ApiException.class,()->members.applications(3L,clubId));
+        assertThrows(com.running.studio.common.ApiException.class,()->members.review(2L,clubId,Long.parseLong(apps.get(0).id()),true));
+        assertEquals("APPROVED",members.review(1L,clubId,Long.parseLong(apps.get(0).id()),true).status());
+        assertEquals("MEMBER",clubs.detail(2L,clubId).myRole()); assertEquals(2,clubs.detail(1L,clubId).memberCount());
+        assertThrows(com.running.studio.common.ApiException.class,()->members.apply(2L,clubId,null));
+        // 普通成员不能邀请/移除/改角色/看日志；成员列表可见。
+        assertEquals(2,members.members(2L,clubId,null).size());
+        assertThrows(com.running.studio.common.ApiException.class,()->members.invite(2L,clubId,new ClubMemberService.InviteInput(code3)));
+        assertThrows(com.running.studio.common.ApiException.class,()->members.remove(2L,clubId,1L));
+        assertThrows(com.running.studio.common.ApiException.class,()->members.logs(2L,clubId));
+        // 团长设副团长后，副团长可邀请；被邀请人通知中接受。
+        assertThrows(com.running.studio.common.ApiException.class,()->members.changeRole(2L,clubId,2L,new ClubMemberService.RoleInput("ADMIN")));
+        members.changeRole(1L,clubId,2L,new ClubMemberService.RoleInput("ADMIN"));
+        assertEquals("ADMIN",clubs.detail(2L,clubId).myRole());
+        // 副团长可改跑团资料。
+        clubs.update(2L,clubId,input("清晨跑团"));
+        members.invite(2L,clubId,new ClubMemberService.InviteInput(code3.toLowerCase()));
+        assertThrows(com.running.studio.common.ApiException.class,()->members.invite(1L,clubId,new ClubMemberService.InviteInput(code3)));
+        var center=members.notifications(3L); assertEquals(1,center.pendingCount()); assertEquals(1,center.invitations().size());
+        assertThrows(com.running.studio.common.ApiException.class,()->members.apply(3L,clubId,null));
+        members.respondInvitation(3L,Long.parseLong(center.invitations().get(0).id()),true);
+        assertEquals(3,clubs.detail(1L,clubId).memberCount());
+        // 副团长移除普通成员；不能移除团长；团长不能退出；成员可退出后重新申请。
+        assertThrows(com.running.studio.common.ApiException.class,()->members.remove(2L,clubId,1L));
+        members.remove(2L,clubId,3L); assertNull(clubs.detail(3L,clubId).myRole());
+        assertThrows(com.running.studio.common.ApiException.class,()->members.leave(1L,clubId));
+        members.leave(2L,clubId); assertEquals(1,clubs.detail(1L,clubId).memberCount());
+        assertEquals("PENDING",members.apply(2L,clubId,null).status());
+        // 操作日志完整。
+        var logs=members.logs(1L,clubId);
+        assertTrue(logs.stream().anyMatch(l->l.operationType().equals("APPLICATION_APPROVED")));
+        assertTrue(logs.stream().anyMatch(l->l.operationType().equals("INVITATION_ACCEPTED")));
+        assertTrue(logs.stream().anyMatch(l->l.operationType().equals("MEMBER_REMOVED")));
+        assertTrue(logs.stream().anyMatch(l->l.operationType().equals("ROLE_CHANGED")));
+    }
+
+    @Test void publicJoinInviteOnlyAndRejectFlows(){
+        long clubId=createClubForOwner();
+        String code2=club.ensureRunnerCode(2L); String code3=club.ensureRunnerCode(3L);
+        clubs.update(1L,clubId,new ClubManagementService.ClubInput("清晨跑团",null,null,null,"GENERAL","PUBLIC",null));
+        assertEquals("JOINED",members.apply(2L,clubId,null).status());
+        members.leave(2L,clubId);
+        clubs.update(1L,clubId,new ClubManagementService.ClubInput("清晨跑团",null,null,null,"GENERAL","INVITE",null));
+        assertThrows(com.running.studio.common.ApiException.class,()->members.apply(2L,clubId,null));
+        members.invite(1L,clubId,new ClubMemberService.InviteInput(code2));
+        var invitation=members.myInvitations(2L).get(0);
+        assertEquals("REJECTED",members.respondInvitation(2L,Long.parseLong(invitation.id()),false).status());
+        assertNull(clubs.detail(2L,clubId).myRole());
+        // 审核拒绝后可重新申请；撤回申请。
+        clubs.update(1L,clubId,input("清晨跑团"));
+        members.apply(3L,clubId,null);
+        long appId=Long.parseLong(members.applications(1L,clubId).get(0).id());
+        members.review(1L,clubId,appId,false);
+        assertEquals(1,members.notifications(3L).items().stream().filter(n->n.type().equals("APPLICATION_RESULT")).count());
+        members.apply(3L,clubId,null); members.cancelApplication(3L,clubId);
+        assertEquals("NONE",clubs.detail(3L,clubId).joinStatus());
+        assertThrows(com.running.studio.common.ApiException.class,()->members.invite(1L,clubId,new ClubMemberService.InviteInput("PC-00000000")));
+        assertNotNull(code3);
     }
 
     MockHttpSession login(String name)throws Exception{

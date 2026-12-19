@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import {computed,onActivated,onBeforeUnmount,onMounted,ref,watch} from 'vue';
 import {useRoute,useRouter} from 'vue-router';
-import {Empty,Spin,Tabs,message} from 'ant-design-vue';
-import {clubManageApi,clubTypeLabels,joinTypeLabels,roleLabels,type ClubCard as Club} from '../../api/club';
+import {Empty,Input,Modal,Spin,Tabs,message} from 'ant-design-vue';
+import {clubManageApi,clubMemberApi,clubTypeLabels,joinTypeLabels,roleLabels,type ClubCard as Club} from '../../api/club';
 import {errorMessage} from '../../api/client';
 import {toastOnError} from '../../error-toast';
 import StudioIcon from '../../components/StudioIcon.vue';
 import ClubEditor from './ClubEditor.vue';
+import ClubMembersPanel from './ClubMembersPanel.vue';
 const route=useRoute();const router=useRouter();
 const club=ref<Club>();const loading=ref(false);const editorOpen=ref(false);const tab=ref('activity');
 const logoFailed=ref(false);
@@ -14,6 +15,8 @@ const error=ref('');toastOnError(error);
 let active=false;let request=0;
 const isOwner=computed(()=>club.value?.myRole==='OWNER');
 const isMember=computed(()=>!!club.value?.myRole);
+const isManager=computed(()=>club.value?.myRole==='OWNER'||club.value?.myRole==='ADMIN');
+const acting=ref(false);const applyOpen=ref(false);const applyMessage=ref('');
 function km(m:number){return (m/1000).toFixed(1);}
 function date(value:string){return new Date(value).toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric'});}
 async function load(){
@@ -23,6 +26,27 @@ async function load(){
  finally{if(id===request)loading.value=false;}
 }
 function saved(updated:Club){club.value=updated;}
+async function act(action:()=>Promise<{message:string}>){
+ acting.value=true;
+ try{const result=await action();message.success(result.message);await load();}
+ catch(cause){message.error(errorMessage(cause));}
+ finally{acting.value=false;}
+}
+function join(){
+ if(!club.value)return;
+ if(club.value.joinType==='PUBLIC')void act(()=>clubMemberApi.apply(club.value!.id,''));
+ else{applyMessage.value='';applyOpen.value=true;}
+}
+async function submitApply(){
+ if(!club.value)return;
+ await act(()=>clubMemberApi.apply(club.value!.id,applyMessage.value.trim()));
+ applyOpen.value=false;
+}
+function confirmLeave(){
+ Modal.confirm({title:'退出跑团',content:'确定退出「'+(club.value?.name??'')+'」吗？退出后将失去该跑团数据访问权限。',
+  okText:'退出',cancelText:'取消',okButtonProps:{danger:true},
+  onOk:()=>act(()=>clubMemberApi.leave(club.value!.id))});
+}
 async function copyCode(){
  if(!club.value)return;
  try{await navigator.clipboard.writeText(club.value.clubCode);message.success('跑团编码已复制：'+club.value.clubCode);}
@@ -30,7 +54,7 @@ async function copyCode(){
 }
 const tabs=[
  {key:'activity',label:'跑团动态',hint:'成员最近的跑步记录将在数据共享批次开放，届时只展示成员授权共享的记录。'},
- {key:'members',label:'成员列表',hint:'成员名单与近30天跑量将在成员管理批次开放。'},
+
  {key:'ranking',label:'排行榜',hint:'周、月、累计排行榜将在排行榜批次开放。'},
  {key:'compare',label:'数据对比',hint:'2～4 名成员的数据对比将在排行榜批次开放。'},
 ];
@@ -62,7 +86,13 @@ onMounted(start);onActivated(start);onBeforeUnmount(stop);
       <button type="button" class="code-button" @click="copyCode">编码 {{club.clubCode}} · 复制</button>
      </div>
     </div>
-    <button v-if="isOwner" type="button" class="studio-button hero-edit" @click="editorOpen=true">修改资料</button>
+    <div class="hero-actions">
+     <button v-if="isManager" type="button" class="studio-button hero-edit" @click="editorOpen=true">修改资料</button>
+     <button v-if="!isMember&&club.joinStatus==='NONE'&&club.joinType!=='INVITE'" type="button" class="studio-button hero-join" :disabled="acting" @click="join">{{club.joinType==='PUBLIC'?'直接加入':'申请加入'}}</button>
+     <button v-if="!isMember&&club.joinStatus==='PENDING'" type="button" class="studio-button hero-edit" :disabled="acting" @click="act(()=>clubMemberApi.cancelApplication(club!.id))">撤回申请</button>
+     <button v-if="!isMember&&club.joinStatus==='INVITED'" type="button" class="studio-button hero-join" @click="router.push('/club/notifications')">处理邀请</button>
+     <span v-if="!isMember&&club.joinStatus==='NONE'&&club.joinType==='INVITE'" class="role-tag muted">仅邀请加入</span>
+    </div>
    </section>
    <section v-if="club.announcement" class="announcement panel"><strong>跑团公告</strong><p>{{club.announcement}}</p></section>
    <section class="stat-grid">
@@ -74,11 +104,18 @@ onMounted(start);onActivated(start);onBeforeUnmount(stop);
    </section>
    <section class="panel tab-panel">
     <Tabs v-model:active-key="tab">
-     <Tabs.TabPane v-for="item in tabs" :key="item.key" :tab="item.label">
-      <Empty :description="item.hint"/>
+     <Tabs.TabPane key="activity" tab="跑团动态"><Empty :description="tabs[0].hint"/></Tabs.TabPane>
+     <Tabs.TabPane v-if="isMember" key="members" tab="成员列表">
+      <ClubMembersPanel :club-id="club.id" :my-role="club.myRole" mode="members" @changed="load"/>
      </Tabs.TabPane>
-     <Tabs.TabPane v-if="isOwner||isMember" key="settings" tab="跑团设置">
-      <Empty :description="isOwner?'成员审核、邀请与副团长设置将在成员管理批次开放；跑团资料可通过右上角「修改资料」编辑。':'退出跑团等成员设置将在成员管理批次开放。'"/>
+     <Tabs.TabPane key="ranking" tab="排行榜"><Empty :description="tabs[1].hint"/></Tabs.TabPane>
+     <Tabs.TabPane key="compare" tab="数据对比"><Empty :description="tabs[2].hint"/></Tabs.TabPane>
+     <Tabs.TabPane v-if="isMember" key="settings" tab="跑团设置">
+      <ClubMembersPanel :club-id="club.id" :my-role="club.myRole" mode="settings" @changed="load"/>
+      <section class="leave-block">
+       <div><strong>退出跑团</strong><p>{{isOwner?'团长不能直接退出，请先转让团长或解散跑团。':'退出后立即失去该跑团的数据访问权限，历史跑步数据不受影响。'}}</p></div>
+       <button v-if="!isOwner" type="button" class="studio-button danger" :disabled="acting" @click="confirmLeave">退出跑团</button>
+      </section>
      </Tabs.TabPane>
     </Tabs>
    </section>
@@ -88,6 +125,10 @@ onMounted(start);onActivated(start);onBeforeUnmount(stop);
   </Empty>
  </Spin>
  <ClubEditor v-model:open="editorOpen" :club="club" @saved="saved"/>
+ <Modal v-model:open="applyOpen" title="申请加入跑团" ok-text="提交申请" cancel-text="取消" :confirm-loading="acting" @ok="submitApply">
+  <p class="apply-hint">团长或副团长审核通过后即可加入，可填写申请说明（选填）。</p>
+  <Input.TextArea v-model:value="applyMessage" :rows="3" :maxlength="500" show-count placeholder="如：每周二、四晨跑，想和大家一起训练"/>
+ </Modal>
 </template>
 <style scoped>
 .back-button{margin-bottom:14px;padding:0;border:0;background:none;color:var(--blue-text);cursor:pointer;font-size:13px}
@@ -100,7 +141,13 @@ onMounted(start);onActivated(start);onBeforeUnmount(stop);
 .hero-meta{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-top:14px;font-size:12px;color:#dbeafe}
 .hero-meta span{display:flex;align-items:center;gap:5px}.hero-meta svg{width:14px;height:14px}
 .code-button{padding:3px 11px;border:1px solid #ffffff88;border-radius:999px;background:#ffffff22;color:#fff;cursor:pointer;font-size:12px;font-family:Consolas,monospace}
-.hero-edit{flex-shrink:0;background:#fff;border-color:#fff;color:#1d4ed8}
+.hero-actions{display:flex;gap:10px;align-items:center;flex-shrink:0;flex-wrap:wrap}
+.hero-edit{background:#fff;border-color:#fff;color:#1d4ed8}
+.hero-join{background:#f59e0b;border-color:#f59e0b;color:#fff;font-weight:600}
+.apply-hint{color:var(--muted);font-size:13px}
+.leave-block{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 0 4px;border-top:1px solid var(--border);margin-top:6px}
+.leave-block p{margin:5px 0 0;color:var(--muted);font-size:12px}
+.studio-button.danger{color:#dc2626;border-color:#fecaca}
 .announcement{padding:16px 22px;margin-bottom:18px;border-radius:12px}.announcement strong{font-size:14px}
 .announcement p{margin:6px 0 0;color:var(--muted);font-size:13px;line-height:1.7;white-space:pre-wrap}
 .stat-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px;margin-bottom:18px}

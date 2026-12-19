@@ -50,3 +50,40 @@ export const clubManageApi={
 export const clubTypeLabels:Record<string,string>={GENERAL:'综合跑团',COMPETITIVE:'竞技训练',BEGINNER:'新手友好',TRAIL:'越野跑团',CITY:'城市跑团'};
 export const joinTypeLabels:Record<string,string>={PUBLIC:'公开加入',APPROVAL:'审核加入',INVITE:'邀请加入'};
 export const roleLabels:Record<string,string>={OWNER:'团长',ADMIN:'副团长',MEMBER:'成员'};
+
+export interface JoinResult {status:string;message:string;}
+export interface ClubMember {
+  userId:string;nickname:string;avatar:string|null;runnerCode:string|null;role:string;
+  last30DistanceM:number;monthDistanceM:number;totalDistanceM:number;joinedAt:string;self:boolean;
+}
+export interface ClubApplication {
+  id:string;userId:string;nickname:string;avatar:string|null;runnerCode:string|null;
+  last30DistanceM:number;totalDistanceM:number;message:string|null;status:string;createdAt:string;
+}
+export interface ClubInvitation {
+  id:string;clubId:string;clubName:string;clubLogo:string|null;inviterNickname:string;
+  status:string;expiresAt:string|null;createdAt:string;
+}
+export interface ClubOperationLog {
+  id:string;operatorNickname:string;operationType:string;targetNickname:string|null;
+  detail:string|null;createdAt:string;
+}
+export interface ClubNotification {type:string;title:string;detail:string;clubId:string;refId:string;createdAt:string;}
+export interface ClubNotificationCenter {pendingCount:number;invitations:ClubInvitation[];items:ClubNotification[];}
+export const clubMemberApi={
+  apply:(id:string,message:string)=>send<JoinResult>('POST','/club/clubs/'+encodeURIComponent(id)+'/apply',{message:message||null}),
+  cancelApplication:(id:string)=>send<JoinResult>('POST','/club/clubs/'+encodeURIComponent(id)+'/cancel-application',{}),
+  members:(id:string,keyword='')=>get<ClubMember[]>('/club/clubs/'+encodeURIComponent(id)+'/members'+(keyword?'?keyword='+encodeURIComponent(keyword):'')),
+  applications:(id:string)=>get<ClubApplication[]>('/club/clubs/'+encodeURIComponent(id)+'/applications'),
+  approve:(id:string,appId:string)=>send<JoinResult>('POST','/club/clubs/'+encodeURIComponent(id)+'/applications/'+encodeURIComponent(appId)+'/approve',{}),
+  reject:(id:string,appId:string)=>send<JoinResult>('POST','/club/clubs/'+encodeURIComponent(id)+'/applications/'+encodeURIComponent(appId)+'/reject',{}),
+  invite:(id:string,runnerCode:string)=>send<JoinResult>('POST','/club/clubs/'+encodeURIComponent(id)+'/invite',{runnerCode}),
+  acceptInvitation:(id:string)=>send<JoinResult>('POST','/club/invitations/'+encodeURIComponent(id)+'/accept',{}),
+  rejectInvitation:(id:string)=>send<JoinResult>('POST','/club/invitations/'+encodeURIComponent(id)+'/reject',{}),
+  leave:(id:string)=>send<JoinResult>('POST','/club/clubs/'+encodeURIComponent(id)+'/leave',{}),
+  remove:(id:string,userId:string)=>send<JoinResult>('POST','/club/clubs/'+encodeURIComponent(id)+'/members/'+encodeURIComponent(userId)+'/remove',{}),
+  changeRole:(id:string,userId:string,role:string)=>send<JoinResult>('PUT','/club/clubs/'+encodeURIComponent(id)+'/members/'+encodeURIComponent(userId)+'/role',{role}),
+  logs:(id:string)=>get<ClubOperationLog[]>('/club/clubs/'+encodeURIComponent(id)+'/logs'),
+  notifications:()=>get<ClubNotificationCenter>('/club/notifications'),
+};
+export const operationLabels:Record<string,string>={CLUB_CREATED:'创建跑团',CLUB_UPDATED:'修改资料',MEMBER_JOINED:'公开加入',APPLICATION_SUBMITTED:'提交申请',APPLICATION_CANCELLED:'撤回申请',APPLICATION_APPROVED:'同意申请',APPLICATION_REJECTED:'拒绝申请',INVITATION_SENT:'发出邀请',INVITATION_ACCEPTED:'接受邀请',INVITATION_REJECTED:'拒绝邀请',MEMBER_LEFT:'退出跑团',MEMBER_REMOVED:'移除成员',ROLE_CHANGED:'角色变更'};
