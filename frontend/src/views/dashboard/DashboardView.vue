@@ -24,7 +24,6 @@ const current = computed(() => data.value?.current);
 const WEEK_GOAL_KM=30;
 const weekKm=computed(()=>(data.value?.week.distanceM??0)/1000);
 const weekPercent=computed(()=>Math.min(100,Math.round(weekKm.value/WEEK_GOAL_KM*100)));
-const ringDash=computed(()=>`${(weekPercent.value/100*2*Math.PI*34).toFixed(1)} ${(2*Math.PI*34).toFixed(1)}`);
 function percentChange(now:number|null|undefined,before:number|null|undefined){if(now==null||before==null||before===0)return null;return Math.round((now-before)/before*100);}
 const monthDistanceChange=computed(()=>percentChange(data.value?.month.distanceM,data.value?.lastMonth.distanceM));
 const paceChange=computed(()=>{const now=data.value?.month.averagePaceSeconds,before=data.value?.lastMonth.averagePaceSeconds;if(now==null||before==null)return null;return Math.round(now-before);});
@@ -61,20 +60,11 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(()=>{sto
 <template>
  <Spin :spinning="loading">
   <VbenWorkbenchHeader :title="greeting" :description="welcomeDate">
-   <div class="week-ring" :aria-label="`本周跑量 ${weekKm.toFixed(2)} 公里，周目标 ${WEEK_GOAL_KM} 公里，完成 ${weekPercent}%`">
-    <svg viewBox="0 0 84 84" aria-hidden="true"><circle cx="42" cy="42" r="34" fill="none" stroke="var(--blue-soft)" stroke-width="8"/><circle cx="42" cy="42" r="34" fill="none" stroke="var(--blue)" stroke-width="8" stroke-linecap="round" :stroke-dasharray="ringDash" transform="rotate(-90 42 42)"/></svg>
-    <div class="week-ring-text"><strong>{{weekKm.toFixed(1)}}<small>km</small></strong><span>本周 · 目标 {{WEEK_GOAL_KM}}km</span></div>
+   <div class="week-goal" :aria-label="`本周跑量 ${weekKm.toFixed(2)} 公里，周目标 ${WEEK_GOAL_KM} 公里，完成 ${weekPercent}%`">
+    <div class="week-goal-head"><span>本周跑量</span><strong>{{weekKm.toFixed(1)}}<small> / {{WEEK_GOAL_KM}} km</small></strong><em>{{weekPercent}}%</em></div>
+    <div class="week-goal-bar"><i :style="{width:weekPercent+'%'}"/></div>
    </div>
   </VbenWorkbenchHeader>
-  <section v-if="data?.duplicates.length" class="panel duplicate-alert">
-   <div class="duplicate-head"><StudioIcon name="heart"/><strong>疑似重复记录待确认（{{data.duplicates.length}} 组）</strong><span>同时间多设备记录可能重复计入累计，请核对后删除多余一条，系统不会自动删除。</span></div>
-   <div v-for="group in data.duplicates" :key="group.startTime" class="duplicate-group">
-    <span class="duplicate-time">{{date(group.startTime)}}</span>
-    <RouterLink v-for="record in group.records" :key="record.id" :to="'/activities/'+record.id" class="duplicate-record">
-     <SourceBrand :provider="record.providerCode" compact/><span>{{distance(record.distanceM)}} km · {{duration(record.durationS)}} · {{pace(record.averagePaceSeconds)}}</span>
-    </RouterLink>
-   </div>
-  </section>
   <VbenOverviewCards :items="cards"/>
   <div class="workbench-body">
    <section class="panel workbench-trend">
@@ -104,20 +94,15 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(()=>{sto
  </Spin>
 </template>
 <style scoped>
-.week-ring{position:relative;width:96px;height:96px;flex-shrink:0}
-.week-ring svg{width:96px;height:96px}
-.week-ring-text{position:absolute;inset:0;display:grid;place-content:center;text-align:center}
-.week-ring-text strong{font-size:17px;font-variant-numeric:tabular-nums}
-.week-ring-text small{font-size:11px;color:var(--muted);margin-left:2px}
-.week-ring-text span{font-size:9px;white-space:nowrap;color:var(--muted)}
-.duplicate-alert{padding:16px 20px;margin-bottom:16px;border-left:3px solid #f59e0b}
-.duplicate-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.duplicate-head svg{width:18px;color:#f59e0b}
-.duplicate-head span{font-size:12px;color:var(--muted)}
-.duplicate-group{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 0 0}
-.duplicate-time{font-size:12px;color:var(--muted);min-width:86px}
-.duplicate-record{display:inline-flex;gap:8px;align-items:center;font-size:12px;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px 10px}
-.duplicate-record:hover{color:var(--blue);text-decoration:none}
+.week-goal{width:240px;max-width:100%;flex-shrink:0}
+.week-goal-head{display:flex;align-items:baseline;gap:8px;white-space:nowrap}
+.week-goal-head span{font-size:12px;color:var(--muted)}
+.week-goal-head strong{font-size:20px;font-variant-numeric:tabular-nums}
+.week-goal-head small{font-size:12px;font-weight:400;color:var(--muted)}
+.week-goal-head em{margin-left:auto;font-size:12px;font-style:normal;font-weight:600;color:var(--blue)}
+.week-goal-bar{height:6px;margin-top:8px;border-radius:999px;background:var(--blue-soft);overflow:hidden}
+.week-goal-bar i{display:block;height:100%;border-radius:inherit;background:var(--blue);transition:width .4s ease}
+@media(max-width:760px){.week-goal{width:100%}}
 .trend-switch{display:flex;gap:6px;align-items:center}
 .trend-switch button{border:1px solid var(--border);background:var(--surface);color:var(--muted);border-radius:7px;padding:4px 12px;cursor:pointer;font-size:12px}
 .trend-switch button.active{background:var(--blue);border-color:var(--blue);color:#fff}
