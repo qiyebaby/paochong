@@ -13,6 +13,7 @@ export const router = createRouter({
     { path: '/activities', component: ()=>import('../views/activities/ActivitiesView.vue'), meta: { title: '运动记录',requiresAuth:true } },
     { path: '/activities/:id', component: ()=>import('../views/activities/ActivityDetailView.vue'), props:true, meta: { title: '运动详情',requiresAuth:true } },
     { path: '/fit-import', component: ()=>import('../views/fit-import/FitImportView.vue'), meta: { title: '手动导入',requiresAuth:true } },
+    { path: '/club', component: ()=>import('../views/club/MyRunnerView.vue'), meta: { title: '跑团中心',requiresAuth:true } },
     { path: '/analytics', component: ()=>import('../views/analytics/RunningAnalyticsView.vue'), meta: { title: '跑步数据分析',requiresAuth:true } },
     {path:'/admin/users',component:()=>import('../views/admin/AdminUsersView.vue'),meta:{title:'用户管理',requiresAuth:true}},
     {path:'/admin/platforms',component:()=>import('../views/admin/AdminPlatformsView.vue'),meta:{title:'设备平台',requiresAuth:true}},
