@@ -55,7 +55,6 @@ const pagedItems = computed(() => {
 });
 const duplicateCount = computed(() => preview.value?.items.filter(item => item.valid && item.duplicate).length ?? 0);
 const invalidCount = computed(() => preview.value?.items.filter(item => !item.valid).length ?? 0);
-const allDuplicate = computed(() => !!preview.value?.items.length && importable.value.length === 0);
 const allChecked = computed(() => importable.value.length > 0 && selected.value.length === importable.value.length);
 const someChecked = computed(() => selected.value.length > 0 && !allChecked.value);
 const formatColor = (format: string) => ({FIT: 'blue', TCX: 'purple', GPX: 'cyan'} as Record<string, string>)[format] ?? 'default';
@@ -182,11 +181,6 @@ onMounted(loadRecords);
         <Button :loading="busy" @click="importUrl">拉取并预览</Button>
       </section>
       <section v-if="preview" class="panel fit-preview">
-        <Alert v-if="allDuplicate" type="warning" show-icon class="fit-all-dup"
-          message="全部为重复 / 无效记录，没有可导入项"
-          description="可清空预览后重新选择文件，或删除不需要的行。">
-          <template #action><Button size="small" @click="clearPreview">清空预览</Button></template>
-        </Alert>
         <div class="fit-preview-head">
           <strong>导入预览</strong>
           <span class="fit-stats">共 <b>{{preview.items.length}}</b> 条 · 可导入 <b class="ok">{{importable.length}}</b> · 重复 <b class="dup">{{duplicateCount}}</b> · 无效 <b class="bad">{{invalidCount}}</b> · 已选 <b>{{selected.length}}</b></span>
@@ -262,7 +256,6 @@ onMounted(loadRecords);
 .fit-url strong{white-space:nowrap}
 .fit-url .ant-input-affix-wrapper{flex:1}
 .fit-preview,.fit-records{padding:16px 20px}
-.fit-all-dup{margin-bottom:12px}
 .fit-stats b{font-size:15px;color:var(--text)}
 .fit-stats b.ok{color:#16a34a}.fit-stats b.dup{color:#d97706}.fit-stats b.bad{color:#dc2626}
 .fit-confirm{font-weight:600;padding-inline:22px}
