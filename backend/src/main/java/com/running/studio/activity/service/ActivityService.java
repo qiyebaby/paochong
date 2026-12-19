@@ -24,10 +24,11 @@ public class ActivityService {
     private final RunningActivityMapper mapper;
     private final org.springframework.context.ApplicationEventPublisher events;
     private final ActivityRecordFiles files;
+    private final ActivityHardDelete hardDelete;
     public record Deleted(Long user,Long id,Long device,String externalId) {}
     @org.springframework.beans.factory.annotation.Autowired
-    public ActivityService(RunningActivityMapper mapper,org.springframework.context.ApplicationEventPublisher events,ActivityRecordFiles files) { this.mapper=mapper;this.events=events;this.files=files; }
-    public ActivityService(RunningActivityMapper mapper) { this(mapper,null,null); }
+    public ActivityService(RunningActivityMapper mapper,org.springframework.context.ApplicationEventPublisher events,ActivityRecordFiles files,ActivityHardDelete hardDelete) { this.mapper=mapper;this.events=events;this.files=files;this.hardDelete=hardDelete; }
+    public ActivityService(RunningActivityMapper mapper) { this(mapper,null,null,null); }
     private static LocalDateTime now() { return LocalDateTime.now(Clock.systemUTC()).truncatedTo(ChronoUnit.MILLIS); }
     private static Instant instant(LocalDateTime value) { return value==null?null:value.toInstant(ZoneOffset.UTC); }
     private void validate(Filter input) {
@@ -95,9 +96,9 @@ public class ActivityService {
     }
     @Transactional public void delete(Long user,Long id,int version) {
         var row=owned(user,id);
-        // 软删除：重新同步时恢复同一行，复用原活动 ID，旧链接不失效（彻底删除走数据来源 purge）
-        int changed=mapper.update(null,new UpdateWrapper<RunningActivity>().eq("id",id).eq("user_id",user).eq("deleted",false).eq("version",version)
-            .set("deleted",true).set("deleted_at",now()).set("updated_at",now()).setSql("version=version+1"));
-        if(changed!=1) throw new ApiException(409,"记录已被修改，请刷新后重试");
+        if(row.getVersion()==null||row.getVersion()!=version) throw new ApiException(409,"记录已被修改，请刷新后重试");
+        // 彻底删除：活动及轨迹/详情关联一并硬删除，文件与快照由事件监听清理；重新同步/导入按新记录处理
+        if(hardDelete.delete(user,id)!=1) throw new ApiException(409,"记录已被修改，请刷新后重试");
+        if(events!=null) events.publishEvent(new Deleted(user,id,row.getDeviceConfigId(),row.getExternalActivityId()));
     }
 }

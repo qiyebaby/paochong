@@ -37,14 +37,16 @@ public class HuaweiService {
     private final HuaweiClient client;
     private final HuaweiDetailService detail;
     private final ObjectMapper json;
+    private final com.running.studio.activity.service.ActivityHardDelete hardDelete;
 
     public HuaweiService(DeviceService devices, DeviceAuthorizationMapper authorizations,
                          ProviderSyncLogMapper logs, RunningActivityMapper activities,
                          CredentialCipher cipher, HuaweiClient client, ObjectMapper json,
-                         HuaweiDetailService detail) {
+                         HuaweiDetailService detail,
+                         com.running.studio.activity.service.ActivityHardDelete hardDelete) {
         this.devices = devices; this.authorizations = authorizations; this.logs = logs;
         this.activities = activities; this.cipher = cipher; this.client = client; this.json = json;
-        this.detail = detail;
+        this.detail = detail; this.hardDelete = hardDelete;
     }
 
     private void requireHuawei(Long user, Long deviceId) {
@@ -148,7 +150,7 @@ public class HuaweiService {
     }
 
     /** 按同步范围拉取运动记录（默认最近 90 天，全部=近 3 年，最新 N 条按开始时间截断；10 天窗口）
-     *  去重入库；软删除恢复；失效自动续期重试一次。 */
+     *  去重入库；删除为彻底删除，重新同步按新记录入库；失效自动续期重试一次。 */
     public Map<String, Object> sync(Long user, Long deviceId, com.running.studio.integration.SyncScope scopeInput) {
         var scope = com.running.studio.integration.SyncScope.normalized(scopeInput);
         requireHuawei(user, deviceId);
@@ -191,7 +193,7 @@ public class HuaweiService {
             }
             log.setStatus("SUCCEEDED"); log.setEndedAt(DeviceService.now());
             log.setTotalCount(sessions.size()); log.setSuccessCount(created + existing); log.setFailureCount(0);
-            log.setErrorMessage("华为同步完成（" + scope.label() + "）：拉取 " + sessions.size() + " 条，新增/恢复 " + created
+            log.setErrorMessage("华为同步完成（" + scope.label() + "）：拉取 " + sessions.size() + " 条，新增 " + created
                 + " 条，已存在更新 " + existing + " 条，含心率 " + withHr + " 条，分圈/采样已按分钟分段补齐；"
                 + "华为云端不提供GPS轨迹"
                 + (fetched.warning() == null ? "" : "；" + fetched.warning()));
@@ -236,20 +238,8 @@ public class HuaweiService {
         BigDecimal calories = s.kcal() > 0 ? BigDecimal.valueOf(Math.round(s.kcal() * 10) / 10.0) : null;
         var prior = activities.selectOne(new QueryWrapper<RunningActivity>()
             .eq("user_id", user).eq("provider_code", PROVIDER).eq("external_activity_id", externalId));
-        if (prior != null && Boolean.TRUE.equals(prior.getDeleted())) {
-            activities.update(null, new UpdateWrapper<RunningActivity>()
-                .eq("id", prior.getId()).eq("user_id", user)
-                .set("deleted", false).set("deleted_at", null).set("device_config_id", deviceId)
-                .set("external_sport_type", s.sportType()).set("sport_type", sportType).set("activity_name", name)
-                .set("distance_m", distance).set("duration_s", duration)
-                .set("average_heart_rate", s.avgHr()).set("max_heart_rate", s.maxHr())
-                .set("average_cadence", s.cadence())
-                .set("total_ascent", s.totalAscentM() == null ? null : BigDecimal.valueOf(s.totalAscentM()))
-                .set("calories", calories)
-                .setSql("version=version+1").set("updated_at", DeviceService.now()));
-            detail.save(user, prior.getId(), s);
-            return 1;
-        }
+        // 旧版软删除残留行先彻底删除，再按新记录入库
+        if (prior != null && Boolean.TRUE.equals(prior.getDeleted())) { hardDelete.delete(user, prior.getId()); prior = null; }
         if (prior != null) {
             // 已存在也更新指标并补齐详情/采样/分圈（旧记录心率为空靠重同步修复）
             activities.update(null, new UpdateWrapper<RunningActivity>()

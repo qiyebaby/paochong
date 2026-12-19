@@ -5,6 +5,7 @@ import com.running.studio.activity.entity.RunningActivity;
 import com.running.studio.activity.mapper.RunningActivityMapper;
 import com.running.studio.activity.route.ActivityRouteService;
 import com.running.studio.activity.route.FitRouteParser;
+import com.running.studio.activity.service.ActivityHardDelete;
 import com.running.studio.common.ApiException;
 import com.running.studio.device.service.DeviceService;
 import java.io.ByteArrayInputStream;
@@ -50,11 +51,12 @@ public class FitImportService {
 
     private final RunningActivityMapper activities;
     private final ActivityRouteService routes;
+    private final ActivityHardDelete hardDelete;
     private final FitRouteParser parser = new FitRouteParser();
     private final Map<String, Staged> staging = new ConcurrentHashMap<>();
 
-    public FitImportService(RunningActivityMapper activities, ActivityRouteService routes) {
-        this.activities = activities; this.routes = routes;
+    public FitImportService(RunningActivityMapper activities, ActivityRouteService routes, ActivityHardDelete hardDelete) {
+        this.activities = activities; this.routes = routes; this.hardDelete = hardDelete;
     }
 
     public Preview preview(Long user, List<NamedBytes> uploads) {
@@ -78,7 +80,6 @@ public class FitImportService {
                 var prior = byFingerprint(user, fingerprint);
                 if (!batchFingerprints.add(fingerprint)) { duplicate = true; reason = "与本次导入中的另一条记录重复"; }
                 else if (prior != null && !Boolean.TRUE.equals(prior.getDeleted())) { duplicate = true; reason = "此前已导入过同一条记录"; }
-                else if (prior != null) { reason = "此前已删除，导入将恢复原记录"; }
                 else if (exists(user, route.startedAt(), distance, duration)) { duplicate = true; reason = "已有相同开始时间、距离与时长的记录"; }
                 var item = new PreviewItem(index, file.name(), true, null, route.startedAt(), distance, duration,
                     device(route), sportType(route), duplicate, reason);
@@ -113,16 +114,9 @@ public class FitImportService {
                 var prior = byFingerprint(user, fingerprint);
                 if (prior != null && !Boolean.TRUE.equals(prior.getDeleted())) { skipped++; continue; }
                 if (prior == null && exists(user, item.route().startedAt(), item.preview().distanceM(), item.preview().durationS())) { skipped++; continue; }
-                Long id;
-                if (prior != null) {
-                    // Previously imported then soft-deleted: restore the same row
-                    // (unique key still holds it) instead of inserting a colliding row.
-                    restore(user, prior.getId(), item);
-                    id = prior.getId();
-                    messages.add(item.fileName() + "：已恢复此前删除的记录");
-                } else {
-                    id = insert(user, item);
-                }
+                // 旧版软删除残留行先彻底删除，再按新记录导入
+                if (prior != null) hardDelete.delete(user, prior.getId());
+                Long id = insert(user, item);
                 routes.persistFit(user, id, item.bytes());
                 imported++; ids.add(id.toString());
             } catch (org.springframework.dao.DuplicateKeyException e) {
@@ -193,31 +187,12 @@ public class FitImportService {
     }
 
     private RunningActivity byFingerprint(Long user, String fingerprint) {
-        // Includes soft-deleted rows: the unique key (user, provider, external id)
-        // still covers them, so they must be seen to avoid insert collisions.
+        // 含旧版软删除残留行：唯一键仍覆盖，确认导入时先彻底删除再按新记录导入。
         return activities.selectOne(new QueryWrapper<RunningActivity>()
             .eq("user_id", user).eq("provider_code", "FIT_FILE")
             .eq("external_activity_id", fingerprint));
     }
 
-    private void restore(Long user, Long id, StagedItem item) {
-        var route = item.route(); var summary = route.summary();
-        activities.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<RunningActivity>()
-            .eq("id", id).eq("user_id", user)
-            .set("deleted", false).set("deleted_at", null)
-            .set("sport_type", item.preview().sportType()).set("activity_name", name(item))
-            .set("distance_m", BigDecimal.valueOf(item.preview().distanceM()).setScale(3, RoundingMode.HALF_UP))
-            .set("duration_s", item.preview().durationS())
-            .set("moving_duration_s", intValue(summary.get("movingDurationS")))
-            .set("average_heart_rate", firstInt(summary.get("averageHeartRate"), averageHr(route)))
-            .set("max_heart_rate", firstInt(summary.get("maxHeartRate"), maxHr(route)))
-            .set("average_cadence", firstInt(summary.get("averageCadence"), averageCadence(route)))
-            .set("total_ascent", decimal(summary.get("totalAscent")))
-            .set("calories", decimal(summary.get("calories")))
-            .set("route_status", route.pointCount() > 0 ? "AVAILABLE" : "NOT_FETCHED")
-            .set("notes", "FIT 导入 · " + item.fileName())
-            .setSql("version=version+1").set("updated_at", DeviceService.now()));
-    }
 
     static String fingerprint(Instant start, double distance, int duration) {
         try {
