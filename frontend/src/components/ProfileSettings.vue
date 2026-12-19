@@ -19,7 +19,6 @@ function changed(field:string){dirty.value=true;edited.add(field);}
 async function chooseAvatar(event:Event){const file=(event.target as HTMLInputElement).files?.[0];if(!file)return;if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>3*1024*1024){error.value='请选择3MB以内的PNG、JPEG或WebP图片';return;}uploading.value=true;error.value='';const url=URL.createObjectURL(file);try{const image=new Image();image.src=url;await image.decode();const canvas=document.createElement('canvas');canvas.width=256;canvas.height=256;const context=canvas.getContext('2d');if(!context)throw new Error('当前浏览器无法处理图片');const side=Math.min(image.width,image.height);context.fillStyle='#ffffff';context.fillRect(0,0,256,256);context.drawImage(image,(image.width-side)/2,(image.height-side)/2,side,side,0,0,256,256);form.avatar=canvas.toDataURL('image/jpeg',.88);changed('avatar');}catch{error.value='图片无法读取，请重新选择';}finally{URL.revokeObjectURL(url);uploading.value=false;if(picker.value)picker.value.value='';}}
 const runner=ref<MyRunner>();
 onMounted(async()=>{try{runner.value=await clubApi.me();}catch{/* 无跑团权限时不展示跑友信息 */}});
-function runnerKm(meters:number){return (meters/1000).toFixed(1);}
 async function copyRunnerCode(){
  if(!runner.value)return;
  try{await navigator.clipboard.writeText(runner.value.runnerCode);}
@@ -37,19 +36,14 @@ async function save(){if(saving.value||uploading.value)return;saving.value=true;
  <Modal :open="true" :title="prompt?'完善个人信息':'个人信息设置'" :width="560" :footer="null" :mask-closable="!saving" :closable="!saving" @cancel="emit('close')">
   <div class="profile-settings">
    <p class="profile-intro">让跑虫更了解你。已授权设备中的资料会自动补齐，手动修改会优先保留。</p>
-   <section v-if="runner" class="runner-info">
-    <div class="runner-code"><span>跑友编码</span><strong>{{runner.runnerCode}}</strong>
-     <Button size="small" @click="copyRunnerCode">复制编码</Button></div>
-    <div class="runner-stats">
-     <span>近30天 <strong>{{runnerKm(runner.last30DistanceM)}} km</strong></span>
-     <span>累计跑量 <strong>{{runnerKm(runner.totalDistanceM)}} km</strong></span>
-     <span>加入 / 创建跑团 <strong>{{runner.joinedClubCount}} / {{runner.createdClubCount}}</strong></span>
-    </div>
-   </section>
    <Alert v-if="prompt&&missing" type="info" show-icon :message="'还可以完善：'+missing+'。今天最多提醒一次，也可以稍后填写。'"/>
    <Form :model="form" layout="vertical" @finish="save">
     <div class="profile-avatar-editor"><img :src="avatar" alt="个人头像" referrerpolicy="no-referrer" @error="avatarFailed=true"/><div><strong>我的头像</strong><p>支持PNG、JPEG、WebP，最大3MB</p><div class="profile-avatar-actions"><Button :loading="uploading" :disabled="saving" @click="picker?.click()">更换头像</Button><Button :disabled="saving" @click="form.avatar=null;changed('avatar')">使用跑虫头像</Button></div></div><input ref="picker" type="file" accept="image/png,image/jpeg,image/webp" hidden @change="chooseAvatar"/></div>
-    <Form.Item label="昵称"><Input v-model:value="form.nickname" :maxlength="100" placeholder="跑虫" @update:value="changed('nickname')"/><small v-if="profile.sources.nickname==='COROS'" class="profile-source">已从高驰补齐</small></Form.Item>
+    <Form.Item label="昵称"><Input v-model:value="form.nickname" :maxlength="100" placeholder="跑虫" @update:value="changed('nickname')"/><small v-if="profile.sources.nickname==='COROS'" class="profile-source">已从高驰补齐</small>
+    <div v-if="runner" class="runner-info">
+     <span class="runner-code"><i>跑友编码</i><strong>{{runner.runnerCode}}</strong>
+      <button type="button" class="runner-copy" title="复制编码" aria-label="复制跑友编码" @click="copyRunnerCode"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></span>
+    </div></Form.Item>
     <div class="profile-form-grid"><Form.Item label="年龄"><InputNumber :value="form.age??undefined" :min="1" :max="120" :precision="0" placeholder="请输入年龄" addon-after="岁" @update:value="value=>{form.age=typeof value==='number'?value:null;changed('age')}"/><small v-if="profile.sources.age==='COROS'" class="profile-source">已从高驰资料补齐</small></Form.Item><Form.Item label="体重"><InputNumber :value="form.weightKg??undefined" :min="20" :max="500" :precision="2" placeholder="请输入体重" addon-after="kg" @update:value="value=>{form.weightKg=typeof value==='number'?value:null;changed('weightKg')}"/><small v-if="profile.sources.weightKg==='COROS'" class="profile-source">已从高驰补齐</small></Form.Item></div>
     <div class="profile-form-grid"><Form.Item label="最大心率"><InputNumber :value="form.maxHeartRate??undefined" :min="120" :max="230" :precision="0" placeholder="如 170" addon-after="bpm" @update:value="value=>{form.maxHeartRate=typeof value==='number'?value:null;changed('maxHeartRate')}"/><small class="profile-source">用于跑步分区，高驰资料未提供此项，请手动填写</small></Form.Item><Form.Item label="静息心率"><InputNumber :value="form.restingHeartRate??undefined" :min="30" :max="120" :precision="0" placeholder="如 60" addon-after="bpm" @update:value="value=>{form.restingHeartRate=typeof value==='number'?value:null;changed('restingHeartRate')}"/></Form.Item></div>
     <Form.Item label="个性签名"><Input v-model:value="form.signature" :maxlength="200" show-count placeholder="例如：保持热爱，跑好每一步。" @update:value="changed('signature')"/></Form.Item>
@@ -59,10 +53,12 @@ async function save(){if(saving.value||uploading.value)return;saving.value=true;
  </Modal>
 </template>
 <style scoped>
-.profile-settings{display:flex;flex-direction:column;gap:14px;color:var(--text)}.profile-intro{margin:0;color:var(--muted);font-size:13px;line-height:1.8}.profile-avatar-editor{display:flex;align-items:center;gap:18px;padding:18px 0 22px}.profile-avatar-editor>img{width:78px;height:78px;border-radius:50%;object-fit:cover;background:white;border:1px solid var(--border)}.profile-avatar-editor strong{font-size:14px}.profile-avatar-editor p{font-size:12px;color:var(--muted);margin:5px 0 10px}.profile-avatar-actions{display:flex;flex-wrap:wrap;gap:8px}.profile-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.profile-form-grid :deep(.ant-input-number-group-wrapper){width:100%}.profile-source{display:block;margin-top:5px;color:var(--muted);font-size:12px}.profile-footer{display:flex;justify-content:flex-end;gap:10px;padding-top:6px}.runner-info{border:1px solid var(--border);border-radius:10px;padding:14px 16px;background:var(--soft,var(--surface))}
-.runner-code{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.runner-code span{font-size:12px;color:var(--muted)}
-.runner-code strong{font-size:16px;letter-spacing:1px;font-family:Consolas,monospace}
-.runner-stats{display:flex;gap:20px;flex-wrap:wrap;margin-top:10px}
-.runner-stats span{font-size:12px;color:var(--muted)}.runner-stats strong{font-size:13px;color:var(--text);margin-left:4px}
+.profile-settings{display:flex;flex-direction:column;gap:14px;color:var(--text)}.profile-intro{margin:0;color:var(--muted);font-size:13px;line-height:1.8}.profile-avatar-editor{display:flex;align-items:center;gap:18px;padding:18px 0 22px}.profile-avatar-editor>img{width:78px;height:78px;border-radius:50%;object-fit:cover;background:white;border:1px solid var(--border)}.profile-avatar-editor strong{font-size:14px}.profile-avatar-editor p{font-size:12px;color:var(--muted);margin:5px 0 10px}.profile-avatar-actions{display:flex;flex-wrap:wrap;gap:8px}.profile-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.profile-form-grid :deep(.ant-input-number-group-wrapper){width:100%}.profile-source{display:block;margin-top:5px;color:var(--muted);font-size:12px}.profile-footer{display:flex;justify-content:flex-end;gap:10px;padding-top:6px}.runner-info{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin-top:8px}
+.runner-code{display:inline-flex;align-items:center;gap:6px;padding:2px 3px 2px 9px;border:1px solid var(--border);border-radius:999px;background:var(--green-soft);white-space:nowrap}
+.runner-code i{font-style:normal;font-size:11px;color:var(--muted)}
+.runner-code strong{font-size:13px;letter-spacing:.6px;font-family:Consolas,monospace;color:var(--green)}
+.runner-copy{display:grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--muted);cursor:pointer}
+.runner-copy:hover{background:var(--green-soft);color:var(--green)}
+.runner-copy svg{width:13px;height:13px}
 @media(max-width:520px){.profile-avatar-editor{gap:12px}.profile-avatar-editor>img{width:64px;height:64px}.profile-form-grid{grid-template-columns:1fr;gap:0}}
 </style>
