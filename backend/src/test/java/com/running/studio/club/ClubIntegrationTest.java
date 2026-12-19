@@ -32,7 +32,7 @@ import org.springframework.test.web.servlet.MockMvc;
 class ClubIntegrationTest {
     static final Path DIRECTORY=TestDatabase.directory();
     @DynamicPropertySource static void properties(DynamicPropertyRegistry values){values.add("studio.data-directory",()->DIRECTORY.toString().replace('\\','/'));values.add("spring.datasource.password",()->"isolated-club-tests");}
-    @Autowired JdbcTemplate jdbc;@Autowired ObjectMapper json;@Autowired ClubService club;@Autowired LocalAccountService accounts;@Autowired MockMvc mvc;@Autowired PasswordEncoder passwords;
+    @Autowired JdbcTemplate jdbc;@Autowired ObjectMapper json;@Autowired ClubService club;@Autowired ClubManagementService clubs;@Autowired LocalAccountService accounts;@Autowired MockMvc mvc;@Autowired PasswordEncoder passwords;
 
     @BeforeEach void clean(){
         for(String table:List.of("running_club_operation_log","running_club_invitation","running_club_application","running_club_member","running_club","running_data_sharing","running_activity","user_profile"))
@@ -41,6 +41,7 @@ class ClubIntegrationTest {
         jdbc.update("UPDATE sys_user SET nickname='跑虫',password_hash=?,enabled=TRUE,role='USER',permissions_custom=FALSE WHERE id=1",passwords.encode("club-password"));
         jdbc.update("UPDATE sys_user SET nickname='晨跑者',password_hash=?,enabled=TRUE,role='USER',permissions_custom=FALSE WHERE id=2",passwords.encode("club-password"));
         jdbc.update("DELETE FROM sys_user_permission WHERE user_id IN (1,2)");
+        jdbc.update("DELETE FROM sys_setting WHERE setting_key LIKE 'club.create.%'");
     }
 
     @Test void runnerCodeIsGeneratedOnceUniqueAndStable(){
@@ -101,6 +102,60 @@ class ClubIntegrationTest {
         assertTrue(updated.shareGps());
         assertTrue(club.sharing(1L).shareDetail());
         assertFalse(club.sharing(2L).shareGps());
+    }
+
+    ClubManagementService.ClubInput input(String name){
+        return new ClubManagementService.ClubInput(name,null,"一起晨跑","上海 · 浦东","GENERAL","APPROVAL","周二集合");
+    }
+
+    @Test void eligibilityUsesConfigurableThresholdAndMaxOwned(){
+        Instant now=Instant.now();
+        insertActivity(201,1,"OUTDOOR_RUN",now.minusSeconds(86400),60000);
+        var blocked=clubs.eligibility(1L);
+        assertFalse(blocked.eligible());
+        assertTrue(blocked.reason().contains("100"),blocked.reason());
+        assertThrows(com.running.studio.common.ApiException.class,()->clubs.create(1L,input("清晨跑团")));
+        // 后台把门槛改到 50km 后立即生效（不写死）。
+        jdbc.update("INSERT INTO sys_setting(id,setting_key,setting_value) SELECT COALESCE(MAX(id),0)+1,'club.create.min-distance-km','50' FROM sys_setting");
+        assertTrue(clubs.eligibility(1L).eligible());
+        var created=clubs.create(1L,input("清晨跑团"));
+        assertTrue(created.clubCode().matches("CLUB-[0-9A-F]{8}"),created.clubCode());
+        assertEquals("OWNER",created.myRole());
+        assertEquals(1,created.memberCount());
+        // 每人最多建 1 个：第二个被拦，原因明确。
+        var second=clubs.eligibility(1L);
+        assertFalse(second.eligible());
+        assertTrue(second.reason().contains("最多创建 1 个"),second.reason());
+        assertThrows(com.running.studio.common.ApiException.class,()->clubs.create(1L,input("第二个跑团")));
+    }
+
+    @Test void browseMineDetailAndOwnerOnlyUpdate(){
+        Instant now=Instant.now();
+        insertActivity(301,1,"OUTDOOR_RUN",now.minusSeconds(3600),120000);
+        insertActivity(302,2,"OUTDOOR_RUN",now.minusSeconds(3600),8000);
+        var created=clubs.create(1L,input("清晨跑团"));
+        long clubId=Long.parseLong(created.id());
+        // 广场：搜索、地区筛选、规模筛选、分页与统计。
+        var page=clubs.browse(2L,"清晨","ALL",null,null,1,12);
+        assertEquals(1,page.total());
+        assertEquals("跑虫",page.records().get(0).ownerNickname());
+        assertEquals(0,new BigDecimal("120000").compareTo(page.records().get(0).monthDistanceM()));
+        assertEquals(1,clubs.browse(2L,null,"HOT","上海 · 浦东","SMALL",1,12).total());
+        assertEquals(0,clubs.browse(2L,null,"ALL","北京",null,1,12).total());
+        assertEquals(List.of("上海 · 浦东"),clubs.regions(2L));
+        // 我的跑团与详情。
+        assertEquals(1,clubs.mine(1L).created().size());
+        assertTrue(clubs.mine(1L).joined().isEmpty());
+        assertTrue(clubs.mine(2L).created().isEmpty());
+        var detail=clubs.detail(2L,clubId);
+        assertEquals("NONE",detail.joinStatus());
+        assertEquals(1,detail.monthActiveMembers());
+        // 非团长不能改资料；团长可以。
+        assertThrows(com.running.studio.common.ApiException.class,()->clubs.update(2L,clubId,input("被改名")));
+        var updated=clubs.update(1L,clubId,new ClubManagementService.ClubInput("清晨跑团·升级",null,"新简介","上海 · 徐汇","CITY","PUBLIC","新公告"));
+        assertEquals("清晨跑团·升级",updated.name());
+        assertEquals("PUBLIC",clubs.detail(2L,clubId).joinType());
+        assertThrows(com.running.studio.common.ApiException.class,()->clubs.detail(2L,999999L));
     }
 
     MockHttpSession login(String name)throws Exception{

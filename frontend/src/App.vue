@@ -51,7 +51,9 @@ onMounted(()=>{window.addEventListener('studio-session-expired',sessionExpired);
     <RouterLink v-if="!isAdmin&&auth.can('fit:import')" to="/fit-import" class="nav-link"><StudioIcon name="file" />手动导入</RouterLink>
     <RouterLink v-if="!isAdmin&&auth.can('device:manage')" to="/devices" class="nav-link"><StudioIcon name="server" />设备管理</RouterLink>
     <div v-if="!isAdmin&&auth.can('club:access')" class="nav-section">跑团中心</div>
-    <RouterLink v-if="!isAdmin&&auth.can('club:access')" to="/club" class="nav-link"><StudioIcon name="users" />我的跑友</RouterLink>
+    <RouterLink v-if="!isAdmin&&auth.can('club:access')" to="/club/plaza" class="nav-link"><StudioIcon name="users" />跑团广场</RouterLink>
+    <RouterLink v-if="!isAdmin&&auth.can('club:access')" to="/club/mine" class="nav-link"><StudioIcon name="trophy" />我的跑团</RouterLink>
+    <RouterLink v-if="!isAdmin&&auth.can('club:access')" to="/club/my-runner" class="nav-link"><StudioIcon name="users" />我的跑友</RouterLink>
     <div class="sidebar-note runner-note"><StudioIcon name="run" /><p>{{isAdmin?'让每一位跑者安心出发':'小小跑虫，坚持向前。'}}</p></div>
    </aside>
    <div class="workspace">

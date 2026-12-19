@@ -61,7 +61,7 @@ function stop(){active=false;++request;}
 onMounted(start);onActivated(start);onBeforeUnmount(stop);
 </script>
 <template>
- <div class="page-heading"><div><div class="overline">RUNNING CLUB</div><h1>跑团中心</h1><p>我的跑友身份卡与数据共享设置；跑团广场、我的跑团、排行榜将在后续批次开放。</p></div></div>
+ <div class="page-heading"><div><div class="overline">RUNNING CLUB</div><h1>我的跑友</h1><p>我的跑友身份卡、跑友搜索与数据共享设置。</p></div></div>
  <Spin :spinning="loading">
   <template v-if="me">
    <section class="identity-card">
