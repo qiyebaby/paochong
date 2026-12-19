@@ -25,12 +25,13 @@ export interface ClubEligibility {
 }
 export interface ClubCard {
   id:string;clubCode:string;name:string;logo:string|null;description:string|null;region:string|null;
-  clubType:string;joinType:string;announcement:string|null;ownerNickname:string;memberCount:number;
-  weekDistanceM:number;monthDistanceM:number;totalDistanceM:number;monthAverageDistanceM:number;
+  clubType:string;joinType:string;announcement:string|null;ownerNickname:string;ownerAvatar:string|null;memberCount:number;
+  weekDistanceM:number;monthDistanceM:number;last30DistanceM:number;totalDistanceM:number;monthAverageDistanceM:number;
   monthActiveMembers:number;myRole:string|null;joinStatus:string;joinedAt:string|null;createdAt:string;
 }
 export interface ClubPage {records:ClubCard[];total:number;page:number;pageSize:number;}
 export interface MyClubs {created:ClubCard[];joined:ClubCard[];}
+export interface PlazaStats {clubCount:number;memberCount:number;}
 export interface ClubInput {
   name:string;logo:string|null;description:string|null;region:string|null;
   clubType:string;joinType:string;announcement:string|null;
@@ -44,6 +45,7 @@ export const clubManageApi={
   mine:()=>get<MyClubs>('/club/clubs/mine'),
   detail:(id:string)=>get<ClubCard>('/club/clubs/'+encodeURIComponent(id)),
   regions:()=>get<string[]>('/club/regions'),
+  plazaStats:()=>get<PlazaStats>('/club/plaza-stats'),
   create:(input:ClubInput)=>send<ClubCard>('POST','/club/clubs',input),
   update:(id:string,input:ClubInput)=>send<ClubCard>('PUT','/club/clubs/'+encodeURIComponent(id),input),
 };
