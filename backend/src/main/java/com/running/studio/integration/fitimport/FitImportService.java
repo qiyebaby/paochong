@@ -79,24 +79,29 @@ public class FitImportService {
             try {
                 if (file.bytes().length > MAX_FILE_BYTES) throw new IllegalArgumentException("文件超过 25MB 上限");
                 if (format == null) throw new IllegalArgumentException("不支持的文件格式（仅支持 .fit/.tcx/.gpx）");
-                var route = switch (format) {
-                    case "TCX" -> xmlParser.parseTcx(file.bytes());
-                    case "GPX" -> xmlParser.parseGpx(file.bytes());
-                    default -> parser.parse(file.bytes());
+                List<FitRouteParser.Route> routes = switch (format) {
+                    case "TCX" -> xmlParser.parseTcxActivities(file.bytes());
+                    case "GPX" -> List.of(xmlParser.parseGpx(file.bytes()));
+                    default -> List.of(parser.parse(file.bytes()));
                 };
-                if (route.startedAt() == null) throw new IllegalArgumentException(format + " 缺少开始时间");
-                Double distance = distance(route);
-                Integer duration = duration(route);
-                if (distance == null || duration == null) throw new IllegalArgumentException(format + " 缺少距离或时长");
-                String fingerprint = fingerprint(route.startedAt(), distance, duration);
-                boolean duplicate = false; String reason = null;
-                var prior = byFingerprint(user, fingerprint);
-                if (!batchFingerprints.add(fingerprint)) { duplicate = true; reason = "与本次导入中的另一条记录重复"; }
-                else if (prior != null && !Boolean.TRUE.equals(prior.getDeleted())) { duplicate = true; reason = "此前已导入过同一条记录"; }
-                else if (exists(user, route.startedAt(), distance, duration)) { duplicate = true; reason = "已有相同开始时间、距离与时长的记录"; }
-                var item = new PreviewItem(index, file.name(), format, true, null, route.startedAt(), distance, duration,
-                    device(route, format), sportType(route), duplicate, reason);
-                items.add(new StagedItem(file.name(), format, file.bytes(), route, item));
+                for (int part = 0; part < routes.size(); part++) {
+                    var route = routes.get(part);
+                    if (part > 0) index++;
+                    if (route.startedAt() == null) throw new IllegalArgumentException(format + " 缺少开始时间");
+                    Double distance = distance(route);
+                    Integer duration = duration(route);
+                    if (distance == null || duration == null) throw new IllegalArgumentException(format + " 缺少距离或时长");
+                    String fingerprint = fingerprint(route.startedAt(), distance, duration);
+                    boolean duplicate = false; String reason = null;
+                    var prior = byFingerprint(user, fingerprint);
+                    if (!batchFingerprints.add(fingerprint)) { duplicate = true; reason = "与本次导入中的另一条记录重复"; }
+                    else if (prior != null && !Boolean.TRUE.equals(prior.getDeleted())) { duplicate = true; reason = "此前已导入过同一条记录"; }
+                    else if (exists(user, route.startedAt(), distance, duration)) { duplicate = true; reason = "已有相同开始时间、距离与时长的记录"; }
+                    String displayName = displayName(file.name(), route, routes.size() > 1 ? part + 1 : 0);
+                    var item = new PreviewItem(index, displayName, format, true, null, route.startedAt(), distance, duration,
+                        device(route, format), sportType(route), duplicate, reason);
+                    items.add(new StagedItem(displayName, format, file.bytes(), route, item));
+                }
             } catch (Exception e) {
                 var item = new PreviewItem(index, file.name(), format == null ? "未知" : format, false, clean(e), null, null, null, null, null, false, null);
                 items.add(new StagedItem(file.name(), format, null, null, item));
@@ -209,7 +214,8 @@ public class FitImportService {
         row.setMovingDurationS(intValue(summary.get("movingDurationS")));
         row.setAverageHeartRate(firstInt(summary.get("averageHeartRate"), averageHr(route)));
         row.setMaxHeartRate(firstInt(summary.get("maxHeartRate"), maxHr(route)));
-        row.setAverageCadence(firstInt(summary.get("averageCadence"), averageCadence(route)));
+        Integer cadence = firstInt(summary.get("averageCadence"), averageCadence(route));
+        row.setAverageCadence(cadence == null ? null : cadence < 120 ? cadence * 2 : cadence);
         row.setTotalAscent(decimal(summary.get("totalAscent")));
         row.setCalories(decimal(summary.get("calories")));
         row.setRouteStatus(route.pointCount() > 0 ? "AVAILABLE" : "NOT_FETCHED");
@@ -222,8 +228,24 @@ public class FitImportService {
 
     private String name(StagedItem item) {
         String base = item.fileName() == null ? "" : item.fileName().replaceAll("(?i)\\.[A-Za-z0-9]{1,8}$", "").trim();
-        if (base.isBlank() || base.length() > 60) base = "手动导入记录";
+        if (base.isBlank() || base.length() > 60 || isGenericName(base)) base = "手动导入记录";
         return base;
+    }
+
+    /** Remote links often end in /raw or /download; never name a run that. */
+    static boolean isGenericName(String base) {
+        return Set.of("raw", "download", "file", "remote", "activity", "export", "data", "index")
+                .contains(base.toLowerCase(Locale.ROOT));
+    }
+
+    private String displayName(String fileName, FitRouteParser.Route route, int part) {
+        String base = fileName == null ? "" : fileName.replaceAll("(?i)\\.[A-Za-z0-9]{1,8}$", "").trim();
+        if (base.isBlank() || isGenericName(base)) {
+            String date = route.startedAt() == null ? "" : java.time.LocalDateTime.ofInstant(route.startedAt(), java.time.ZoneId.of("Asia/Shanghai"))
+                    .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+            base = "户外跑 " + date;
+        }
+        return part > 0 ? base + "（" + part + "）" : fileName;
     }
 
     private boolean exists(Long user, Instant start, Double distance, Integer duration) {

@@ -41,6 +41,25 @@ class XmlRouteParserTest {
         assertEquals(250, route.samples().get(0).powerW());
     }
 
+    @Test void splitsMultiActivityTcxIntoSeparateRoutes() {
+        String activity = "<Activity Sport=\"Running\"><Lap StartTime=\"%s\">"
+            + "<TotalTimeSeconds>600</TotalTimeSeconds><DistanceMeters>2000</DistanceMeters><Track>"
+            + "<Trackpoint><Time>%s</Time><Position><LatitudeDegrees>31.23</LatitudeDegrees>"
+            + "<LongitudeDegrees>121.47</LongitudeDegrees></Position><DistanceMeters>0</DistanceMeters></Trackpoint>"
+            + "<Trackpoint><Time>%s</Time><Position><LatitudeDegrees>31.24</LatitudeDegrees>"
+            + "<LongitudeDegrees>121.48</LongitudeDegrees></Position><DistanceMeters>2000</DistanceMeters></Trackpoint>"
+            + "</Track></Lap></Activity>";
+        String tcx = "<TrainingCenterDatabase><Activities>"
+            + activity.formatted("2026-12-10T00:00:00Z", "2026-12-10T00:00:00Z", "2026-12-10T00:10:00Z")
+            + activity.formatted("2026-12-11T00:00:00Z", "2026-12-11T00:00:00Z", "2026-12-11T00:10:00Z")
+            + "</Activities></TrainingCenterDatabase>";
+        var routes = parser.parseTcxActivities(tcx.getBytes(StandardCharsets.UTF_8));
+        assertEquals(2, routes.size());
+        assertEquals(2000.0, routes.get(0).summary().get("distanceM"));
+        assertEquals(2000.0, routes.get(1).summary().get("distanceM"));
+        assertNotEquals(routes.get(0).startedAt(), routes.get(1).startedAt());
+    }
+
     @Test void parsesGpxWithExtensionHeartRateAndKilometreLaps() {
         StringBuilder points = new StringBuilder();
         for (int i = 0; i <= 20; i++) {

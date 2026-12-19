@@ -29,6 +29,7 @@ const permissionScope=computed(()=>auth.status?.user?.permissions?.join('|')??''
 const clubPending=ref(0);
 async function refreshClubPending(){if(!auth.can('club:access')||auth.status?.user?.role==='ADMIN'){clubPending.value=0;return;}try{const {clubMemberApi}=await import('./api/club');clubPending.value=(await clubMemberApi.notifications()).pendingCount;}catch{clubPending.value=0;}}
 watch(()=>route.path,()=>{void refreshClubPending();},{immediate:true});
+let clubPendingTimer:ReturnType<typeof setInterval>|undefined;
 function registerCurrentTab(){if(auth.status?.authenticated&&route.meta.requiresAuth&&canVisit(auth.status,route.path))tabs.open(route.path,String(route.meta.title??'页面'));}
 watch(()=>[accountScope.value,home.value,permissionScope.value],()=>{if(auth.status?.authenticated){tabs.configure(accountScope.value,home.value,path=>canVisit(auth.status,path));registerCurrentTab();}},{immediate:true});
 watch(()=>route.path,registerCurrentTab,{immediate:true});
@@ -40,7 +41,7 @@ function sessionExpired() {
  if (destination !== '/login') void router.replace({path:'/login',query:{redirect:destination}});
 }
 let reconciling=false;async function reconcile(){if(reconciling||!auth.status?.authenticated)return;reconciling=true;try{const status=await auth.refresh();if(!status?.authenticated){tabs.reset();await router.replace('/login');}else if(!canVisit(status,route.path))await router.replace(accountHome(status));}finally{reconciling=false;}}
-onMounted(()=>{window.addEventListener('studio-session-expired',sessionExpired);window.addEventListener('studio-permissions-changed',reconcile);window.addEventListener('focus',reconcile);});onBeforeUnmount(()=>{window.removeEventListener('studio-session-expired',sessionExpired);window.removeEventListener('studio-permissions-changed',reconcile);window.removeEventListener('focus',reconcile);});
+onMounted(()=>{window.addEventListener('studio-session-expired',sessionExpired);window.addEventListener('studio-permissions-changed',reconcile);window.addEventListener('focus',reconcile);window.addEventListener('focus',refreshClubPending);window.addEventListener('club-notifications-changed',refreshClubPending);clubPendingTimer=setInterval(()=>{if(document.visibilityState==='visible')void refreshClubPending();},20000);});onBeforeUnmount(()=>{window.removeEventListener('studio-session-expired',sessionExpired);window.removeEventListener('studio-permissions-changed',reconcile);window.removeEventListener('focus',reconcile);window.removeEventListener('focus',refreshClubPending);window.removeEventListener('club-notifications-changed',refreshClubPending);if(clubPendingTimer)clearInterval(clubPendingTimer);});
 </script>
 <template>
  <ConfigProvider :theme="antConfig" :locale="zhCN">

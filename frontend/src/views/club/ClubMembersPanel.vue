@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,onMounted,ref,watch} from 'vue';
+import {computed,onActivated,onMounted,ref,watch} from 'vue';
 import {Empty,Input,Modal,Spin,message} from 'ant-design-vue';
 import {clubApi,clubMemberApi,operationLabels,roleLabels,type ClubApplication,type ClubMember,type ClubOperationLog,type RunnerSearchResult} from '../../api/club';
 import {errorMessage} from '../../api/client';
@@ -26,7 +26,7 @@ async function load(){
 }
 async function run(key:string,action:()=>Promise<{message:string}>){
  acting.value=key;
- try{const result=await action();message.success(result.message);await load();emit('changed');}
+ try{const result=await action();message.success(result.message);window.dispatchEvent(new Event('club-notifications-changed'));window.dispatchEvent(new Event('club-notifications-changed'));await load();emit('changed');}
  catch(cause){message.error(errorMessage(cause));}
  finally{acting.value='';}
 }
@@ -50,7 +50,7 @@ async function invite(){
  inviteCode.value='';invitePreview.value=null;
 }
 watch(()=>props.mode,load);
-onMounted(load);
+onMounted(load);onActivated(load);watch(()=>props.clubId,load);
 defineExpose({load});
 </script>
 <template>

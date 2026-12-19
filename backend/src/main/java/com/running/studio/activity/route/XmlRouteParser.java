@@ -24,17 +24,28 @@ public final class XmlRouteParser {
                             Double distanceM, Integer heartRate, Integer cadence, Integer powerW, Double speedMps) {}
 
     public FitRouteParser.Route parseTcx(byte[] bytes) {
+        return parseTcxActivities(bytes).get(0);
+    }
+
+    /** Multi-activity TCX files must become separate records, never one merged run. */
+    public List<FitRouteParser.Route> parseTcxActivities(byte[] bytes) {
         Document doc = document(bytes, "TCX");
         List<Element> activities = descendants(doc.getDocumentElement(), "Activity");
         if (activities.isEmpty()) throw invalid("TCX", "缺少 Activity 节点");
-        String sport = activities.get(0).getAttribute("Sport");
         String creator = doc.getDocumentElement().getAttribute("creator");
+        List<FitRouteParser.Route> routes = new ArrayList<>();
+        for (Element activity : activities) routes.add(parseTcxActivity(activity, creator));
+        return routes;
+    }
+
+    private FitRouteParser.Route parseTcxActivity(Element activity, String creator) {
+        String sport = activity.getAttribute("Sport");
         List<FitRouteParser.Lap> laps = new ArrayList<>();
         List<List<RawPoint>> lapPoints = new ArrayList<>();
         double calories = 0; boolean hasCalories = false;
         double activityCalories = 0; boolean hasActivityCalories = false;
-        double hrWeighted = 0, hrSeconds = 0, totalSteps = 0;
-        for (Element activity : activities) {
+        double hrWeighted = 0, hrSeconds = 0, totalSteps = 0, cadWeighted = 0, cadSeconds = 0;
+        {
             // Mi Fitness puts a non-standard total <Calories> directly under
             // Activity (718) while Lap carries active calories (597).
             Double actCal = number(childText(activity, "Calories"));
@@ -67,6 +78,8 @@ public final class XmlRouteParser {
                 if (seconds == null && start != null && end != null)
                     seconds = (double) Math.max(0, end.getEpochSecond() - start.getEpochSecond());
                 if (avgHr != null && seconds != null && seconds > 0) { hrWeighted += avgHr * seconds; hrSeconds += seconds; }
+                Integer lapCadence = cadence != null ? cadence : avgCadence(points);
+                if (lapCadence != null && seconds != null && seconds > 0) { cadWeighted += lapCadence * seconds; cadSeconds += seconds; }
                 laps.add(new FitRouteParser.Lap(laps.size() + 1, start, end, distance, seconds, 0,
                         avgHr != null ? avgHr : avgHr(points), maxHr != null ? maxHr : maxHr(points),
                         cadence != null ? cadence : avgCadence(points), avgPower,
@@ -83,6 +96,10 @@ public final class XmlRouteParser {
         if (hasCalories) summary.put("calories", calories);
         else if (hasActivityCalories) summary.put("calories", activityCalories);
         if (hrSeconds > 0) summary.put("averageHeartRate", Math.round(hrWeighted / hrSeconds) * 1.0);
+        if (cadSeconds > 0) {
+            double cad = cadWeighted / cadSeconds;
+            summary.put("averageCadence", Math.round(cad < 120 ? cad * 2 : cad) * 1.0);
+        }
         if (totalSteps > 0 && lapSeconds > 0) {
             summary.put("averageCadence", Math.round(totalSteps / (lapSeconds / 60.0)) * 1.0);
             if (lapDistance > 0) summary.put("averageStrideLengthM", lapDistance / totalSteps);

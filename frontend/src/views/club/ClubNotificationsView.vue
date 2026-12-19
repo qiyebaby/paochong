@@ -19,7 +19,7 @@ async function respond(id:string,clubId:string,accept:boolean){
  acting.value=id;
  try{
   const result=accept?await clubMemberApi.acceptInvitation(id):await clubMemberApi.rejectInvitation(id);
-  message.success(result.message);await load();
+  message.success(result.message);window.dispatchEvent(new Event('club-notifications-changed'));window.dispatchEvent(new Event('club-notifications-changed'));await load();
   if(accept)void router.push('/club/'+clubId);
  }catch(cause){message.error(errorMessage(cause));}
  finally{acting.value='';}

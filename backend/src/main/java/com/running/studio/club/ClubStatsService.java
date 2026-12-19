@@ -51,13 +51,33 @@ public class ClubStatsService {
                           Timestamp joinedAt, boolean shareActivity, boolean shareDetail, boolean shareHr,
                           boolean shareDyn, boolean shareHistory) {}
     private record Act(long id, long userId, String name, Instant start, BigDecimal distanceM, Integer durationS,
-                       Integer heartRate, Integer cadence, BigDecimal vo2max, boolean hidden) {}
+                       Integer heartRate, Integer cadence, BigDecimal vo2max, boolean hidden,
+                       BigDecimal powerW) {}
 
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private static final String RUN_TYPES = "('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')";
     private final JdbcTemplate jdbc;
+    private final com.fasterxml.jackson.databind.ObjectMapper json;
+    private final java.nio.file.Path routeRoot;
 
-    public ClubStatsService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+    public ClubStatsService(JdbcTemplate jdbc, com.fasterxml.jackson.databind.ObjectMapper json,
+                            com.running.studio.config.StudioProperties properties) {
+        this.jdbc = jdbc; this.json = json;
+        this.routeRoot = properties.dataDirectory().toAbsolutePath().normalize().resolve("activity-routes");
+    }
+
+    /** 平均功率只存在采样缓存 summary 中（详情页同源），对比从同一处读取保持一致；
+     *  心率/步频活动表为空时也回退采样 summary。 */
+    private Map<String, Double> sampleSummary(long userId, long activityId) {
+        java.nio.file.Path path = routeRoot.resolve(String.valueOf(userId)).resolve(activityId + ".samples.json");
+        try {
+            if (!java.nio.file.Files.isRegularFile(path) || java.nio.file.Files.size(path) > 4 * 1024 * 1024) return Map.of();
+            var node = json.readTree(java.nio.file.Files.readAllBytes(path)).path("summary");
+            Map<String, Double> result = new HashMap<>();
+            node.fields().forEachRemaining(e -> { if (e.getValue().isNumber()) result.put(e.getKey(), e.getValue().asDouble()); });
+            return result;
+        } catch (Exception e) { return Map.of(); }
+    }
 
     private void requireMember(Long user, long clubId) {
         var rows = jdbc.queryForList("SELECT role,enabled FROM sys_user WHERE id=?", user);
@@ -111,10 +131,20 @@ public class ClubStatsService {
         }
         sql.append(" ORDER BY a.start_time DESC,a.id DESC");
         if (limit > 0) { sql.append(" LIMIT ?"); args.add(limit); }
-        List<Act> all = jdbc.query(sql.toString(), (r, i) -> new Act(r.getLong("id"), r.getLong("user_id"),
-                r.getString("activity_name"), r.getTimestamp("start_time").toInstant(), r.getBigDecimal("distance_m"),
-                (Integer) r.getObject("duration_s"), (Integer) r.getObject("average_heart_rate"),
-                (Integer) r.getObject("average_cadence"), r.getBigDecimal("vo2max"), r.getBoolean("hidden")),
+        List<Act> all = jdbc.query(sql.toString(), (r, i) -> {
+                    long actId = r.getLong("id");
+                    Integer hr = (Integer) r.getObject("average_heart_rate");
+                    Integer cad = (Integer) r.getObject("average_cadence");
+                    Map<String, Double> summary = sampleSummary(member.userId(), actId);
+                    if (hr == null && summary.get("averageHeartRate") != null) hr = (int) Math.round(summary.get("averageHeartRate"));
+                    if (cad == null && summary.get("averageCadence") != null) cad = (int) Math.round(summary.get("averageCadence"));
+                    if (cad != null && cad > 0 && cad < 120) cad = cad * 2; // 单脚步频统一为 spm
+                    BigDecimal power = summary.get("averagePowerW") == null ? null
+                            : BigDecimal.valueOf(summary.get("averagePowerW"));
+                    return new Act(actId, r.getLong("user_id"),
+                            r.getString("activity_name"), r.getTimestamp("start_time").toInstant(), r.getBigDecimal("distance_m"),
+                            (Integer) r.getObject("duration_s"), hr, cad, r.getBigDecimal("vo2max"), r.getBoolean("hidden"), power);
+                },
                 args.toArray());
         return all;
     }
@@ -217,6 +247,16 @@ public class ClubStatsService {
         return weight == 0 ? null : BigDecimal.valueOf(weighted / weight).setScale(1, RoundingMode.HALF_UP);
     }
 
+    private static BigDecimal weightedPower(List<Act> acts) {
+        double weighted = 0; long weight = 0;
+        for (Act a : acts) {
+            if (a.powerW() == null || a.powerW().signum() <= 0) continue;
+            long w = a.durationS() != null && a.durationS() > 0 ? a.durationS() : 1;
+            weighted += a.powerW().doubleValue() * w; weight += w;
+        }
+        return weight == 0 ? null : BigDecimal.valueOf(weighted / weight).setScale(1, RoundingMode.HALF_UP);
+    }
+
     /** 最佳成绩：取距离达到目标的真实记录，按其平均配速折算目标距离用时；无达标记录返回 null。 */
     private static Long bestSeconds(List<Act> acts, double targetM) {
         Long best = null;
@@ -304,7 +344,7 @@ public class ClubStatsService {
                     single == null ? null : (single.name() == null || single.name().isBlank() ? "跑步记录" : single.name()),
                     acts.size(), acts.isEmpty() ? null : total, averageDistance, pace(acts),
                     (self || member.shareHr()) ? weightedAverage(acts, Act::heartRate) : null,
-                    null, // 活动表无平均功率字段，无真实数据不推测
+                    (self || member.shareDyn()) ? weightedPower(acts) : null,
                     (self || member.shareDyn()) ? weightedAverage(acts, Act::cadence) : null,
                     vo2,
                     acts.stream().map(Act::distanceM).filter(Objects::nonNull)
