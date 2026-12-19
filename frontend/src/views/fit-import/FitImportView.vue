@@ -11,6 +11,8 @@ const router = useRouter();
 const activeTab = ref('import');
 const dragging = ref(false);
 const busy = ref(false);
+const parsing = ref(false);
+const confirming = ref(false);
 const error = ref('');
 toastOnError(error);
 const url = ref('');
@@ -41,13 +43,15 @@ const columns = [
   {title: '操作', key: 'actions', width: 64},
 ];
 const recordColumns = [
-  {title: '导入时间', key: 'createdAt', width: 180},
+  {title: '导入时间', key: 'createdAt', width: 170},
+  {title: '运动时间', key: 'activityStartTime', width: 170},
   {title: '文件名', dataIndex: 'fileName', key: 'fileName'},
   {title: '格式', key: 'format', width: 190},
   {title: '成功', dataIndex: 'successCount', key: 'successCount', width: 80},
   {title: '跳过', dataIndex: 'skippedCount', key: 'skippedCount', width: 80},
   {title: '失败', dataIndex: 'failedCount', key: 'failedCount', width: 80},
-  {title: '导入人', dataIndex: 'username', key: 'username', width: 130},
+  {title: '导入人', dataIndex: 'username', key: 'username', width: 110},
+  {title: '操作', key: 'actions', width: 100},
 ];
 const importable = computed(() => preview.value?.items.filter(item => item.valid && !item.duplicate) ?? []);
 // Paged view only: `selected` holds indexes across all pages, so checks survive page turns.
@@ -83,10 +87,10 @@ async function upload(files: File[]) {
     if (/\.(fit|tcx|gpx|zip)$/i.test(file.name) || await sniffTrackFile(file)) usable.push(file);
   }
   if (!usable.length) { error.value = '请选择 .fit/.tcx/.gpx 文件或含轨迹文件的 .zip 压缩包（无扩展名文件会按内容识别）'; return; }
-  busy.value = true; error.value = '';
+  busy.value = true; parsing.value = true; error.value = '';
   try { accept(await fitImportApi.preview(usable)); }
   catch (cause) { error.value = errorMessage(cause); }
-  finally { busy.value = false; }
+  finally { busy.value = false; parsing.value = false; }
 }
 function onPick(event: Event) {
   const input = event.target as HTMLInputElement;
@@ -99,10 +103,10 @@ function onDrop(event: DragEvent) {
 }
 async function importUrl() {
   if (!url.value.trim()) { error.value = '请输入轨迹文件链接'; return; }
-  busy.value = true; error.value = '';
+  busy.value = true; parsing.value = true; error.value = '';
   try { accept(await fitImportApi.previewUrl(url.value.trim())); }
   catch (cause) { error.value = errorMessage(cause); }
-  finally { busy.value = false; }
+  finally { busy.value = false; parsing.value = false; }
 }
 async function loadRecords() {
   recordsLoading.value = true; recordsError.value = '';
@@ -123,7 +127,7 @@ function onTabChange(key: string | number) {
 }
 async function confirm() {
   if (!preview.value || !selected.value.length) return;
-  busy.value = true; error.value = '';
+  busy.value = true; confirming.value = true; error.value = '';
   try {
     result.value = await fitImportApi.confirm(preview.value.token, selected.value);
     const summary = `导入完成：成功 ${result.value.imported} 条，跳过重复 ${result.value.skippedDuplicates} 条，失败 ${result.value.failed} 条`;
@@ -132,10 +136,9 @@ async function confirm() {
     preview.value = undefined;
     selected.value = [];
     recordsPage.value = 1;
-    await loadRecords();
-    activeTab.value = 'records';
+    void loadRecords(); // stay on import tab; records are viewed on demand
   } catch (cause) { error.value = errorMessage(cause); }
-  finally { busy.value = false; }
+  finally { busy.value = false; confirming.value = false; }
 }
 function onPreviewPage(page: number, pageSize: number) {
   previewPage.value = page;
@@ -187,12 +190,16 @@ onMounted(loadRecords);
           <span>支持单个 / 多个 .fit、.tcx、.gpx，及含多种轨迹文件的 .zip，一次最多 100 条；无扩展名文件（如小米运动健康导出的 GPX）会按内容识别</span>
         </div>
         <input ref="fileInput" type="file" multiple hidden @change="onPick"/>
-        <Button type="primary" :loading="busy" @click="fileInput?.click()">选择文件</Button>
+        <Button class="fit-pick" :loading="parsing" @click="fileInput?.click()">{{parsing ? '解析中…' : '选择文件'}}</Button>
       </section>
       <section class="panel fit-url">
         <strong>远程链接</strong>
         <Input v-model:value="url" placeholder="粘贴 FIT / TCX / GPX / ZIP 公开直链（http/https）" allow-clear @press-enter="importUrl"/>
-        <Button :loading="busy" @click="importUrl">拉取并预览</Button>
+        <Button class="fit-url-btn" :loading="parsing" @click="importUrl">{{parsing ? '拉取中…' : '拉取并预览'}}</Button>
+      </section>
+      <section v-if="parsing" class="panel fit-loading">
+        <span class="fit-spinner"></span>
+        <div><strong>正在解析轨迹文件…</strong><p>文件较多时需要一点时间，解析完成后自动显示导入预览。</p></div>
       </section>
       <section v-if="preview" class="panel fit-preview">
         <div class="fit-preview-head">
@@ -200,7 +207,7 @@ onMounted(loadRecords);
           <span class="fit-stats">共 <b>{{preview.items.length}}</b> 条 · 可导入 <b class="ok">{{importable.length}}</b> · 重复 <b class="dup">{{duplicateCount}}</b> · 无效 <b class="bad">{{invalidCount}}</b> · 已选 <b>{{selected.length}}</b></span>
           <Button size="small" :disabled="!selected.length" @click="removeSelected">删除选中</Button>
           <Button size="small" @click="clearPreview">清空预览</Button>
-          <Button type="primary" size="large" class="fit-confirm" :loading="busy" :disabled="!selected.length" @click="confirm">确认导入 {{selected.length}} 条</Button>
+          <Button size="large" class="fit-confirm" :loading="confirming" :disabled="!selected.length" @click="confirm">{{confirming ? '导入中…' : `确认导入 ${selected.length} 条`}}</Button>
         </div>
         <Table :columns="columns" :data-source="pagedItems" row-key="index" size="small"
           :pagination="preview.items.length > previewPageSize ? {current: previewPage, pageSize: previewPageSize, total: preview.items.length, showSizeChanger: true, pageSizeOptions: ['10', '20', '50'], showTotal: (total: number) => `共 ${total} 条`} : false" :scroll="{y: 520}"
@@ -234,7 +241,7 @@ onMounted(loadRecords);
         </Table>
       </section>
       <div v-if="result?.imported" class="fit-actions">
-        <Button type="primary" @click="router.push('/activities')">去运动记录查看</Button>
+        <Button class="fit-pick" @click="router.push('/activities')">去运动记录查看</Button>
       </div>
     </Tabs.TabPane>
     <Tabs.TabPane key="records" tab="导入记录">
@@ -245,6 +252,15 @@ onMounted(loadRecords);
           @change="(pagination: any) => onRecordsPage(pagination.current, pagination.pageSize)">
           <template #bodyCell="{column, record}">
             <template v-if="column.key === 'createdAt'">{{date(record.createdAt)}}</template>
+            <template v-else-if="column.key === 'activityStartTime'">{{date(record.activityStartTime)}}</template>
+            <template v-else-if="column.key === 'fileName'">
+              <a v-if="record.activityId" class="fit-record-link" @click="router.push(`/activities/${record.activityId}`)">{{record.fileName}}</a>
+              <span v-else>{{record.fileName}}</span>
+            </template>
+            <template v-else-if="column.key === 'actions'">
+              <Button v-if="record.activityId" type="link" size="small" @click="router.push(`/activities/${record.activityId}`)">查看详情</Button>
+              <span v-else class="fit-note">—</span>
+            </template>
             <template v-else-if="column.key === 'format'">
               <Tag v-for="format in String(record.format).split('/')" :key="format" :color="formatColor(format)">{{format}}</Tag>
             </template>
@@ -253,7 +269,7 @@ onMounted(loadRecords);
         </Table>
       </section>
       <div v-if="result?.imported" class="fit-actions">
-        <Button type="primary" @click="router.push('/activities')">去运动记录查看</Button>
+        <Button class="fit-pick" @click="router.push('/activities')">去运动记录查看</Button>
       </div>
     </Tabs.TabPane>
   </Tabs>
@@ -271,7 +287,16 @@ onMounted(loadRecords);
 .fit-preview,.fit-records{padding:16px 20px}
 .fit-stats b{font-size:15px;color:var(--text)}
 .fit-stats b.ok{color:#16a34a}.fit-stats b.dup{color:#d97706}.fit-stats b.bad{color:#dc2626}
-.fit-confirm{font-weight:600;padding-inline:22px}
+.fit-pick,.fit-confirm,.fit-url-btn{border:1px solid var(--blue);background:var(--blue);color:#fff;font-weight:600;border-radius:8px;box-shadow:0 2px 8px color-mix(in srgb,var(--blue) 25%,transparent)}
+.fit-pick:hover,.fit-confirm:hover,.fit-url-btn:hover{background:color-mix(in srgb,var(--blue) 88%,#000);border-color:color-mix(in srgb,var(--blue) 88%,#000);color:#fff}
+.fit-pick:disabled,.fit-confirm:disabled,.fit-url-btn:disabled{background:var(--soft);border-color:var(--border);color:var(--muted);box-shadow:none}
+.fit-confirm{padding-inline:22px}
+.fit-loading{display:flex;align-items:center;gap:16px;padding:22px 20px;margin-bottom:12px}
+.fit-loading p{color:var(--muted);font-size:13px;margin-top:2px}
+.fit-spinner{width:26px;height:26px;flex-shrink:0;border-radius:50%;border:3px solid var(--blue-soft);border-top-color:var(--blue);animation:fit-spin .8s linear infinite}
+@keyframes fit-spin{to{transform:rotate(360deg)}}
+.fit-record-link{color:var(--blue);cursor:pointer}
+.fit-record-link:hover{text-decoration:underline}
 .fit-file{display:block;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fit-preview :deep(.ant-table-cell){white-space:nowrap}
 .fit-note{display:inline-block;max-width:0;overflow:hidden;vertical-align:middle}

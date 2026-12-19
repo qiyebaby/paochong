@@ -205,3 +205,5 @@ CREATE TABLE IF NOT EXISTS manual_import_log (
   CONSTRAINT fk_manual_import_user FOREIGN KEY(user_id) REFERENCES sys_user(id)
 );
 CREATE INDEX IF NOT EXISTS idx_manual_import_user ON manual_import_log(user_id,created_at,id);
+ALTER TABLE manual_import_log ADD COLUMN IF NOT EXISTS activity_id BIGINT;
+ALTER TABLE manual_import_log ADD COLUMN IF NOT EXISTS activity_start_time TIMESTAMP(3);

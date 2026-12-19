@@ -37,7 +37,7 @@ public class FitImportService {
                               Double distanceM, Integer durationS, String device, String sportType,
                               boolean duplicate, String duplicateReason) {}
     public record ImportRecord(String id, String fileName, String format, int successCount,
-                               int skippedCount, int failedCount, String username, Instant createdAt) {}
+                               int skippedCount, int failedCount, String username, Instant createdAt, String activityId, Instant activityStartTime) {}
     public record RecordPage(List<ImportRecord> records, long total, int page, int pageSize) {}
     public record Preview(String token, List<PreviewItem> items, int validCount, int duplicateCount, int invalidCount) {}
     public record ImportResult(int imported, int skippedDuplicates, int failed, List<String> messages, List<String> activityIds) {}
@@ -118,6 +118,7 @@ public class FitImportService {
         int imported = 0, skipped = 0, failed = 0;
         List<String> messages = new ArrayList<>(), ids = new ArrayList<>();
         List<StagedItem> considered = new ArrayList<>();
+        Long firstActivityId = null; Instant firstActivityStart = null;
         for (StagedItem item : staged.items()) {
             if (selected != null && !selected.contains(item.preview().index())) continue;
             considered.add(item);
@@ -134,6 +135,7 @@ public class FitImportService {
                 Long id = insert(user, item);
                 routes.persistImported(user, id, item.bytes(), item.format(), item.route());
                 imported++; ids.add(id.toString());
+                if (firstActivityId == null) { firstActivityId = id; firstActivityStart = item.route().startedAt(); }
             } catch (org.springframework.dao.DuplicateKeyException e) {
                 // Concurrent import of the same file won the race: count as duplicate.
                 skipped++;
@@ -141,12 +143,12 @@ public class FitImportService {
                 failed++; messages.add(item.fileName() + "：" + clean(e));
             }
         }
-        writeLog(user, username, considered, imported, skipped, failed);
+        writeLog(user, username, considered, imported, skipped, failed, firstActivityId, firstActivityStart);
         return new ImportResult(imported, skipped, failed, List.copyOf(messages), List.copyOf(ids));
     }
 
     /** One row per confirm: summarized file name / formats with success, skipped and failed totals. */
-    private void writeLog(Long user, String username, List<StagedItem> items, int success, int skipped, int failed) {
+    private void writeLog(Long user, String username, List<StagedItem> items, int success, int skipped, int failed, Long activityId, Instant activityStart) {
         if (items.isEmpty()) return;
         String fileName = items.size() == 1 ? items.get(0).fileName()
             : items.get(0).fileName() + " 等 " + items.size() + " 个文件";
@@ -158,8 +160,9 @@ public class FitImportService {
         if (format.length() > 64) format = format.substring(0, 64);
         String name = username == null || username.isBlank() ? "未知" : username.trim();
         try {
-            jdbc.update("INSERT INTO manual_import_log(user_id,username,file_name,format,success_count,skipped_count,failed_count,created_at) VALUES (?,?,?,?,?,?,?,?)",
-                user, name, fileName, format, success, skipped, failed, DeviceService.now());
+            jdbc.update("INSERT INTO manual_import_log(user_id,username,file_name,format,success_count,skipped_count,failed_count,created_at,activity_id,activity_start_time) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                user, name, fileName, format, success, skipped, failed, DeviceService.now(), activityId,
+                activityStart == null ? null : LocalDateTime.ofInstant(activityStart, ZoneOffset.UTC));
         } catch (Exception ignored) { /* Import itself already succeeded; the log must not fail it. */ }
     }
 
@@ -168,11 +171,13 @@ public class FitImportService {
         int safeSize = Math.min(100, Math.max(1, pageSize));
         Long total = jdbc.queryForObject("SELECT COUNT(*) FROM manual_import_log WHERE user_id=?", Long.class, user);
         var records = jdbc.query(
-            "SELECT id,file_name,format,success_count,skipped_count,failed_count,username,created_at "
+            "SELECT id,file_name,format,success_count,skipped_count,failed_count,username,created_at,activity_id,activity_start_time "
             + "FROM manual_import_log WHERE user_id=? ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",
             (row, index) -> new ImportRecord(String.valueOf(row.getLong(1)), row.getString(2), row.getString(3),
                 row.getInt(4), row.getInt(5), row.getInt(6), row.getString(7),
-                row.getTimestamp(8) == null ? null : row.getTimestamp(8).toLocalDateTime().toInstant(ZoneOffset.UTC)),
+                row.getTimestamp(8) == null ? null : row.getTimestamp(8).toLocalDateTime().toInstant(ZoneOffset.UTC),
+                row.getObject(9) == null ? null : String.valueOf(row.getLong(9)),
+                row.getTimestamp(10) == null ? null : row.getTimestamp(10).toLocalDateTime().toInstant(ZoneOffset.UTC)),
             user, safeSize, (safePage - 1) * safeSize);
         return new RecordPage(records, total == null ? 0 : total, safePage, safeSize);
     }
