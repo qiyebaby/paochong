@@ -26,7 +26,7 @@ export const aiUserApi = {
     get<{ records: AiUserRow[]; total: number }>('/admin/ai-users?' + new URLSearchParams(params)),
   create: (nickname: string, config: AiConfig, historyCount = 12) =>
     send<AiUserRow>('POST', '/admin/ai-users', { nickname, config, historyCount }),
-  batch: (body: { count: number; cityMode: string; city?: string; levelWeights: Record<string, number>; slotMode: string; autoEnable: boolean; historyCount: number }) =>
+  batch: (body: { count: number; cityMode: string; city?: string; levelWeights: Record<string, number>; slotMode: string; autoEnable: boolean; historyCount?: number; historyMin?: number; historyMax?: number }) =>
     send<{ created: number }>('POST', '/admin/ai-users/batch', body),
   update: (id: string, nickname: string, config: AiConfig) =>
     send<AiUserRow>('PUT', '/admin/ai-users/' + id, { nickname, config }),

@@ -49,11 +49,13 @@ class AiUserIntegrationTest {
 
     @Test void batchCreatesUsersWithHistoryGpsAndClubs() throws Exception {
         int created = ai.batch(10, "RANDOM", null, Map.of("BEGINNER", 3, "NORMAL", 5, "ADVANCED", 2, "LONG", 1),
-                "RANDOM", true, 12);
+                "RANDOM", true, 5, 25);
         assertEquals(10, created);
         assertEquals(10, ai.overview().total());
-        // 每人 12 条历史记录，城市全国分布、昵称不重复
-        assertEquals(120, count("SELECT COUNT(*) FROM running_activity a JOIN ai_user_config c ON c.user_id=a.user_id"));
+        // 每人历史条数在 5-25 范围内随机，不人人相同；城市全国分布、昵称不重复
+        var perUser = jdbc.queryForList("SELECT COUNT(a.id) n FROM ai_user_config c LEFT JOIN running_activity a ON a.user_id=c.user_id GROUP BY c.user_id", Long.class);
+        assertTrue(perUser.stream().allMatch(n -> n >= 5 && n <= 25), "历史条数超出范围 " + perUser);
+        assertTrue(perUser.stream().distinct().count() >= 4, "历史条数不应人人相同 " + perUser);
         assertTrue(count("SELECT COUNT(DISTINCT city) FROM ai_user_config") >= 3);
         assertEquals(10, count("SELECT COUNT(DISTINCT nickname) FROM sys_user WHERE is_ai=TRUE"));
         // 跑团已创建且 AI 用户已加入
@@ -127,5 +129,26 @@ class AiUserIntegrationTest {
         assertEquals(1, count("SELECT COUNT(*) FROM ai_impersonation_token WHERE token_hash=? AND user_id=? AND expires_at>CURRENT_TIMESTAMP",
                 AiUserService.sha256(token), id));
         assertEquals(0, count("SELECT COUNT(*) FROM ai_impersonation_token WHERE token_hash=?", token));
+    }
+
+    @Test void humanlikeDistributionAndPlausibleRoutes() throws Exception {
+        ai.batch(20, "FIXED", "上海", Map.of("NORMAL", 1), "RANDOM", true, 8, 30);
+        // 出发时段与地点多样，不是全员同一时间同一地点
+        assertTrue(count("SELECT COUNT(DISTINCT HOUR(start_time)) FROM running_activity") >= 4);
+        assertTrue(count("SELECT COUNT(DISTINCT activity_name) FROM running_activity") >= 6);
+        // 同一用户多数记录在常去地点，偶尔换地点（名称含地点时统计）
+        // 轨迹平滑：相邻点步距合理，无锯齿跳点；总长与声明距离一致
+        var acts = jdbc.queryForList("SELECT a.distance_m,r.payload_json FROM running_activity a JOIN running_activity_route r ON r.activity_id=a.id LIMIT 30");
+        assertFalse(acts.isEmpty());
+        for (var act : acts) {
+            var view = json.readValue(String.valueOf(act.get("payload_json")), ActivityRouteService.View.class);
+            var pts = view.segments().get(0);
+            double declared = ((Number) act.get("distance_m")).doubleValue();
+            assertTrue(Math.abs(AiUserService.polylineM(pts) - declared) / declared < 0.02);
+            for (int i = 1; i < pts.size(); i++) {
+                double step = AiUserService.polylineM(List.of(pts.get(i - 1), pts.get(i)));
+                assertTrue(step < 160, "轨迹步距异常 " + step);
+            }
+        }
     }
 }
