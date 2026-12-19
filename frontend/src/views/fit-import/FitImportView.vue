@@ -207,7 +207,7 @@ onMounted(loadRecords);
           <span class="fit-stats">共 <b>{{preview.items.length}}</b> 条 · 可导入 <b class="ok">{{importable.length}}</b> · 重复 <b class="dup">{{duplicateCount}}</b> · 无效 <b class="bad">{{invalidCount}}</b> · 已选 <b>{{selected.length}}</b></span>
           <Button size="small" :disabled="!selected.length" @click="removeSelected">删除选中</Button>
           <Button size="small" @click="clearPreview">清空预览</Button>
-          <Button size="large" class="fit-confirm" :loading="confirming" :disabled="!selected.length" @click="confirm">{{confirming ? '导入中…' : `确认导入 ${selected.length} 条`}}</Button>
+          <Button class="fit-confirm" :loading="confirming" :disabled="!selected.length" @click="confirm">{{confirming ? '导入中…' : `确认导入 ${selected.length} 条`}}</Button>
         </div>
         <Table :columns="columns" :data-source="pagedItems" row-key="index" size="small"
           :pagination="preview.items.length > previewPageSize ? {current: previewPage, pageSize: previewPageSize, total: preview.items.length, showSizeChanger: true, pageSizeOptions: ['10', '20', '50'], showTotal: (total: number) => `共 ${total} 条`} : false" :scroll="{y: 520}"
@@ -290,7 +290,6 @@ onMounted(loadRecords);
 .fit-pick,.fit-confirm,.fit-url-btn{border:1px solid var(--blue);background:var(--blue);color:#fff;font-weight:600;border-radius:8px;box-shadow:0 2px 8px color-mix(in srgb,var(--blue) 25%,transparent)}
 .fit-pick:hover,.fit-confirm:hover,.fit-url-btn:hover{background:color-mix(in srgb,var(--blue) 88%,#000);border-color:color-mix(in srgb,var(--blue) 88%,#000);color:#fff}
 .fit-pick:disabled,.fit-confirm:disabled,.fit-url-btn:disabled{background:var(--soft);border-color:var(--border);color:var(--muted);box-shadow:none}
-.fit-confirm{padding-inline:22px}
 .fit-loading{display:flex;align-items:center;gap:16px;padding:22px 20px;margin-bottom:12px}
 .fit-loading p{color:var(--muted);font-size:13px;margin-top:2px}
 .fit-spinner{width:26px;height:26px;flex-shrink:0;border-radius:50%;border:3px solid var(--blue-soft);border-top-color:var(--blue);animation:fit-spin .8s linear infinite}
