@@ -15,7 +15,7 @@ async function save(){if(saving.value)return;error.value='';const seconds=parseD
 <template>
   <Drawer :open="open" :title="activity?'编辑手工运动记录':'手工添加跑步记录'" :width="600" :mask-closable="!saving" @close="emit('update:open',false)">
     <Alert v-if="error" type="error" show-icon :message="error" class="page-alert"/>
-    <div class="form-note">来源固定为“用户手工录入”。请填写真实运动信息；缺失心率等可不填，不会产生设备同步或授权记录。</div>
+    <div class="form-note">来源固定为“手动录入”。请填写真实运动信息；缺失心率等可不填，不会产生设备同步或授权记录。</div>
     <Form :model="form" layout="vertical" @finish="save" @finishFailed="error='请检查必填项'">
       <Form.Item name="activityName" label="运动名称" :rules="[{required:true,whitespace:true,message:'请输入运动名称'}]"><Input v-model:value="form.activityName" :maxlength="100" placeholder="例如：周末轻松跑"/></Form.Item>
       <div class="activity-form-grid"><Form.Item name="sportType" label="运动类型"><Select v-model:value="form.sportType" :options="[{value:'OUTDOOR_RUN',label:'户外跑'},{value:'INDOOR_RUN',label:'室内跑'},{value:'TRAIL_RUN',label:'越野跑'}]"/></Form.Item><Form.Item name="startTime" label="实际开始时间" :rules="[{required:true,message:'请选择运动时间'}]"><DatePicker v-model:value="form.startTime" show-time value-format="YYYY-MM-DD HH:mm:ss" placeholder="选择运动时间" style="width:100%"/></Form.Item></div>

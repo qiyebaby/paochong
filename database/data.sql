@@ -17,8 +17,8 @@ INSERT INTO sys_role_permission(role_code,permission_code) SELECT 'USER','device
 INSERT INTO sys_role_permission(role_code,permission_code) SELECT 'ADMIN',permission_code FROM (VALUES('user:read'),('user:write'),('platform:read'),('platform:write'),('permission:manage')) AS permissions(permission_code) WHERE NOT EXISTS(SELECT 1 FROM sys_role_permission WHERE role_code='ADMIN' AND sys_role_permission.permission_code=permissions.permission_code) AND (SELECT setting_value FROM sys_setting WHERE setting_key='schema.version')IN ('1','2','3','4','5');
 INSERT INTO sys_platform(code,name,enabled) SELECT 'COROS','高驰',TRUE WHERE NOT EXISTS(SELECT 1 FROM sys_platform WHERE code='COROS');
 INSERT INTO sys_platform(code,name,enabled) SELECT 'GARMIN','佳明',TRUE WHERE NOT EXISTS(SELECT 1 FROM sys_platform WHERE code='GARMIN');
-INSERT INTO sys_platform(code,name,enabled) SELECT 'XIAOMI','小米运动健康（实验）',TRUE WHERE NOT EXISTS(SELECT 1 FROM sys_platform WHERE code='XIAOMI');
 INSERT INTO sys_platform(code,name,enabled) SELECT 'HUAWEI','华为运动健康（实验）',TRUE WHERE NOT EXISTS(SELECT 1 FROM sys_platform WHERE code='HUAWEI');
+INSERT INTO sys_platform(code,name,enabled) SELECT 'XIAOMI','小米运动健康（实验）',TRUE WHERE NOT EXISTS(SELECT 1 FROM sys_platform WHERE code='XIAOMI');
 INSERT INTO sys_platform(code,name,enabled) SELECT 'LOCAL_IMPORT','文件导入',TRUE WHERE NOT EXISTS(SELECT 1 FROM sys_platform WHERE code='LOCAL_IMPORT');
 UPDATE sys_user SET nickname='跑虫' WHERE username='local' AND nickname='本地跑者';
 UPDATE sys_setting SET setting_value='6',updated_at=CURRENT_TIMESTAMP WHERE setting_key='schema.version' AND setting_value='5';

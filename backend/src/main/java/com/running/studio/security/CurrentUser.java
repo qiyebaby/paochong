@@ -9,4 +9,8 @@ public final class CurrentUser {
         if (authentication == null || !(authentication.getPrincipal() instanceof StudioPrincipal user)) throw new ApiException(401, "请先登录");
         return user.getId();
     }
+    public static String username(Authentication authentication) {
+        if (authentication == null || !(authentication.getPrincipal() instanceof StudioPrincipal user)) throw new ApiException(401, "请先登录");
+        return user.getUsername();
+    }
 }
