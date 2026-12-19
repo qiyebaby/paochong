@@ -17,7 +17,7 @@ export const useAuthStore=defineStore('auth',()=>{
  }
  // UI navigation reuses a recently verified status; every business API still enforces server permissions.
  function navigationStatus():Promise<AuthStatus|undefined>{if(pending)return pending;return status.value?.authenticated&&Date.now()-checkedAt<15000?Promise.resolve(status.value):refresh();}
- async function logout(){generation++;pending=undefined;checkedAt=0;try{await authApi.logout();await refresh();return true;}catch(cause){error.value=errorMessage(cause);return false;}}
+ async function logout(){generation++;pending=undefined;checkedAt=0;try{if(sessionStorage.getItem('paochong-impersonate-token')){sessionStorage.removeItem('paochong-impersonate-token');window.close();await refresh();return true;}await authApi.logout();await refresh();return true;}catch(cause){error.value=errorMessage(cause);return false;}}
  function can(permission:string){return !!status.value?.authenticated&&(status.value.user?.permissions??(status.value.user?.role?[]:['running:access','device:manage'])).includes(permission);}
  return {status,error,loading,gender,profileGender,refresh,navigationStatus,logout,can,accept,clear};
 });

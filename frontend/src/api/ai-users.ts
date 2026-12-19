@@ -34,5 +34,6 @@ export const aiUserApi = {
     send<{ done: number }>('POST', '/admin/ai-users/batch-action', { ids, action }),
   logs: (id: string) => get<AiLog[]>('/admin/ai-users/' + id + '/logs?limit=80'),
   control: (enabled: boolean) => send<AiOverview>('POST', '/admin/ai-users/control', { enabled }),
+  impersonate: (id: string) => send<{ token: string }>('POST', '/admin/ai-users/' + id + '/impersonate'),
   runOnce: () => send<AiRunResult>('POST', '/admin/ai-users/run-once?force=false'),
 };

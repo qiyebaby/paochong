@@ -33,6 +33,7 @@ let clubPendingTimer:ReturnType<typeof setInterval>|undefined;
 function registerCurrentTab(){if(auth.status?.authenticated&&route.meta.requiresAuth&&canVisit(auth.status,route.path))tabs.open(route.path,String(route.meta.title??'页面'));}
 watch(()=>[accountScope.value,home.value,permissionScope.value],()=>{if(auth.status?.authenticated){tabs.configure(accountScope.value,home.value,path=>canVisit(auth.status,path));registerCurrentTab();}},{immediate:true});
 watch(()=>route.path,registerCurrentTab,{immediate:true});
+const impersonating=computed(()=>{try{return !!sessionStorage.getItem('paochong-impersonate-token');}catch{return false;}});
 async function logout() { if (await auth.logout()) { tabs.reset(); await router.replace('/login'); } }
 function sessionExpired() {
  const destination = route.path;
@@ -41,7 +42,7 @@ function sessionExpired() {
  if (destination !== '/login') void router.replace({path:'/login',query:{redirect:destination}});
 }
 let reconciling=false;async function reconcile(){if(reconciling||!auth.status?.authenticated)return;reconciling=true;try{const status=await auth.refresh();if(!status?.authenticated){tabs.reset();await router.replace('/login');}else if(!canVisit(status,route.path))await router.replace(accountHome(status));}finally{reconciling=false;}}
-onMounted(()=>{window.addEventListener('studio-session-expired',sessionExpired);window.addEventListener('studio-permissions-changed',reconcile);window.addEventListener('focus',reconcile);window.addEventListener('focus',refreshClubPending);window.addEventListener('club-notifications-changed',refreshClubPending);clubPendingTimer=setInterval(()=>{if(document.visibilityState==='visible')void refreshClubPending();},20000);});onBeforeUnmount(()=>{window.removeEventListener('studio-session-expired',sessionExpired);window.removeEventListener('studio-permissions-changed',reconcile);window.removeEventListener('focus',reconcile);window.removeEventListener('focus',refreshClubPending);window.removeEventListener('club-notifications-changed',refreshClubPending);if(clubPendingTimer)clearInterval(clubPendingTimer);});
+onMounted(()=>{try{if(location.hash.includes('impersonate='))history.replaceState(null,'',location.pathname+location.search);}catch{}window.addEventListener('studio-session-expired',sessionExpired);window.addEventListener('studio-permissions-changed',reconcile);window.addEventListener('focus',reconcile);window.addEventListener('focus',refreshClubPending);window.addEventListener('club-notifications-changed',refreshClubPending);clubPendingTimer=setInterval(()=>{if(document.visibilityState==='visible')void refreshClubPending();},20000);});onBeforeUnmount(()=>{window.removeEventListener('studio-session-expired',sessionExpired);window.removeEventListener('studio-permissions-changed',reconcile);window.removeEventListener('focus',reconcile);window.removeEventListener('focus',refreshClubPending);window.removeEventListener('club-notifications-changed',refreshClubPending);if(clubPendingTimer)clearInterval(clubPendingTimer);});
 </script>
 <template>
  <ConfigProvider :theme="antConfig" :locale="zhCN">
@@ -63,6 +64,7 @@ onMounted(()=>{window.addEventListener('studio-session-expired',sessionExpired);
    </aside>
    <div class="workspace">
     <header class="topbar"><div class="breadcrumb"><span>跑虫</span><span>/</span><strong>{{title}}</strong></div><div class="top-actions"><div class="appearance-tools" role="group" aria-label="外观快捷设置"><button class="studio-button" type="button" aria-label="外观设置" title="外观设置" @click="themePanelOpen=true"><StudioIcon name="settings"/></button><button class="studio-button" id="theme-toggle" type="button" :aria-label="appearance.theme==='dark'?'切换到亮色模式':'切换到暗色模式'" :title="appearance.theme==='dark'?'切换到亮色模式':'切换到暗色模式'" :aria-pressed="appearance.theme==='dark'" @click="appearance.toggle"><StudioIcon :name="appearance.theme==='dark'?'sun':'moon'"/></button></div><ProfileAccount :key="accountScope" @logout="logout"/></div></header>
+    <div v-if="impersonating" class="impersonate-banner">正在以该用户身份查看用户端，管理端登录不受影响。<button @click="logout">退出该身份</button></div>
     <WorkspaceTabs />
     <main><WorkspaceView :key="accountScope"/></main>
    </div>

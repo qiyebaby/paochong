@@ -41,12 +41,20 @@ public class AiUserController {
                                    @Pattern(regexp = "ENABLE|PAUSE|DELETE|CLEAR_ACTIVITIES") String action) {}
     public record ControlInput(@NotNull Boolean enabled) {}
 
-    private void actor(Authentication auth) {
+    private StudioPrincipal actorPrincipal(Authentication auth) {
         if (auth == null || !(auth.getPrincipal() instanceof StudioPrincipal principal))
             throw new ApiException(401, "请先登录");
         boolean allowed = "ADMIN".equals(principal.getRole()) && principal.getAuthorities().stream()
                 .anyMatch(a -> a.getAuthority().equals("ai-user:manage") || a.getAuthority().equals("user:write"));
         if (!allowed) throw new ApiException(403, "没有 AI 用户管理权限");
+        return principal;
+    }
+    private void actor(Authentication auth) { actorPrincipal(auth); }
+
+    @PostMapping("/{id}/impersonate")
+    public ApiResponse<Map<String, String>> impersonate(Authentication auth, @PathVariable Long id) {
+        var admin = actorPrincipal(auth);
+        return ApiResponse.success(Map.of("token", service.impersonate(id, admin.getId())));
     }
 
     @GetMapping("/overview")
