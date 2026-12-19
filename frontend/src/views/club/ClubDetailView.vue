@@ -8,6 +8,7 @@ import {toastOnError} from '../../error-toast';
 import StudioIcon from '../../components/StudioIcon.vue';
 import ClubEditor from './ClubEditor.vue';
 import ClubMembersPanel from './ClubMembersPanel.vue';
+import ClubFeedPanel from './ClubFeedPanel.vue';
 const route=useRoute();const router=useRouter();
 const club=ref<Club>();const loading=ref(false);const editorOpen=ref(false);const tab=ref('activity');
 const logoFailed=ref(false);
@@ -104,7 +105,10 @@ onMounted(start);onActivated(start);onBeforeUnmount(stop);
    </section>
    <section class="panel tab-panel">
     <Tabs v-model:active-key="tab">
-     <Tabs.TabPane key="activity" tab="跑团动态"><Empty :description="tabs[0].hint"/></Tabs.TabPane>
+     <Tabs.TabPane key="activity" tab="跑团动态">
+      <ClubFeedPanel v-if="isMember" :club-id="club.id"/>
+      <Empty v-else description="加入跑团后可查看成员授权共享的跑步记录"/>
+     </Tabs.TabPane>
      <Tabs.TabPane v-if="isMember" key="members" tab="成员列表">
       <ClubMembersPanel :club-id="club.id" :my-role="club.myRole" mode="members" @changed="load"/>
      </Tabs.TabPane>

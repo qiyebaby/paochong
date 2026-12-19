@@ -21,8 +21,9 @@ public class ClubController {
     private final ClubService club;
     private final ClubManagementService clubs;
     private final ClubMemberService members;
+    private final ClubActivityService activities;
 
-    public ClubController(ClubService club, ClubManagementService clubs, ClubMemberService members) { this.club = club; this.clubs = clubs; this.members = members; }
+    public ClubController(ClubService club, ClubManagementService clubs, ClubMemberService members, ClubActivityService activities) { this.club = club; this.clubs = clubs; this.members = members; this.activities = activities; }
 
     @GetMapping("/me")
     public ApiResponse<ClubService.Me> me(Authentication auth) {
@@ -149,6 +150,24 @@ public class ClubController {
     @GetMapping("/notifications")
     public ApiResponse<ClubMemberService.NotificationCenter> notifications(Authentication auth) {
         return ApiResponse.success(members.notifications(CurrentUser.id(auth)));
+    }
+
+    @GetMapping("/clubs/{id}/activities")
+    public ApiResponse<ClubActivityService.FeedPage> feed(Authentication auth, @PathVariable long id,
+            @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int pageSize) {
+        return ApiResponse.success(activities.feed(CurrentUser.id(auth), id, page, pageSize));
+    }
+
+    @GetMapping("/clubs/{id}/activities/{activityId}")
+    public ApiResponse<ClubActivityService.ActivityDetail> activityDetail(Authentication auth, @PathVariable long id,
+            @PathVariable long activityId) {
+        return ApiResponse.success(activities.detail(CurrentUser.id(auth), id, activityId));
+    }
+
+    @PutMapping("/activities/{activityId}/visibility")
+    public ApiResponse<ClubActivityService.HideResult> setVisibility(Authentication auth, @PathVariable long activityId,
+            @Valid @RequestBody ClubActivityService.HideInput input) {
+        return ApiResponse.success(activities.setHidden(CurrentUser.id(auth), activityId, input));
     }
 
     @GetMapping("/regions")

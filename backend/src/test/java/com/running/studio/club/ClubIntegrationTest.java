@@ -32,10 +32,10 @@ import org.springframework.test.web.servlet.MockMvc;
 class ClubIntegrationTest {
     static final Path DIRECTORY=TestDatabase.directory();
     @DynamicPropertySource static void properties(DynamicPropertyRegistry values){values.add("studio.data-directory",()->DIRECTORY.toString().replace('\\','/'));values.add("spring.datasource.password",()->"isolated-club-tests");}
-    @Autowired JdbcTemplate jdbc;@Autowired ObjectMapper json;@Autowired ClubService club;@Autowired ClubManagementService clubs;@Autowired ClubMemberService members;@Autowired LocalAccountService accounts;@Autowired MockMvc mvc;@Autowired PasswordEncoder passwords;
+    @Autowired JdbcTemplate jdbc;@Autowired ObjectMapper json;@Autowired ClubService club;@Autowired ClubManagementService clubs;@Autowired ClubMemberService members;@Autowired ClubActivityService clubActivities;@Autowired LocalAccountService accounts;@Autowired MockMvc mvc;@Autowired PasswordEncoder passwords;
 
     @BeforeEach void clean(){
-        for(String table:List.of("running_club_operation_log","running_club_invitation","running_club_application","running_club_member","running_club","running_data_sharing","running_activity","user_profile"))
+        for(String table:List.of("running_club_operation_log","running_club_invitation","running_club_application","running_club_member","running_club","running_activity_visibility","running_activity_route","running_data_sharing","running_activity","user_profile"))
             jdbc.update("DELETE FROM "+table);
         jdbc.update("INSERT INTO sys_user(id,username,nickname) SELECT 2,'club-other','晨跑者' WHERE NOT EXISTS(SELECT 1 FROM sys_user WHERE id=2)");
         jdbc.update("UPDATE sys_user SET nickname='跑虫',password_hash=?,enabled=TRUE,role='USER',permissions_custom=FALSE WHERE id=1",passwords.encode("club-password"));
@@ -259,5 +259,55 @@ class ClubIntegrationTest {
         jdbc.update("UPDATE sys_user SET auth_version=auth_version+1 WHERE id=2");
         var granted=login("club-other");
         mvc.perform(get("/api/club/me").session(granted)).andExpect(status().isOk());
+    }
+
+    @Test void feedAndDetailRespectSharingAndMembership(){
+        long clubId=createClubForOwner();
+        // user2 公开方式入团前先改公开
+        jdbc.update("UPDATE running_club SET join_type='PUBLIC' WHERE id=?",clubId);
+        assertEquals("JOINED",members.apply(2L,clubId,null).status());
+        insertActivity(501,2,"OUTDOOR_RUN",Instant.now().minusSeconds(7200),10000);
+        jdbc.update("UPDATE running_activity SET duration_s=3600,average_heart_rate=150,average_cadence=180 WHERE id=501");
+        jdbc.update("INSERT INTO running_activity_route(activity_id,user_id,status,payload_json,point_count) VALUES(501,2,'AVAILABLE',?,2)",
+            "{\"segments\":[[{\"latitude\":31.2,\"longitude\":121.4},{\"latitude\":31.21,\"longitude\":121.41}]]}");
+        // 默认共享：动态可见，心率/步频脱敏，详情未开放，GPS 隐藏
+        var feed=clubActivities.feed(1L,clubId,1,20);
+        var item=feed.records().stream().filter(r->r.activityId().equals("501")).findFirst().orElseThrow();
+        assertEquals(null,item.averageHeartRate());assertEquals(null,item.averageCadence());
+        assertFalse(item.detailAvailable());assertFalse(item.gpsShared());
+        assertThrows(com.running.studio.common.ApiException.class,()->clubActivities.detail(1L,clubId,501));
+        // 非成员越权：动态与详情均拒绝
+        assertThrows(com.running.studio.common.ApiException.class,()->clubActivities.feed(3L,clubId,1,20));
+        assertThrows(com.running.studio.common.ApiException.class,()->clubActivities.detail(3L,clubId,501));
+        // 开放心率/详情但不开放 GPS
+        club.updateSharing(2L,new ClubService.Sharing(true,true,true,true,false,true));
+        var detail=clubActivities.detail(1L,clubId,501);
+        assertEquals(150,detail.averageHeartRate());assertEquals(180,detail.averageCadence());
+        assertTrue(detail.routeSegments().isEmpty());
+        // 开放 GPS 后返回轨迹
+        club.updateSharing(2L,new ClubService.Sharing(true,true,true,true,true,true));
+        assertEquals(2,clubActivities.detail(1L,clubId,501).routeSegments().get(0).size());
+        // 单次隐藏：他人动态消失、详情拒绝；本人仍可见带标记；他人不能隐藏我的记录
+        assertThrows(com.running.studio.common.ApiException.class,()->clubActivities.setHidden(1L,501,new ClubActivityService.HideInput(true)));
+        clubActivities.setHidden(2L,501,new ClubActivityService.HideInput(true));
+        assertTrue(clubActivities.feed(1L,clubId,1,20).records().stream().noneMatch(r->r.activityId().equals("501")));
+        assertThrows(com.running.studio.common.ApiException.class,()->clubActivities.detail(1L,clubId,501));
+        assertTrue(clubActivities.feed(2L,clubId,1,20).records().stream().anyMatch(r->r.activityId().equals("501")&&r.hidden()));
+        clubActivities.setHidden(2L,501,new ClubActivityService.HideInput(false));
+        // 关闭基础共享：动态与详情均不可见
+        club.updateSharing(2L,new ClubService.Sharing(false,true,true,true,true,true));
+        assertTrue(clubActivities.feed(1L,clubId,1,20).records().stream().noneMatch(r->r.activityId().equals("501")));
+        assertThrows(com.running.studio.common.ApiException.class,()->clubActivities.detail(1L,clubId,501));
+        club.updateSharing(2L,new ClubService.Sharing(true,true,true,true,true,false));
+        // 历史不共享：加入前记录（501 在加入前开始？改为加入后新记录验证）
+        insertActivity(502,2,"OUTDOOR_RUN",Instant.now().plusSeconds(60),5000);
+        var ids=clubActivities.feed(1L,clubId,1,20).records().stream().map(ClubActivityService.FeedItem::activityId).toList();
+        assertFalse(ids.contains("501"));assertTrue(ids.contains("502"));
+        // 退出后权限回收
+        members.leave(2L,clubId);
+        assertThrows(com.running.studio.common.ApiException.class,()->clubActivities.feed(2L,clubId,1,20));
+        assertThrows(com.running.studio.common.ApiException.class,()->clubActivities.detail(2L,clubId,401));
+        // 退出者记录不再出现在动态
+        assertTrue(clubActivities.feed(1L,clubId,1,20).records().stream().noneMatch(r->r.userId().equals("2")));
     }
 }
