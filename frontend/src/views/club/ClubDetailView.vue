@@ -64,7 +64,6 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
 <template>
  <Spin :spinning="loading">
   <template v-if="club">
-   <button type="button" class="back-button" @click="router.push('/club/plaza')">← 返回跑团广场</button>
    <section class="club-hero">
     <img v-if="club.logo&&!logoFailed" class="hero-logo" :src="club.logo" alt="" referrerpolicy="no-referrer" @error="logoFailed=true"/>
     <div v-else class="hero-logo fallback">{{club.name.trim().slice(0,1)||'跑'}}</div>
@@ -138,26 +137,25 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
  </Modal>
 </template>
 <style scoped>
-.back-button{margin-bottom:14px;padding:0;border:0;background:none;color:var(--blue-text);cursor:pointer;font-size:13px}
-.club-hero{display:flex;align-items:center;gap:22px;padding:26px 28px;border-radius:14px;color:#fff;background:linear-gradient(120deg,#1d4ed8,#2563eb 55%,#38bdf8);box-shadow:0 10px 28px #2563eb33;margin-bottom:18px}
-.hero-logo{width:84px;height:84px;border-radius:18px;object-fit:cover;flex-shrink:0;background:#fff}
-.hero-logo.fallback{display:grid;place-items:center;font-size:36px;font-weight:700;color:#2563eb;background:#ffffffee}
-.hero-main{flex:1;min-width:0}.hero-title{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.hero-title h1{margin:0;font-size:26px}
-.role-tag{padding:3px 12px;border-radius:999px;background:#ffffff33;font-size:12px}.role-tag.muted{background:#ffffff22}
-.hero-desc{margin:8px 0 0;color:#dbeafe;font-size:13px;line-height:1.6}
-.hero-meta{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-top:14px;font-size:12px;color:#dbeafe}
+.club-hero{display:flex;align-items:center;gap:16px;padding:18px 22px;border:1px solid var(--border);border-radius:14px;color:var(--text);background:linear-gradient(120deg,var(--blue-soft),var(--surface) 62%);box-shadow:var(--shadow);margin-bottom:14px}
+.hero-logo{width:56px;height:56px;border-radius:14px;object-fit:cover;flex-shrink:0;background:var(--surface)}
+.hero-logo.fallback{display:grid;place-items:center;font-size:24px;font-weight:700;color:#fff;background:linear-gradient(135deg,#2563eb,#38bdf8)}
+.hero-main{flex:1;min-width:0}.hero-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.hero-title h1{margin:0;font-size:20px;line-height:1.35}
+.role-tag{padding:2px 10px;border-radius:999px;background:var(--blue-soft);color:var(--blue-text);font-size:12px}.role-tag.muted{background:var(--soft);color:var(--muted)}
+.hero-desc{margin:4px 0 0;color:var(--muted);font-size:13px;line-height:1.55;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hero-meta{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:8px;font-size:12px;color:var(--muted)}
 .hero-meta span{display:flex;align-items:center;gap:5px}.hero-meta svg{width:14px;height:14px}
-.code-button{padding:3px 11px;border:1px solid #ffffff88;border-radius:999px;background:#ffffff22;color:#fff;cursor:pointer;font-size:12px;font-family:Consolas,monospace}
+.code-button{padding:2px 10px;border:1px solid var(--border);border-radius:999px;background:var(--surface);color:var(--muted);cursor:pointer;font-size:12px;font-family:Consolas,monospace}
+.code-button:hover{border-color:var(--blue);color:var(--blue-text)}
 .hero-actions{display:flex;gap:10px;align-items:center;flex-shrink:0;flex-wrap:wrap}
-.hero-edit{background:#fff;border-color:#fff;color:#1d4ed8}
-.hero-join{background:#f59e0b;border-color:#f59e0b;color:#fff;font-weight:600}
+.hero-join{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}
 .apply-hint{color:var(--muted);font-size:13px}
 .leave-block{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 0 4px;border-top:1px solid var(--border);margin-top:6px}
 .leave-block p{margin:5px 0 0;color:var(--muted);font-size:12px}
 .studio-button.danger{color:#dc2626;border-color:#fecaca}
-.announcement{padding:16px 22px;margin-bottom:18px;border-radius:12px}.announcement strong{font-size:14px}
+.announcement{padding:14px 22px;margin-bottom:14px;border-radius:12px}.announcement strong{font-size:14px}
 .announcement p{margin:6px 0 0;color:var(--muted);font-size:13px;line-height:1.7;white-space:pre-wrap}
-.stat-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px;margin-bottom:18px}
+.stat-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px;margin-bottom:14px}
 .stat-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:18px 20px;box-shadow:var(--shadow)}
 .stat-card span{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
 .stat-card strong{font-size:25px;font-weight:700;color:var(--blue-text)}.stat-card small{font-size:13px;font-weight:500;color:var(--muted)}
