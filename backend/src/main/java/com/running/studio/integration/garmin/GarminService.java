@@ -43,6 +43,7 @@ public class GarminService {
     private final ObjectMapper json;
     private final GarminSummaryMapper summaryMapper;
     private final GarminDetailService details;
+    private final com.running.studio.activity.service.ActivityHardDelete hardDelete;
     private record CachedToken(String token, long expiresAt) {}
     private final Map<Long, CachedToken> tokenCache = new ConcurrentHashMap<>();
 
@@ -50,10 +51,11 @@ public class GarminService {
                          ProviderSyncLogMapper logs, RunningActivityMapper activities,
                          CredentialCipher cipher, GarminClient client,
                          ActivityRouteService routes, ObjectMapper json,
-                         GarminSummaryMapper summaryMapper, GarminDetailService details) {
+                         GarminSummaryMapper summaryMapper, GarminDetailService details,
+                         com.running.studio.activity.service.ActivityHardDelete hardDelete) {
         this.devices = devices; this.authorizations = authorizations; this.logs = logs;
         this.activities = activities; this.cipher = cipher; this.client = client;
-        this.routes = routes; this.json = json; this.summaryMapper = summaryMapper; this.details = details;
+        this.routes = routes; this.json = json; this.summaryMapper = summaryMapper; this.details = details; this.hardDelete = hardDelete;
     }
 
     private void requireGarmin(Long user, Long deviceId) {
@@ -174,7 +176,7 @@ public class GarminService {
                 rows = client.searchActivities(region, token(user, deviceId, credential, true), start, end, 5000);
             }
             if (effectiveScope.hasLimit() && rows.size() > effectiveScope.limit()) rows = rows.subList(0, effectiveScope.limit());
-            int received = 0, created = 0, restored = 0, existing = 0, updated = 0, fitOk = 0, fitFail = 0, fitUnavailable = 0, trackPending = 0, failed = 0;
+            int received = 0, created = 0, existing = 0, updated = 0, fitOk = 0, fitFail = 0, fitUnavailable = 0, trackPending = 0, failed = 0;
             String firstFitError = null;
             String token = token(user, deviceId, credential, false);
             for (var row : rows) {
@@ -182,7 +184,7 @@ public class GarminService {
                 try {
                     var result = upsert(user, deviceId, row);
                     if (result == null) { failed++; continue; }
-                    if (result.restored()) restored++; else if (result.created()) created++; else existing++;
+                    if (result.created()) created++; else existing++;
                     details.save(user, result.id(), row);
                     boolean changed = result.updated();
                     try {
@@ -204,7 +206,7 @@ public class GarminService {
                         changed |= enrich(user, result.id(), details.get(user, result.id()).summary());
                     } catch (GarminClient.AuthFailed e) { throw e; }
                     catch (Exception e) { fitFail++; trackPending++; if (firstFitError == null) firstFitError = e.getMessage(); }
-                    if (!result.created() && !result.restored() && changed) updated++;
+                    if (!result.created() && changed) updated++;
                 } catch (GarminClient.AuthFailed e) { throw e; }
                 catch (Exception e) { failed++; }
             }
@@ -212,13 +214,13 @@ public class GarminService {
             // provider_sync_log has a fixed status CHECK; partial outcomes retain explicit counters/messages.
             log.setStatus("PARTIAL".equals(status) ? "FAILED" : "SUCCEEDED"); log.setEndedAt(DeviceService.now());
             log.setTotalCount(received); log.setSuccessCount(received - failed); log.setFailureCount(failed + fitFail);
-            log.setErrorMessage("佳明同步完成：拉取 " + received + " 条，新增 " + created + " 条，恢复 " + restored
+            log.setErrorMessage("佳明同步完成：拉取 " + received + " 条，新增 " + created
                 + " 条，已存在跳过 " + existing + " 条，其中更新指标 " + updated + " 条，轨迹已补齐 " + fitOk + " 条，轨迹待获取 " + trackPending + " 条，失败 " + (failed + fitFail) + " 条"
                 + (fitUnavailable > 0 ? "（暂未提供 FIT " + fitUnavailable + " 条）" : "")
                 + (fitFail > 0 ? "（FIT/详情补齐失败 " + fitFail + " 条：" + firstFitError + "，下次同步重试）" : "")
                 + (failed > 0 ? "（记录处理失败 " + failed + " 条，下次同步重试）" : ""));
             logs.updateById(log);
-            return Map.ofEntries(Map.entry("received", received), Map.entry("created", created), Map.entry("restored", restored), Map.entry("existing", existing), Map.entry("updated", updated),
+            return Map.ofEntries(Map.entry("received", received), Map.entry("created", created), Map.entry("existing", existing), Map.entry("updated", updated),
                 Map.entry("fitOk", fitOk), Map.entry("trackPending", trackPending), Map.entry("fitFail", fitFail), Map.entry("fitUnavailable", fitUnavailable), Map.entry("failed", failed),
                 Map.entry("status", status), Map.entry("message", log.getErrorMessage()));
         } catch (GarminClient.AuthFailed e) {
@@ -240,7 +242,7 @@ public class GarminService {
         logs.updateById(log);
     }
 
-    private record Upsert(Long id, boolean created, boolean restored, boolean updated) {}
+    private record Upsert(Long id, boolean created, boolean updated) {}
     private Upsert upsert(Long user, Long deviceId, JsonNode v) {
         String externalId = v.path("activityId").asText("");
         if (externalId.isBlank()) return null;
@@ -263,14 +265,14 @@ public class GarminService {
         if (startTime == null) startTime = parseGmt(v.path("startTimeLocal").asText(""));
         var prior = activities.selectOne(new QueryWrapper<RunningActivity>()
             .eq("user_id", user).eq("provider_code", PROVIDER).eq("external_activity_id", externalId));
+        // 旧版软删除残留行先彻底删除，再按新记录入库
+        if (prior != null && Boolean.TRUE.equals(prior.getDeleted())) { hardDelete.delete(user, prior.getId()); prior = null; }
         if (startTime == null && prior == null) return null;
         var summary = summaryMapper.summary(v);
         if (prior != null) {
             var update = new UpdateWrapper<RunningActivity>().eq("id", prior.getId()).eq("user_id", user).eq("version", prior.getVersion());
-            boolean restored = Boolean.TRUE.equals(prior.getDeleted());
             boolean changed = patchMetrics(prior, summary, update);
             changed |= patchTraining(prior, v, update);
-            if (restored) { update.set("deleted", false).set("deleted_at", null); changed = true; }
             if (!Objects.equals(prior.getDeviceConfigId(), deviceId)) { update.set("device_config_id", deviceId); changed = true; }
             if (typeId > 0 && !Objects.equals(prior.getExternalSportType(), typeId)) { update.set("external_sport_type", typeId); changed = true; }
             if (!typeKey.isBlank() && !Objects.equals(prior.getSportType(), sportType)) { update.set("sport_type", sportType); changed = true; }
@@ -280,7 +282,7 @@ public class GarminService {
                 update.setSql("version=version+1").set("updated_at", DeviceService.now());
                 if (activities.update(null, update) != 1) throw new ApiException(409, "佳明记录已被修改，请重新同步");
             }
-            return new Upsert(prior.getId(), false, restored, changed);
+            return new Upsert(prior.getId(), false, changed);
         }
         var row = new RunningActivity();
         row.setUserId(user); row.setProviderCode(PROVIDER); row.setExternalActivityId(externalId);
@@ -294,7 +296,7 @@ public class GarminService {
         row.setVersion(0); row.setDeleted(false);
         row.setCreatedAt(DeviceService.now()); row.setUpdatedAt(row.getCreatedAt());
         activities.insert(row);
-        return new Upsert(row.getId(), true, false, false);
+        return new Upsert(row.getId(), true, false);
     }
 
     private static final Map<String,String> COLUMNS = Map.ofEntries(

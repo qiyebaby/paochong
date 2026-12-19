@@ -83,7 +83,7 @@ function duration(seconds: number | null) {
   <Alert v-if="error" type="error" show-icon :message="error" class="page-alert"/>
   <Alert v-if="result" type="success" show-icon class="page-alert"
     :message="`导入完成：成功 ${result.imported} 条，跳过重复 ${result.skippedDuplicates} 条，失败 ${result.failed} 条`"
-    :description="result.messages.join('；') || undefined"/>
+    :description="result.failed ? result.messages.join('；') : undefined"/>
   <section class="panel fit-drop" :class="{dragging}"
     @dragover.prevent="dragging = true" @dragleave="dragging = false" @drop.prevent="onDrop">
     <StudioIcon name="file"/>

@@ -38,6 +38,7 @@ public class XiaomiService {
     private final CredentialCipher cipher;
     private final XiaomiClient client;
     private final ObjectMapper json;
+    private final com.running.studio.activity.service.ActivityHardDelete hardDelete;
     private final java.util.concurrent.ExecutorService pollers = Executors.newCachedThreadPool(r -> {
         var t = new Thread(r, "xiaomi-qr-poll"); t.setDaemon(true); return t;
     });
@@ -51,9 +52,10 @@ public class XiaomiService {
 
     public XiaomiService(DeviceService devices, DeviceAuthorizationMapper authorizations,
                          ProviderSyncLogMapper logs, RunningActivityMapper activities,
-                         CredentialCipher cipher, XiaomiClient client, ObjectMapper json) {
+                         CredentialCipher cipher, XiaomiClient client, ObjectMapper json,
+                         com.running.studio.activity.service.ActivityHardDelete hardDelete) {
         this.devices = devices; this.authorizations = authorizations; this.logs = logs;
-        this.activities = activities; this.cipher = cipher; this.client = client; this.json = json;
+        this.activities = activities; this.cipher = cipher; this.client = client; this.json = json; this.hardDelete = hardDelete;
     }
 
     private void requireXiaomi(Long user, Long deviceId) {
@@ -166,7 +168,7 @@ public class XiaomiService {
 
     /**
      * 按同步范围拉取（默认最近 90 天，全部=近 3 年，最新 N 条按开始时间截断；180 天分窗）
-     * 并去重入库；已存在记录只补空字段，软删除记录重新同步时恢复。
+     * 并去重入库；已存在记录只补空字段，删除为彻底删除，重新同步按新记录入库。
      * 401 先用 passToken 续期重试一次，仍失败提示重新扫码。
      */
     public Map<String, Object> sync(Long user, Long deviceId, com.running.studio.integration.SyncScope scopeInput) {
@@ -215,7 +217,7 @@ public class XiaomiService {
             }
             log.setStatus("SUCCEEDED"); log.setEndedAt(DeviceService.now());
             log.setTotalCount(received); log.setSuccessCount(created + existing); log.setFailureCount(0);
-            log.setErrorMessage("小米同步完成（" + scope.label() + "）：拉取 " + received + " 条，新增/恢复 " + created + " 条，已存在 " + existing + " 条");
+            log.setErrorMessage("小米同步完成（" + scope.label() + "）：拉取 " + received + " 条，新增 " + created + " 条，已存在 " + existing + " 条");
             logs.updateById(log);
             return Map.of("received", received, "created", created, "existing", existing,
                 "message", log.getErrorMessage());
@@ -235,7 +237,7 @@ public class XiaomiService {
         logs.updateById(log);
     }
 
-    /** 返回 1=新增/恢复，0=已存在，-1=跳过。 */
+    /** 返回 1=新增，0=已存在，-1=跳过。 */
     private int upsert(Long user, Long deviceId, JsonNode v) {
         long start = v.path("start_time").asLong(0);
         if (start <= 0) return -1;
@@ -262,17 +264,8 @@ public class XiaomiService {
         BigDecimal calories = positiveDecimal(v, "calories");
         var prior = activities.selectOne(new QueryWrapper<RunningActivity>()
             .eq("user_id", user).eq("provider_code", PROVIDER).eq("external_activity_id", externalId));
-        if (prior != null && Boolean.TRUE.equals(prior.getDeleted())) {
-            activities.update(null, new UpdateWrapper<RunningActivity>()
-                .eq("id", prior.getId()).eq("user_id", user)
-                .set("deleted", false).set("deleted_at", null).set("device_config_id", deviceId)
-                .set("external_sport_type", sportCode).set("sport_type", sportType).set("activity_name", name)
-                .set("distance_m", distance).set("duration_s", duration)
-                .set("average_heart_rate", avgHr).set("max_heart_rate", maxHr)
-                .set("average_cadence", cadence).set("calories", calories)
-                .setSql("version=version+1").set("updated_at", DeviceService.now()));
-            return 1;
-        }
+        // 旧版软删除残留行先彻底删除，再按新记录入库
+        if (prior != null && Boolean.TRUE.equals(prior.getDeleted())) { hardDelete.delete(user, prior.getId()); prior = null; }
         if (prior != null) return 0;
         var row = new RunningActivity();
         row.setUserId(user); row.setProviderCode(PROVIDER); row.setExternalActivityId(externalId);
