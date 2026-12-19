@@ -173,15 +173,17 @@ public class ClubManagementService {
         throw new ApiException(503, "跑团编码生成失败，请稍后重试");
     }
 
-    /** 修改跑团资料：仅团长（副团长权限在 Batch 004 成员管理中开放）。 */
+    /** 修改跑团资料：团长或副团长（后端校验成员角色）。 */
     @Transactional
     public ClubCard update(Long user, long clubId, ClubInput raw) {
         requireUser(user);
-        var owners = jdbc.queryForList(
-                "SELECT owner_user_id FROM running_club WHERE id=? AND status='ACTIVE' AND deleted=FALSE", clubId);
-        if (owners.isEmpty()) throw new ApiException(404, "跑团不存在");
-        if (((Number) owners.get(0).get("owner_user_id")).longValue() != user)
-            throw new ApiException(403, "只有团长可以修改跑团资料");
+        var clubsFound = jdbc.queryForList(
+                "SELECT id FROM running_club WHERE id=? AND status='ACTIVE' AND deleted=FALSE", clubId);
+        if (clubsFound.isEmpty()) throw new ApiException(404, "跑团不存在");
+        var roles = jdbc.queryForList(
+                "SELECT role FROM running_club_member WHERE club_id=? AND user_id=? AND status='ACTIVE'", clubId, user);
+        if (roles.isEmpty() || !java.util.Set.of("OWNER", "ADMIN").contains(String.valueOf(roles.get(0).get("role"))))
+            throw new ApiException(403, "只有团长或副团长可以修改跑团资料");
         ClubInput input = normalized(raw);
         jdbc.update("""
                 UPDATE running_club SET club_name=?,club_logo=?,description=?,region=?,club_type=?,join_type=?,announcement=?,updated_at=CURRENT_TIMESTAMP
