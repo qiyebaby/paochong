@@ -1,0 +1,336 @@
+package com.running.studio.club;
+
+import com.running.studio.common.ApiException;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.security.SecureRandom;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.DayOfWeek;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.temporal.TemporalAdjusters;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 跑团中心 Batch 003：创建资格、创建/修改跑团、跑团广场、我的跑团、详情基础统计。
+ * 创建门槛读 sys_setting（club.create.*），缺失时用规范默认值，后台改配置即生效；
+ * 统计只算未删除跑步类记录且成员未关闭基础共享，自然周/月按 Asia/Shanghai。
+ */
+@Service
+public class ClubManagementService {
+    public record ClubInput(
+            @NotBlank(message = "请输入跑团名称") @Size(max = 100, message = "跑团名称不能超过100字") String name,
+            @Size(max = 200000, message = "跑团 Logo 过大") String logo,
+            @Size(max = 500, message = "跑团简介不能超过500字") String description,
+            @Size(max = 100, message = "所在地区不能超过100字") String region,
+            @Pattern(regexp = "GENERAL|COMPETITIVE|BEGINNER|TRAIL|CITY", message = "跑团类型不支持") String clubType,
+            @Pattern(regexp = "PUBLIC|APPROVAL|INVITE", message = "加入方式不支持") String joinType,
+            @Size(max = 1000, message = "跑团公告不能超过1000字") String announcement) {}
+    public record Eligibility(boolean eligible, BigDecimal recentDistanceM, BigDecimal requiredDistanceM,
+                              int windowDays, long ownedClubCount, int maxOwnedClubs, String reason) {}
+    public record ClubCard(String id, String clubCode, String name, String logo, String description, String region,
+                           String clubType, String joinType, String announcement, String ownerNickname,
+                           long memberCount, BigDecimal weekDistanceM, BigDecimal monthDistanceM,
+                           BigDecimal totalDistanceM, BigDecimal monthAverageDistanceM, long monthActiveMembers,
+                           String myRole, String joinStatus, Instant joinedAt, Instant createdAt) {}
+    public record ClubPage(List<ClubCard> records, long total, int page, int pageSize) {}
+    public record MyClubs(List<ClubCard> created, List<ClubCard> joined) {}
+
+    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
+    private static final Set<String> SORTS = Set.of("ALL", "HOT", "NEW", "ACTIVE", "MONTH_DISTANCE");
+    private final JdbcTemplate jdbc;
+    private final SecureRandom random = new SecureRandom();
+
+    public ClubManagementService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+
+    private void requireUser(Long user) {
+        var rows = jdbc.queryForList("SELECT role,enabled FROM sys_user WHERE id=?", user);
+        if (rows.isEmpty() || !Boolean.TRUE.equals(rows.get(0).get("enabled")) || !"USER".equals(rows.get(0).get("role")))
+            throw new ApiException(403, "当前账号不能使用跑团中心");
+    }
+
+    private String setting(String key) {
+        var values = jdbc.query("SELECT setting_value FROM sys_setting WHERE setting_key=?",
+                (row, index) -> row.getString(1), key);
+        return values.isEmpty() ? null : values.get(0);
+    }
+
+    private BigDecimal decimalSetting(String key, String fallback) {
+        try {
+            String value = setting(key);
+            BigDecimal parsed = new BigDecimal(value == null ? fallback : value.trim());
+            return parsed.signum() < 0 ? new BigDecimal(fallback) : parsed;
+        } catch (Exception ignored) { return new BigDecimal(fallback); }
+    }
+
+    private int intSetting(String key, int fallback, int min, int max) {
+        try {
+            String value = setting(key);
+            int parsed = Integer.parseInt(value == null ? "" : value.trim());
+            return parsed < min || parsed > max ? fallback : parsed;
+        } catch (Exception ignored) { return fallback; }
+    }
+
+    /** 创建资格：近 N 天跑量门槛与最多创建数均可配置，后端实时校验。 */
+    public Eligibility eligibility(Long user) {
+        requireUser(user);
+        int days = intSetting("club.create.window-days", 30, 1, 365);
+        BigDecimal requiredKm = decimalSetting("club.create.min-distance-km", "100");
+        int maxOwned = intSetting("club.create.max-owned", 1, 0, 100);
+        BigDecimal recent = jdbc.queryForObject("""
+                SELECT COALESCE(SUM(distance_m),0) FROM running_activity
+                WHERE user_id=? AND deleted=FALSE AND sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
+                  AND start_time>=?
+                """, BigDecimal.class, user, Timestamp.from(Instant.now().minus(Duration.ofDays(days))));
+        if (recent == null) recent = BigDecimal.ZERO;
+        BigDecimal requiredM = requiredKm.multiply(BigDecimal.valueOf(1000));
+        long owned = count("SELECT COUNT(*) FROM running_club WHERE owner_user_id=? AND status='ACTIVE' AND deleted=FALSE", user);
+        String reason = null;
+        if (owned >= maxOwned) reason = "每个用户最多创建 " + maxOwned + " 个跑团，你已创建 " + owned + " 个";
+        else if (recent.compareTo(requiredM) < 0)
+            reason = "近 " + days + " 天跑量需达到 " + requiredKm.stripTrailingZeros().toPlainString()
+                    + " km，当前 " + recent.divide(BigDecimal.valueOf(1000), 1, RoundingMode.HALF_UP).toPlainString() + " km";
+        return new Eligibility(reason == null, recent, requiredM, days, owned, maxOwned, reason);
+    }
+
+    private long count(String sql, Object... args) {
+        Long value = jdbc.queryForObject(sql, Long.class, args);
+        return value == null ? 0 : value;
+    }
+
+    private String clean(String value) {
+        if (value == null) return null;
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private ClubInput normalized(ClubInput input) {
+        String logo = clean(input.logo());
+        if (logo != null && !logo.startsWith("data:image/") && !logo.startsWith("https://") && !logo.startsWith("http://"))
+            throw new ApiException(400, "跑团 Logo 只支持图片上传或 http/https 链接");
+        return new ClubInput(input.name().trim(), logo, clean(input.description()), clean(input.region()),
+                input.clubType() == null ? "GENERAL" : input.clubType(),
+                input.joinType() == null ? "APPROVAL" : input.joinType(), clean(input.announcement()));
+    }
+
+    private String newClubCode() {
+        byte[] bytes = new byte[4];
+        random.nextBytes(bytes);
+        return "CLUB-" + HexFormat.of().withUpperCase().formatHex(bytes);
+    }
+
+    /** 创建跑团：资格校验、唯一编码、团长成员行、操作日志同一事务。 */
+    @Transactional
+    public ClubCard create(Long user, ClubInput raw) {
+        Eligibility eligibility = eligibility(user);
+        if (!eligibility.eligible()) throw new ApiException(403, eligibility.reason());
+        ClubInput input = normalized(raw);
+        for (int attempt = 0; attempt < 20; attempt++) {
+            try {
+                var keys = new GeneratedKeyHolder();
+                String code = newClubCode();
+                jdbc.update(connection -> {
+                    var statement = connection.prepareStatement("""
+                            INSERT INTO running_club(club_code,club_name,club_logo,description,region,club_type,join_type,announcement,owner_user_id,member_count)
+                            VALUES(?,?,?,?,?,?,?,?,?,1)
+                            """, new String[] {"id"});
+                    statement.setString(1, code);
+                    statement.setString(2, input.name());
+                    statement.setString(3, input.logo());
+                    statement.setString(4, input.description());
+                    statement.setString(5, input.region());
+                    statement.setString(6, input.clubType());
+                    statement.setString(7, input.joinType());
+                    statement.setString(8, input.announcement());
+                    statement.setLong(9, user);
+                    return statement;
+                }, keys);
+                long clubId = keys.getKey().longValue();
+                jdbc.update("INSERT INTO running_club_member(club_id,user_id,role,status) VALUES(?,?,'OWNER','ACTIVE')", clubId, user);
+                jdbc.update("INSERT INTO running_club_operation_log(club_id,operator_user_id,operation_type,operation_detail) VALUES(?,?,'CLUB_CREATED',?)",
+                        clubId, user, "创建跑团：" + input.name());
+                return detail(user, clubId);
+            } catch (DuplicateKeyException collision) {
+                // 跑团编码撞唯一索引，换一个重试。
+            }
+        }
+        throw new ApiException(503, "跑团编码生成失败，请稍后重试");
+    }
+
+    /** 修改跑团资料：仅团长（副团长权限在 Batch 004 成员管理中开放）。 */
+    @Transactional
+    public ClubCard update(Long user, long clubId, ClubInput raw) {
+        requireUser(user);
+        var owners = jdbc.queryForList(
+                "SELECT owner_user_id FROM running_club WHERE id=? AND status='ACTIVE' AND deleted=FALSE", clubId);
+        if (owners.isEmpty()) throw new ApiException(404, "跑团不存在");
+        if (((Number) owners.get(0).get("owner_user_id")).longValue() != user)
+            throw new ApiException(403, "只有团长可以修改跑团资料");
+        ClubInput input = normalized(raw);
+        jdbc.update("""
+                UPDATE running_club SET club_name=?,club_logo=?,description=?,region=?,club_type=?,join_type=?,announcement=?,updated_at=CURRENT_TIMESTAMP
+                WHERE id=?
+                """, input.name(), input.logo(), input.description(), input.region(), input.clubType(),
+                input.joinType(), input.announcement(), clubId);
+        jdbc.update("INSERT INTO running_club_operation_log(club_id,operator_user_id,operation_type,operation_detail) VALUES(?,?,'CLUB_UPDATED',?)",
+                clubId, user, "修改跑团资料：" + input.name());
+        return detail(user, clubId);
+    }
+
+    private Timestamp weekStart() {
+        LocalDate monday = LocalDate.now(ZONE).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+        return Timestamp.from(monday.atStartOfDay(ZONE).toInstant());
+    }
+
+    private Timestamp monthStart() {
+        return Timestamp.from(LocalDate.now(ZONE).withDayOfMonth(1).atStartOfDay(ZONE).toInstant());
+    }
+
+    /**
+     * 卡片查询：成员数实时数 ACTIVE 成员；跑量汇总成员未关闭基础共享的跑步记录。
+     * 参数顺序固定：week, month, month, month, user(role), user(application), user(invite)。
+     */
+    private String cardSelect() {
+        return """
+                SELECT c.id,c.club_code,c.club_name,c.club_logo,c.description,c.region,c.club_type,c.join_type,c.announcement,
+                  owner.nickname AS owner_nickname,c.created_at,
+                  (SELECT COUNT(*) FROM running_club_member m WHERE m.club_id=c.id AND m.status='ACTIVE') AS member_count,
+                  COALESCE(SUM(CASE WHEN a.start_time>=? THEN a.distance_m ELSE 0 END),0) AS week_distance,
+                  COALESCE(SUM(CASE WHEN a.start_time>=? THEN a.distance_m ELSE 0 END),0) AS month_distance,
+                  COALESCE(SUM(a.distance_m),0) AS total_distance,
+                  COUNT(DISTINCT CASE WHEN a.start_time>=? THEN a.user_id END) AS month_active,
+                  mine.role AS my_role,mine.joined_at,
+                  CASE WHEN mine.user_id IS NOT NULL THEN 'JOINED'
+                       WHEN EXISTS(SELECT 1 FROM running_club_application ap WHERE ap.club_id=c.id AND ap.user_id=? AND ap.status='PENDING') THEN 'PENDING'
+                       WHEN EXISTS(SELECT 1 FROM running_club_invitation iv WHERE iv.club_id=c.id AND iv.invitee_user_id=? AND iv.status='PENDING') THEN 'INVITED'
+                       ELSE 'NONE' END AS join_status
+                FROM running_club c
+                JOIN sys_user owner ON owner.id=c.owner_user_id
+                LEFT JOIN running_club_member mine ON mine.club_id=c.id AND mine.user_id=? AND mine.status='ACTIVE'
+                LEFT JOIN running_club_member member ON member.club_id=c.id AND member.status='ACTIVE'
+                LEFT JOIN running_data_sharing sharing ON sharing.user_id=member.user_id
+                LEFT JOIN running_activity a ON a.user_id=member.user_id AND a.deleted=FALSE
+                  AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
+                  AND COALESCE(sharing.share_activity,TRUE)=TRUE
+                """;
+    }
+
+    private String cardGroup() {
+        return " GROUP BY c.id,c.club_code,c.club_name,c.club_logo,c.description,c.region,c.club_type,c.join_type,"
+                + "c.announcement,owner.nickname,c.created_at,mine.role,mine.joined_at,mine.user_id ";
+    }
+
+    private ClubCard mapCard(ResultSet row) throws SQLException {
+        long members = row.getLong("member_count");
+        BigDecimal month = row.getBigDecimal("month_distance");
+        BigDecimal average = members == 0 ? BigDecimal.ZERO
+                : month.divide(BigDecimal.valueOf(members), 3, RoundingMode.HALF_UP);
+        Timestamp joined = row.getTimestamp("joined_at");
+        Timestamp created = row.getTimestamp("created_at");
+        return new ClubCard(String.valueOf(row.getLong("id")), row.getString("club_code"), row.getString("club_name"),
+                row.getString("club_logo"), row.getString("description"), row.getString("region"),
+                row.getString("club_type"), row.getString("join_type"), row.getString("announcement"),
+                row.getString("owner_nickname"), members, row.getBigDecimal("week_distance"), month,
+                row.getBigDecimal("total_distance"), average, row.getLong("month_active"),
+                row.getString("my_role"), row.getString("join_status"),
+                joined == null ? null : joined.toInstant(), created == null ? null : created.toInstant());
+    }
+
+    private List<Object> cardArgs(Long user) {
+        List<Object> args = new ArrayList<>();
+        args.add(weekStart()); args.add(monthStart()); args.add(monthStart());
+        args.add(user); args.add(user); args.add(user);
+        return args;
+    }
+
+    /** 跑团广场：搜索名称/简介/地区/编码，筛选全部/热门/最新/活跃/地区/规模，分页。 */
+    public ClubPage browse(Long user, String keyword, String sort, String region, String size, int page, int pageSize) {
+        requireUser(user);
+        String order = switch (sort == null ? "ALL" : sort.toUpperCase(Locale.ROOT)) {
+            case "HOT" -> "member_count DESC,month_distance DESC,c.id DESC";
+            case "NEW" -> "c.created_at DESC,c.id DESC";
+            case "ACTIVE" -> "month_active DESC,month_distance DESC,c.id DESC";
+            case "MONTH_DISTANCE" -> "month_distance DESC,member_count DESC,c.id DESC";
+            case "ALL" -> "c.id DESC";
+            default -> throw new ApiException(400, "筛选方式不支持");
+        };
+        int safePage = Math.max(1, page);
+        int safeSize = Math.min(50, Math.max(1, pageSize));
+        StringBuilder where = new StringBuilder(" WHERE c.status='ACTIVE' AND c.deleted=FALSE ");
+        List<Object> args = cardArgs(user);
+        String term = keyword == null ? "" : keyword.trim();
+        if (!term.isEmpty()) {
+            if (term.length() > 100 || term.chars().anyMatch(Character::isISOControl))
+                throw new ApiException(400, "搜索关键词不合法");
+            String like = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+            where.append(" AND (c.club_name LIKE ? ESCAPE '\\' OR c.description LIKE ? ESCAPE '\\' OR c.region LIKE ? ESCAPE '\\' OR UPPER(c.club_code)=?) ");
+            args.add(like); args.add(like); args.add(like); args.add(term.toUpperCase(Locale.ROOT));
+        }
+        String regionTerm = region == null ? "" : region.trim();
+        if (!regionTerm.isEmpty()) { where.append(" AND c.region=? "); args.add(regionTerm); }
+        String sizeFilter = size == null ? "" : size.trim().toUpperCase(Locale.ROOT);
+        String having = switch (sizeFilter) {
+            case "" -> "";
+            case "SMALL" -> " HAVING member_count BETWEEN 1 AND 10 ";
+            case "MEDIUM" -> " HAVING member_count BETWEEN 11 AND 50 ";
+            case "LARGE" -> " HAVING member_count>50 ";
+            default -> throw new ApiException(400, "成员规模筛选不支持");
+        };
+        String base = cardSelect() + where + cardGroup() + having;
+        long total = count("SELECT COUNT(*) FROM (" + base + ") clubs", args.toArray());
+        List<Object> pageArgs = new ArrayList<>(args);
+        pageArgs.add(safeSize);
+        pageArgs.add((safePage - 1) * safeSize);
+        List<ClubCard> records = jdbc.query(base + " ORDER BY " + order + " LIMIT ? OFFSET ?",
+                (row, index) -> mapCard(row), pageArgs.toArray());
+        return new ClubPage(records, total, safePage, safeSize);
+    }
+
+    /** 我的跑团：我创建的与我加入的（不含自己创建的）分开返回。 */
+    public MyClubs mine(Long user) {
+        requireUser(user);
+        String sql = cardSelect() + " WHERE c.status='ACTIVE' AND c.deleted=FALSE AND mine.user_id IS NOT NULL "
+                + cardGroup() + " ORDER BY mine.joined_at DESC,c.id DESC";
+        List<ClubCard> all = jdbc.query(sql, (row, index) -> mapCard(row), cardArgs(user).toArray());
+        return new MyClubs(
+                all.stream().filter(club -> "OWNER".equals(club.myRole())).toList(),
+                all.stream().filter(club -> !"OWNER".equals(club.myRole())).toList());
+    }
+
+    /** 跑团详情基础信息与统计；广场可见的跑团均可查看，成员数据在后续批次按共享权限开放。 */
+    public ClubCard detail(Long user, long clubId) {
+        requireUser(user);
+        String sql = cardSelect() + " WHERE c.id=? AND c.status='ACTIVE' AND c.deleted=FALSE " + cardGroup();
+        List<Object> args = cardArgs(user);
+        args.add(clubId);
+        var rows = jdbc.query(sql, (row, index) -> mapCard(row), args.toArray());
+        if (rows.isEmpty()) throw new ApiException(404, "跑团不存在");
+        return rows.get(0);
+    }
+
+    /** 广场地区筛选项：已有跑团的地区去重。 */
+    public List<String> regions(Long user) {
+        requireUser(user);
+        return jdbc.queryForList("""
+                SELECT DISTINCT region FROM running_club
+                WHERE status='ACTIVE' AND deleted=FALSE AND region IS NOT NULL AND region<>''
+                ORDER BY region LIMIT 100
+                """, String.class);
+    }
+}

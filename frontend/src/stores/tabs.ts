@@ -4,9 +4,9 @@ import {ref} from 'vue';
 export interface WorkspaceTab {path:string;title:string;pinned:boolean;cacheId:number}
 export type CloseKind='others'|'all'|'left'|'right';
 export interface ClosePlan {paths:string[];target:string}
-const titles:Record<string,string>={'/dashboard':'工作台','/activities':'运动记录','/analytics':'数据分析','/fit-import':'手动导入','/club':'跑团中心','/devices':'设备管理','/admin/users':'用户管理','/admin/platforms':'设备平台','/admin/permissions':'权限管理','/admin/settings':'系统配置','/forbidden':'访问权限'};
+const titles:Record<string,string>={'/dashboard':'工作台','/activities':'运动记录','/analytics':'数据分析','/fit-import':'手动导入','/club/plaza':'跑团广场','/club/mine':'我的跑团','/club/my-runner':'我的跑友','/devices':'设备管理','/admin/users':'用户管理','/admin/platforms':'设备平台','/admin/permissions':'权限管理','/admin/settings':'系统配置','/forbidden':'访问权限'};
 export function tabPath(path:string):string{return path.split(/[?#]/)[0]!.replace(/\/+$/,'')||'/';}
-function valid(path:string){return Object.prototype.hasOwnProperty.call(titles,path)||/^\/activities\/[1-9]\d{0,18}$/.test(path);}
+function valid(path:string){return Object.prototype.hasOwnProperty.call(titles,path)||/^\/activities\/[1-9]\d{0,18}$/.test(path)||/^\/club\/[1-9]\d{0,18}$/.test(path);}
 function titleFor(path:string,title:string){
  if(/^\/activities\//.test(path)){
   if(/^(户外跑|室内跑|越野跑|骑行|游泳|步行|力量训练|其他运动) · \d{4}-\d{2}-\d{2}$/.test(title))return title;
@@ -16,6 +16,7 @@ function titleFor(path:string,title:string){
   if(kind&&date&&Number(date[2])>=1&&Number(date[2])<=12&&Number(date[3])>=1&&Number(date[3])<=31)return kind+' · '+date[1]+'-'+date[2]!.padStart(2,'0')+'-'+date[3]!.padStart(2,'0');
   return '运动详情';
  }
+ if(/^\/club\//.test(path))return title&&title!=='跑团详情'?title.slice(0,80):'跑团详情';
  return titles[path]??title.slice(0,80);
 }
 
