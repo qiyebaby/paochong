@@ -120,7 +120,7 @@ async function submitForm() {
 // ---------- 批量生成 ----------
 const batchOpen = ref(false);
 const batchForm = reactive({
-  count: 20, cityMode: 'RANDOM', city: '杭州', slotMode: 'RANDOM', autoEnable: true, historyCount: 12,
+  count: 20, cityMode: 'RANDOM', city: '杭州', slotMode: 'RANDOM', autoEnable: true, historyMin: 5, historyMax: 25,
   weights: { BEGINNER: 3, NORMAL: 5, ADVANCED: 2, LONG: 1 } as Record<string, number>,
 });
 async function submitBatch() {
@@ -130,7 +130,7 @@ async function submitBatch() {
     const res = await aiUserApi.batch({
       count: batchForm.count, cityMode: batchForm.cityMode, city: batchForm.city,
       levelWeights: batchForm.weights, slotMode: batchForm.slotMode,
-      autoEnable: batchForm.autoEnable, historyCount: batchForm.historyCount,
+      autoEnable: batchForm.autoEnable, historyMin: Math.min(batchForm.historyMin, batchForm.historyMax), historyMax: Math.max(batchForm.historyMin, batchForm.historyMax),
     });
     message.success(`已生成 ${res.created} 个 AI 用户`);
     batchOpen.value = false; page.value = 1; await load();
@@ -342,7 +342,9 @@ onActivated(() => { void load(); });
       <div class="ai-form-grid">
         <label>生成数量<InputNumber v-model:value="batchForm.count" :min="1" :max="200" style="width:100%" />
           <small>预计生成 {{ batchForm.count }} 个用户</small></label>
-        <label>每人历史跑步数据（条）<InputNumber v-model:value="batchForm.historyCount" :min="0" :max="200" style="width:100%" /></label>
+        <label>每人历史跑步数据范围（条）
+          <span class="ai-range"><InputNumber v-model:value="batchForm.historyMin" :min="0" :max="200" /><em>至</em><InputNumber v-model:value="batchForm.historyMax" :min="0" :max="200" /></span>
+          <small>每人在范围内随机生成，不会人人相同</small></label>
         <label>城市范围<Radio.Group v-model:value="batchForm.cityMode">
           <Radio value="RANDOM">全国随机</Radio><Radio value="FIXED">指定城市</Radio></Radio.Group></label>
         <label v-if="batchForm.cityMode === 'FIXED'">指定城市<Select v-model:value="batchForm.city" style="width:100%"
@@ -357,7 +359,7 @@ onActivated(() => { void load(); });
         <label v-for="l in LEVELS" :key="l.value">{{ l.label }}
           <InputNumber v-model:value="batchForm.weights[l.value]" :min="0" :max="20" /></label>
       </div>
-      <p class="ai-note">昵称与头像随机生成，自动加入跑团；跑团不足时达标用户会创建跑团。</p>
+      <p class="ai-note">昵称与头像随机生成；多数人有固定时段与常去地点、偶尔变化，部分人会加入跑团，跑团不足时达标用户会创建跑团。</p>
     </Modal>
 
     <!-- 行为日志 -->

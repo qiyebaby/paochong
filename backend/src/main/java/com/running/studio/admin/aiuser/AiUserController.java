@@ -36,7 +36,8 @@ public class AiUserController {
     public record CreateInput(@Size(max = 100) String nickname, @Valid @NotNull ConfigInput config, @Min(0) @Max(200) Integer historyCount) {}
     public record UpdateInput(@Size(max = 100) String nickname, @Valid @NotNull ConfigInput config) {}
     public record BatchInput(@Min(1) @Max(200) int count, String cityMode, String city,
-                             Map<String, Integer> levelWeights, String slotMode, Boolean autoEnable, @Min(0) @Max(200) Integer historyCount) {}
+                             Map<String, Integer> levelWeights, String slotMode, Boolean autoEnable, @Min(0) @Max(200) Integer historyCount,
+                             @Min(0) @Max(200) Integer historyMin, @Min(0) @Max(200) Integer historyMax) {}
     public record BatchActionInput(@NotEmpty List<Long> ids,
                                    @Pattern(regexp = "ENABLE|PAUSE|DELETE|CLEAR_ACTIVITIES") String action) {}
     public record ControlInput(@NotNull Boolean enabled) {}
@@ -86,8 +87,14 @@ public class AiUserController {
     @PostMapping("/batch")
     public ApiResponse<Map<String, Integer>> batch(Authentication auth, @Valid @RequestBody BatchInput input) {
         actor(auth);
-        int created = service.batch(input.count(), input.cityMode(), input.city(), input.levelWeights(),
-                input.slotMode(), input.autoEnable() == null || input.autoEnable(), input.historyCount() == null ? 12 : input.historyCount());
+        int created = (input.historyMin() != null || input.historyMax() != null)
+                ? service.batch(input.count(), input.cityMode(), input.city(), input.levelWeights(),
+                        input.slotMode(), input.autoEnable() == null || input.autoEnable(),
+                        input.historyMin() == null ? 0 : input.historyMin(),
+                        input.historyMax() == null ? 200 : input.historyMax())
+                : service.batch(input.count(), input.cityMode(), input.city(), input.levelWeights(),
+                        input.slotMode(), input.autoEnable() == null || input.autoEnable(),
+                        input.historyCount() == null ? 12 : input.historyCount());
         return ApiResponse.success(Map.of("created", created));
     }
 
