@@ -64,7 +64,6 @@ onMounted(()=>{window.addEventListener('studio-session-expired',sessionExpired);
     <header class="topbar"><div class="breadcrumb"><span>跑虫</span><span>/</span><strong>{{title}}</strong></div><div class="top-actions"><div class="appearance-tools" role="group" aria-label="外观快捷设置"><button class="studio-button" type="button" aria-label="外观设置" title="外观设置" @click="themePanelOpen=true"><StudioIcon name="settings"/></button><button class="studio-button" id="theme-toggle" type="button" :aria-label="appearance.theme==='dark'?'切换到亮色模式':'切换到暗色模式'" :title="appearance.theme==='dark'?'切换到亮色模式':'切换到暗色模式'" :aria-pressed="appearance.theme==='dark'" @click="appearance.toggle"><StudioIcon :name="appearance.theme==='dark'?'sun':'moon'"/></button></div><ProfileAccount :key="accountScope" @logout="logout"/></div></header>
     <WorkspaceTabs />
     <main><WorkspaceView :key="accountScope"/></main>
-    <footer><span>跑虫</span><span>保持热爱，跑好每一步。</span></footer>
    </div>
   </div>
   <div v-else class="login-shell"><button class="studio-button login-theme" type="button" :aria-label="appearance.theme === 'dark' ? '切换到亮色模式' : '切换到暗色模式'" @click="appearance.toggle"><StudioIcon :name="appearance.theme === 'dark' ? 'sun' : 'moon'" />{{appearance.theme==='dark'?'亮色模式':'暗色模式'}}</button><RouterView v-if="['/login','/register'].includes(route.path)" /></div>
@@ -77,7 +76,6 @@ onMounted(()=>{window.addEventListener('studio-session-expired',sessionExpired);
 @media(min-width:761px){
  .records-workspace .workspace{height:100dvh;display:flex;flex-direction:column;overflow:hidden}
  .records-workspace .workspace>main{flex:1;min-height:0;display:flex;flex-direction:column;padding:10px 14px;overflow:hidden}
- .records-workspace .workspace>footer{flex-shrink:0;padding:5px 14px;font-size:12px;line-height:18px}
  .records-workspace .topbar{height:44px;flex-shrink:0;padding:0 16px}
  .records-workspace :deep(.workspace-tabs.workspace-tabs-modern){height:36px;min-height:36px;top:44px;flex-shrink:0;padding:0 14px;gap:8px}
  .records-workspace :deep(.workspace-tabs-modern .workspace-tab){height:32px}.records-workspace :deep(.tabs-tools){margin:3px 0;padding-left:8px}.records-workspace :deep(.tabs-error){max-width:120px}
