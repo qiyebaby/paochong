@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import {computed,reactive,ref,watch} from 'vue';
-import {Alert,Button,Form,Input,InputNumber,Modal} from 'ant-design-vue';
+import {computed,onMounted,reactive,ref,watch} from 'vue';
+import {Alert,Button,Form,Input,InputNumber,message,Modal} from 'ant-design-vue';
 import {toastOnError} from '../error-toast';
 import {profileApi,type UserProfile} from '../api/profile';
+import {clubApi,type MyRunner} from '../api/club';
 import {errorMessage} from '../api/client';
 import defaultAvatar from '../assets/images/logo-mark.webp';
 const props=defineProps<{profile:UserProfile;prompt:boolean}>();
@@ -16,12 +17,35 @@ const avatar=computed(()=>!avatarFailed.value&&form.avatar?form.avatar:defaultAv
 const missing=computed(()=>props.profile.missingFields.map(key=>({nickname:'昵称',age:'年龄',weightKg:'体重'} as Record<string,string>)[key]??key).join('、'));
 function changed(field:string){dirty.value=true;edited.add(field);}
 async function chooseAvatar(event:Event){const file=(event.target as HTMLInputElement).files?.[0];if(!file)return;if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>3*1024*1024){error.value='请选择3MB以内的PNG、JPEG或WebP图片';return;}uploading.value=true;error.value='';const url=URL.createObjectURL(file);try{const image=new Image();image.src=url;await image.decode();const canvas=document.createElement('canvas');canvas.width=256;canvas.height=256;const context=canvas.getContext('2d');if(!context)throw new Error('当前浏览器无法处理图片');const side=Math.min(image.width,image.height);context.fillStyle='#ffffff';context.fillRect(0,0,256,256);context.drawImage(image,(image.width-side)/2,(image.height-side)/2,side,side,0,0,256,256);form.avatar=canvas.toDataURL('image/jpeg',.88);changed('avatar');}catch{error.value='图片无法读取，请重新选择';}finally{URL.revokeObjectURL(url);uploading.value=false;if(picker.value)picker.value.value='';}}
+const runner=ref<MyRunner>();
+onMounted(async()=>{try{runner.value=await clubApi.me();}catch{/* 无跑团权限时不展示跑友信息 */}});
+function runnerKm(meters:number){return (meters/1000).toFixed(1);}
+async function copyRunnerCode(){
+ if(!runner.value)return;
+ try{await navigator.clipboard.writeText(runner.value.runnerCode);}
+ catch{
+  const area=document.createElement('textarea');area.value=runner.value.runnerCode;area.style.position='fixed';area.style.opacity='0';
+  document.body.appendChild(area);area.select();
+  const ok=document.execCommand('copy');area.remove();
+  if(!ok){message.error('复制失败，请长按编码手动复制');return;}
+ }
+ message.success('跑友编码已复制：'+runner.value.runnerCode);
+}
 async function save(){if(saving.value||uploading.value)return;saving.value=true;error.value='';try{const latest=await profileApi.get();version.value=latest.version;const value=await profileApi.save({nickname:edited.has('nickname')?(form.nickname.trim()||'跑虫'):latest.nickname,avatar:form.avatar,age:form.age,weightKg:form.weightKg,signature:form.signature.trim()||null,maxHeartRate:form.maxHeartRate,restingHeartRate:form.restingHeartRate,version:version.value,fields:[...new Set([...edited,'nickname'])]});emit('saved',value);}catch(cause){error.value=errorMessage(cause);}finally{saving.value=false;}}
 </script>
 <template>
  <Modal :open="true" :title="prompt?'完善个人信息':'个人信息设置'" :width="560" :footer="null" :mask-closable="!saving" :closable="!saving" @cancel="emit('close')">
   <div class="profile-settings">
    <p class="profile-intro">让跑虫更了解你。已授权设备中的资料会自动补齐，手动修改会优先保留。</p>
+   <section v-if="runner" class="runner-info">
+    <div class="runner-code"><span>跑友编码</span><strong>{{runner.runnerCode}}</strong>
+     <Button size="small" @click="copyRunnerCode">复制编码</Button></div>
+    <div class="runner-stats">
+     <span>近30天 <strong>{{runnerKm(runner.last30DistanceM)}} km</strong></span>
+     <span>累计跑量 <strong>{{runnerKm(runner.totalDistanceM)}} km</strong></span>
+     <span>加入 / 创建跑团 <strong>{{runner.joinedClubCount}} / {{runner.createdClubCount}}</strong></span>
+    </div>
+   </section>
    <Alert v-if="prompt&&missing" type="info" show-icon :message="'还可以完善：'+missing+'。今天最多提醒一次，也可以稍后填写。'"/>
    <Form :model="form" layout="vertical" @finish="save">
     <div class="profile-avatar-editor"><img :src="avatar" alt="个人头像" referrerpolicy="no-referrer" @error="avatarFailed=true"/><div><strong>我的头像</strong><p>支持PNG、JPEG、WebP，最大3MB</p><div class="profile-avatar-actions"><Button :loading="uploading" :disabled="saving" @click="picker?.click()">更换头像</Button><Button :disabled="saving" @click="form.avatar=null;changed('avatar')">使用跑虫头像</Button></div></div><input ref="picker" type="file" accept="image/png,image/jpeg,image/webp" hidden @change="chooseAvatar"/></div>
@@ -35,5 +59,10 @@ async function save(){if(saving.value||uploading.value)return;saving.value=true;
  </Modal>
 </template>
 <style scoped>
-.profile-settings{display:flex;flex-direction:column;gap:14px;color:var(--text)}.profile-intro{margin:0;color:var(--muted);font-size:13px;line-height:1.8}.profile-avatar-editor{display:flex;align-items:center;gap:18px;padding:18px 0 22px}.profile-avatar-editor>img{width:78px;height:78px;border-radius:50%;object-fit:cover;background:white;border:1px solid var(--border)}.profile-avatar-editor strong{font-size:14px}.profile-avatar-editor p{font-size:12px;color:var(--muted);margin:5px 0 10px}.profile-avatar-actions{display:flex;flex-wrap:wrap;gap:8px}.profile-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.profile-form-grid :deep(.ant-input-number-group-wrapper){width:100%}.profile-source{display:block;margin-top:5px;color:var(--muted);font-size:12px}.profile-footer{display:flex;justify-content:flex-end;gap:10px;padding-top:6px}@media(max-width:520px){.profile-avatar-editor{gap:12px}.profile-avatar-editor>img{width:64px;height:64px}.profile-form-grid{grid-template-columns:1fr;gap:0}}
+.profile-settings{display:flex;flex-direction:column;gap:14px;color:var(--text)}.profile-intro{margin:0;color:var(--muted);font-size:13px;line-height:1.8}.profile-avatar-editor{display:flex;align-items:center;gap:18px;padding:18px 0 22px}.profile-avatar-editor>img{width:78px;height:78px;border-radius:50%;object-fit:cover;background:white;border:1px solid var(--border)}.profile-avatar-editor strong{font-size:14px}.profile-avatar-editor p{font-size:12px;color:var(--muted);margin:5px 0 10px}.profile-avatar-actions{display:flex;flex-wrap:wrap;gap:8px}.profile-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.profile-form-grid :deep(.ant-input-number-group-wrapper){width:100%}.profile-source{display:block;margin-top:5px;color:var(--muted);font-size:12px}.profile-footer{display:flex;justify-content:flex-end;gap:10px;padding-top:6px}.runner-info{border:1px solid var(--border);border-radius:10px;padding:14px 16px;background:var(--soft,var(--surface))}
+.runner-code{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.runner-code span{font-size:12px;color:var(--muted)}
+.runner-code strong{font-size:16px;letter-spacing:1px;font-family:Consolas,monospace}
+.runner-stats{display:flex;gap:20px;flex-wrap:wrap;margin-top:10px}
+.runner-stats span{font-size:12px;color:var(--muted)}.runner-stats strong{font-size:13px;color:var(--text);margin-left:4px}
+@media(max-width:520px){.profile-avatar-editor{gap:12px}.profile-avatar-editor>img{width:64px;height:64px}.profile-form-grid{grid-template-columns:1fr;gap:0}}
 </style>
