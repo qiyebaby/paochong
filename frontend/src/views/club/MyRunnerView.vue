@@ -4,7 +4,6 @@ import {Empty,message,Spin,Switch} from 'ant-design-vue';
 import {clubApi,type MyRunner,type RunnerSearchResult,type SharingSettings} from '../../api/club';
 import {errorMessage} from '../../api/client';
 import {toastOnError} from '../../error-toast';
-import StudioIcon from '../../components/StudioIcon.vue';
 import defaultAvatar from '../../assets/images/logo-mark.webp';
 
 const me=ref<MyRunner>();const loading=ref(false);const error=ref('');toastOnError(error);
@@ -61,24 +60,17 @@ function stop(){active=false;++request;}
 onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
 </script>
 <template>
- <div class="page-heading"><div><div class="overline">RUNNING CLUB</div><h1>我的跑友</h1><p>我的跑友身份卡、跑友搜索与数据共享设置。</p></div></div>
  <Spin :spinning="loading">
   <template v-if="me">
-   <section class="identity-card">
-    <img class="identity-avatar" :src="avatar" alt="" referrerpolicy="no-referrer" @error="avatarFailed=true"/>
-    <div class="identity-main">
-     <div class="identity-name">{{me.nickname}}</div>
-     <div class="identity-code"><span>跑友编码</span><strong>{{me.runnerCode}}</strong>
-      <button type="button" class="copy-button" @click="copyCode(me.runnerCode)">复制编码</button></div>
-     <p class="identity-hint">编码永久唯一、不可修改；把编码发给跑友，对方即可搜索到你并邀请入团。</p>
+   <section class="panel runner-card">
+    <img class="runner-avatar" :src="avatar" alt="" referrerpolicy="no-referrer" @error="avatarFailed=true"/>
+    <div class="runner-identity"><strong>{{me.nickname}}</strong><span>跑友编码 {{me.runnerCode}}</span></div>
+    <button type="button" class="copy-button light" @click="copyCode(me.runnerCode)">复制编码</button>
+    <div class="runner-summary">
+     <span>近30天 <strong>{{km(me.last30DistanceM)}} km</strong></span>
+     <span>累计 <strong>{{km(me.totalDistanceM)}} km</strong></span>
+     <span>加入 / 创建 <strong>{{me.joinedClubCount}} / {{me.createdClubCount}}</strong></span>
     </div>
-    <StudioIcon name="users" class="identity-icon"/>
-   </section>
-   <section class="stat-grid">
-    <div class="stat-card"><span>近 30 天跑量</span><strong>{{km(me.last30DistanceM)}}<small> km</small></strong></div>
-    <div class="stat-card"><span>累计跑量</span><strong>{{km(me.totalDistanceM)}}<small> km</small></strong></div>
-    <div class="stat-card"><span>加入跑团</span><strong>{{me.joinedClubCount}}<small> 个</small></strong></div>
-    <div class="stat-card"><span>创建跑团</span><strong>{{me.createdClubCount}}<small> 个</small></strong></div>
    </section>
    <div class="club-columns">
     <section class="panel club-panel">
@@ -114,20 +106,14 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
  </Spin>
 </template>
 <style scoped>
-.identity-card{display:flex;align-items:center;gap:20px;padding:26px 28px;border-radius:14px;color:#fff;background:linear-gradient(120deg,#1d4ed8,#2563eb 55%,#38bdf8);box-shadow:0 10px 28px #2563eb33;margin-bottom:18px}
-.identity-avatar{width:76px;height:76px;border-radius:50%;object-fit:cover;background:#fff;border:3px solid #ffffff66;flex-shrink:0}
-.identity-main{flex:1;min-width:0}.identity-name{font-size:24px;font-weight:700;line-height:1.3}
-.identity-code{display:flex;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap}.identity-code span{font-size:12px;opacity:.85}
-.identity-code strong{font-size:19px;letter-spacing:1.5px;font-family:Consolas,monospace}
-.copy-button{padding:5px 13px;border:1px solid #ffffff88;border-radius:999px;background:#ffffff22;color:#fff;cursor:pointer;font-size:12px}
-.copy-button:hover{background:#ffffff3d}.copy-button.light{border-color:var(--border);background:var(--surface);color:var(--blue-text);flex-shrink:0}
-.copy-button.light:hover{background:var(--blue-soft)}
-.identity-hint{margin-top:8px;font-size:12px;color:#dbeafe}
-.identity-icon{width:88px;height:88px;opacity:.28;flex-shrink:0}
-.stat-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:18px}
-.stat-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:18px 20px;box-shadow:var(--shadow)}
-.stat-card span{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
-.stat-card strong{font-size:26px;font-weight:700;color:var(--blue-text)}.stat-card small{font-size:13px;font-weight:500;color:var(--muted)}
+.runner-card{display:flex;align-items:center;gap:14px;padding:14px 18px;border-radius:12px;margin-bottom:18px;flex-wrap:wrap}
+.runner-avatar{width:44px;height:44px;border-radius:50%;object-fit:cover;background:var(--blue-soft);flex-shrink:0}
+.runner-identity{display:flex;flex-direction:column;min-width:0}.runner-identity strong{font-size:15px;line-height:1.35}
+.runner-identity span{font-size:12px;color:var(--muted);font-family:Consolas,monospace;letter-spacing:.5px}
+.copy-button{padding:5px 13px;border:1px solid var(--border);border-radius:999px;background:var(--surface);color:var(--blue-text);cursor:pointer;font-size:12px;flex-shrink:0}
+.copy-button:hover{background:var(--blue-soft)}
+.runner-summary{display:flex;gap:22px;margin-left:auto;flex-wrap:wrap}
+.runner-summary span{font-size:12px;color:var(--muted)}.runner-summary strong{font-size:14px;color:var(--text);margin-left:4px}
 .club-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}
 .club-panel{padding:22px 24px;border-radius:12px}
 .club-panel h2{margin:0 0 6px;font-size:17px}.panel-hint{font-size:12px;margin-bottom:16px}
@@ -143,5 +129,5 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
 .runner-stats{display:flex;flex-direction:column;text-align:right;font-size:12px;color:var(--muted)}
 .sharing-list li{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:13px 2px;border-top:1px solid var(--border)}
 .sharing-list strong{display:block;font-size:14px;font-weight:600}.sharing-list span{font-size:12px;color:var(--muted)}
-@media(max-width:1000px){.club-columns{grid-template-columns:1fr}.stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.identity-icon{display:none}}
+@media(max-width:1000px){.club-columns{grid-template-columns:1fr}.runner-summary{margin-left:0}}
 </style>
