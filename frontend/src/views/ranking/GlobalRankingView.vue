@@ -163,7 +163,7 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
 .hero-meta{position:absolute;top:20px;right:24px;display:flex;align-items:center;gap:16px;color:#4a6a8a;font-size:13px}
 .help-button{border:1px solid #b9d4f2;background:rgba(255,255,255,.85);color:#1d6fd1;border-radius:999px;padding:4px 14px;cursor:pointer;font-size:13px}
 .help-button:hover{background:#fff}
-.podium{display:flex;align-items:flex-end;gap:14px;margin-top:18px;max-width:980px}
+.podium{display:flex;align-items:flex-end;justify-content:center;gap:14px;margin:18px auto 0;max-width:980px;width:100%}
 .podium-card{position:relative;flex:1;display:flex;align-items:center;gap:14px;padding:14px 18px;border-radius:12px;border:1px solid var(--border);background:rgba(255,255,255,.92)}
 .podium-card.place-1{flex:1.25;padding:20px 22px;background:linear-gradient(160deg,#fff6da,#fff);border-color:#f0cd6e;box-shadow:0 6px 18px rgba(232,169,28,.18)}
 .podium-card.place-2{background:linear-gradient(160deg,#eef2f8,#fff);border-color:#c3cede}
