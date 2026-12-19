@@ -9,6 +9,8 @@ import StudioIcon from '../../components/StudioIcon.vue';
 import ClubEditor from './ClubEditor.vue';
 import ClubMembersPanel from './ClubMembersPanel.vue';
 import ClubFeedPanel from './ClubFeedPanel.vue';
+import ClubLeaderboardPanel from './ClubLeaderboardPanel.vue';
+import ClubComparePanel from './ClubComparePanel.vue';
 const route=useRoute();const router=useRouter();
 const club=ref<Club>();const loading=ref(false);const editorOpen=ref(false);const tab=ref('activity');
 const logoFailed=ref(false);
@@ -56,8 +58,6 @@ async function copyCode(){
 const tabs=[
  {key:'activity',label:'跑团动态',hint:'成员最近的跑步记录将在数据共享批次开放，届时只展示成员授权共享的记录。'},
 
- {key:'ranking',label:'排行榜',hint:'周、月、累计排行榜将在排行榜批次开放。'},
- {key:'compare',label:'数据对比',hint:'2～4 名成员的数据对比将在排行榜批次开放。'},
 ];
 function start(){if(active)return;active=true;void load();}
 function stop(){active=false;++request;}
@@ -112,8 +112,14 @@ onMounted(start);onActivated(start);onBeforeUnmount(stop);
      <Tabs.TabPane v-if="isMember" key="members" tab="成员列表">
       <ClubMembersPanel :club-id="club.id" :my-role="club.myRole" mode="members" @changed="load"/>
      </Tabs.TabPane>
-     <Tabs.TabPane key="ranking" tab="排行榜"><Empty :description="tabs[1].hint"/></Tabs.TabPane>
-     <Tabs.TabPane key="compare" tab="数据对比"><Empty :description="tabs[2].hint"/></Tabs.TabPane>
+     <Tabs.TabPane key="ranking" tab="排行榜">
+      <ClubLeaderboardPanel v-if="isMember" :club-id="club.id"/>
+      <Empty v-else description="加入跑团后可查看成员排行榜"/>
+     </Tabs.TabPane>
+     <Tabs.TabPane key="compare" tab="数据对比">
+      <ClubComparePanel v-if="isMember" :club-id="club.id"/>
+      <Empty v-else description="加入跑团后可对比成员数据"/>
+     </Tabs.TabPane>
      <Tabs.TabPane v-if="isMember" key="settings" tab="跑团设置">
       <ClubMembersPanel :club-id="club.id" :my-role="club.myRole" mode="settings" @changed="load"/>
       <section class="leave-block">
