@@ -107,3 +107,31 @@ export const clubActivityApi={
   detail:(id:string,activityId:string)=>get<ClubActivityDetail>('/club/clubs/'+encodeURIComponent(id)+'/activities/'+encodeURIComponent(activityId)),
   setHidden:(activityId:string,hidden:boolean)=>send<{activityId:string;hidden:boolean;message:string}>('PUT','/club/activities/'+encodeURIComponent(activityId)+'/visibility',{hidden}),
 };
+
+export interface ClubRankRow {
+  rank:number;userId:string;nickname:string;avatar:string|null;runnerCode:string|null;
+  role:string;self:boolean;runCount:number;totalDistanceM:number;
+  totalDurationS:number|null;averagePaceSeconds:number|null;longestDistanceM:number|null;
+}
+export interface ClubLeaderboard {period:string;metric:string;from:string|null;to:string|null;rows:ClubRankRow[];}
+export interface ClubActivityOption {activityId:string;label:string;startTime:string;distanceM:number|null;}
+export interface ClubComparePerson {
+  userId:string;nickname:string;avatar:string|null;runnerCode:string|null;self:boolean;
+  activityId:string|null;activityLabel:string|null;
+  runCount:number;totalDistanceM:number|null;averageDistanceM:number|null;
+  averagePaceSeconds:number|null;averageHeartRate:number|null;averagePowerW:number|null;
+  averageCadence:number|null;vo2max:number|null;longestDistanceM:number|null;
+  best5kSeconds:number|null;best10kSeconds:number|null;bestHalfSeconds:number|null;bestFullSeconds:number|null;
+  availableActivities:ClubActivityOption[];
+}
+export interface ClubCompareResult {type:string;from:string|null;to:string|null;persons:ClubComparePerson[];}
+export interface ClubCompareInput {
+  userIds:string[];type:string;startDate:string|null;endDate:string|null;
+  activityIds:Record<string,string>;
+}
+export const clubStatsApi={
+  leaderboard:(id:string,period:string,metric:string)=>get<ClubLeaderboard>(
+    '/club/clubs/'+encodeURIComponent(id)+'/leaderboard?period='+period+'&metric='+metric),
+  compare:(id:string,input:ClubCompareInput)=>send<ClubCompareResult>(
+    'POST','/club/clubs/'+encodeURIComponent(id)+'/compare',input),
+};

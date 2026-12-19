@@ -15,6 +15,7 @@ export const router = createRouter({
     { path: '/fit-import', component: ()=>import('../views/fit-import/FitImportView.vue'), meta: { title: '手动导入',requiresAuth:true } },
     { path: '/club', redirect: '/club/plaza' },
     { path: '/club/plaza', component: ()=>import('../views/club/ClubPlazaView.vue'), meta: { title: '跑团广场',requiresAuth:true } },
+    { path: '/club/ranking', component: ()=>import('../views/club/ClubRankingView.vue'), meta: { title: '跑团排行榜',requiresAuth:true } },
     { path: '/club/mine', component: ()=>import('../views/club/MyClubsView.vue'), meta: { title: '我的跑团',requiresAuth:true } },
     { path: '/club/notifications', component: ()=>import('../views/club/ClubNotificationsView.vue'), meta: { title: '跑团通知',requiresAuth:true } },
     { path: '/club/my-runner', component: ()=>import('../views/club/MyRunnerView.vue'), meta: { title: '我的跑友',requiresAuth:true } },

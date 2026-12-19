@@ -32,7 +32,7 @@ import org.springframework.test.web.servlet.MockMvc;
 class ClubIntegrationTest {
     static final Path DIRECTORY=TestDatabase.directory();
     @DynamicPropertySource static void properties(DynamicPropertyRegistry values){values.add("studio.data-directory",()->DIRECTORY.toString().replace('\\','/'));values.add("spring.datasource.password",()->"isolated-club-tests");}
-    @Autowired JdbcTemplate jdbc;@Autowired ObjectMapper json;@Autowired ClubService club;@Autowired ClubManagementService clubs;@Autowired ClubMemberService members;@Autowired ClubActivityService clubActivities;@Autowired LocalAccountService accounts;@Autowired MockMvc mvc;@Autowired PasswordEncoder passwords;
+    @Autowired JdbcTemplate jdbc;@Autowired ObjectMapper json;@Autowired ClubService club;@Autowired ClubManagementService clubs;@Autowired ClubMemberService members;@Autowired ClubActivityService clubActivities;@Autowired ClubStatsService stats;@Autowired LocalAccountService accounts;@Autowired MockMvc mvc;@Autowired PasswordEncoder passwords;
 
     @BeforeEach void clean(){
         for(String table:List.of("running_club_operation_log","running_club_invitation","running_club_application","running_club_member","running_club","running_activity_visibility","running_activity_route","running_data_sharing","running_activity","user_profile"))
@@ -309,5 +309,94 @@ class ClubIntegrationTest {
         assertThrows(com.running.studio.common.ApiException.class,()->clubActivities.detail(2L,clubId,401));
         // 退出者记录不再出现在动态
         assertTrue(clubActivities.feed(1L,clubId,1,20).records().stream().noneMatch(r->r.userId().equals("2")));
+    }
+
+    void richActivity(long id,long user,Instant start,double distanceM,int durationS,Integer hr,Integer cadence,Double vo2){
+        insertActivity(id,user,"OUTDOOR_RUN",start,distanceM);
+        jdbc.update("UPDATE running_activity SET duration_s=?,average_heart_rate=?,average_cadence=?,vo2max=? WHERE id=?",
+                durationS,hr,cadence,vo2,id);
+    }
+
+    @Test void leaderboardPeriodsMetricsAndSharing(){
+        long clubId=createClubForOwner(); // user1 本周 120km（创建资格记录）
+        jdbc.update("UPDATE running_activity SET duration_s=43200 WHERE id=401");
+        jdbc.update("UPDATE running_club SET join_type='PUBLIC' WHERE id=?",clubId);
+        members.apply(2L,clubId,null);members.apply(3L,clubId,null);
+        Instant now=Instant.now();
+        richActivity(601,2,now.plusSeconds(60),10000,3000,150,180,45.0);
+        richActivity(602,2,now.plusSeconds(120),21097.5,6600,155,182,46.0);
+        richActivity(603,3,now.plusSeconds(60),5000,1800,null,null,null);
+        // 本周按跑量：user1 120km > user2 31.1km > user3 5km；前三名次正确
+        var week=stats.leaderboard(1L,clubId,"WEEK","DISTANCE");
+        assertEquals(3,week.rows().size());
+        assertEquals("1",week.rows().get(0).userId());assertEquals(1,week.rows().get(0).rank());
+        assertEquals("2",week.rows().get(1).userId());
+        assertEquals(0,new BigDecimal("31097.5").compareTo(week.rows().get(1).totalDistanceM()));
+        assertEquals(2,week.rows().get(1).runCount());
+        // 按次数 user2 第一；按配速 user2(约308s/km) 第一；按最长 user1 第一
+        assertEquals("2",stats.leaderboard(1L,clubId,"WEEK","COUNT").rows().get(0).userId());
+        assertEquals("2",stats.leaderboard(1L,clubId,"MONTH","PACE").rows().get(0).userId());
+        assertEquals("1",stats.leaderboard(1L,clubId,"TOTAL","LONGEST").rows().get(0).userId());
+        // user3 关闭基础共享后他人榜单中跑量归零，本人仍可见
+        club.updateSharing(3L,new ClubService.Sharing(false,false,false,false,false,true));
+        var masked=stats.leaderboard(1L,clubId,"WEEK","DISTANCE").rows().stream()
+                .filter(r->r.userId().equals("3")).findFirst().orElseThrow();
+        assertEquals(0,masked.runCount());assertNull(masked.averagePaceSeconds());
+        assertEquals(1,stats.leaderboard(3L,clubId,"WEEK","DISTANCE").rows().stream()
+                .filter(r->r.userId().equals("3")).findFirst().orElseThrow().runCount());
+        // 非成员与非法参数拒绝
+        jdbc.update("INSERT INTO sys_user(id,username,nickname) SELECT 4,'club-outsider','外人' WHERE NOT EXISTS(SELECT 1 FROM sys_user WHERE id=4)");
+        jdbc.update("UPDATE sys_user SET enabled=TRUE,role='USER' WHERE id=4");
+        assertThrows(com.running.studio.common.ApiException.class,()->stats.leaderboard(4L,clubId,"WEEK","DISTANCE"));
+        assertThrows(com.running.studio.common.ApiException.class,()->stats.leaderboard(1L,clubId,"YEAR","DISTANCE"));
+        assertThrows(com.running.studio.common.ApiException.class,()->stats.leaderboard(1L,clubId,"WEEK","SPEED"));
+    }
+
+    @Test void compareTypesSharingAndMissingData(){
+        long clubId=createClubForOwner();
+        jdbc.update("UPDATE running_activity SET duration_s=43200,average_heart_rate=140,average_cadence=175,vo2max=44 WHERE id=401");
+        jdbc.update("UPDATE running_club SET join_type='PUBLIC' WHERE id=?",clubId);
+        members.apply(2L,clubId,null);members.apply(3L,clubId,null);
+        Instant now=Instant.now();
+        richActivity(701,2,now.plusSeconds(60),10000,3000,150,180,45.0);
+        richActivity(702,2,now.plusSeconds(120),21097.5,6600,155,182,46.0);
+        richActivity(703,3,now.plusSeconds(60),5000,1800,null,null,null);
+        // 默认共享：心率/步频/VO2max 未开放为 null，功率无真实字段为 null
+        var month=stats.compare(1L,clubId,new ClubStatsService.CompareInput(List.of("1", "2", "3"),"MONTH",null,null,null));
+        assertEquals(3,month.persons().size());
+        var other=month.persons().get(1);
+        assertEquals(2,other.runCount());assertNull(other.averageHeartRate());
+        assertNull(other.averageCadence());assertNull(other.vo2max());assertNull(other.averagePowerW());
+        assertEquals(1500L,other.best5kSeconds());assertEquals(3000L,other.best10kSeconds());
+        assertEquals(6600L,other.bestHalfSeconds());assertNull(other.bestFullSeconds());
+        var third=month.persons().get(2);
+        assertNull(third.best10kSeconds());assertNull(third.averageHeartRate());
+        // 开放共享后心率/步频/VO2max 可见
+        club.updateSharing(2L,new ClubService.Sharing(true,true,true,true,false,true));
+        var opened=stats.compare(1L,clubId,new ClubStatsService.CompareInput(List.of("1", "2"),"TOTAL",null,null,null));
+        assertNotNull(opened.persons().get(1).averageHeartRate());
+        assertEquals(0,new BigDecimal("46").compareTo(opened.persons().get(1).vo2max()));
+        // 单次：自由选各自记录；选他人未共享/不存在记录拒绝
+        var single=stats.compare(1L,clubId,new ClubStatsService.CompareInput(List.of("2", "3"),"SINGLE",null,null,Map.of("2","701","3","703")));
+        assertEquals("701",single.persons().get(0).activityId());
+        assertEquals(1,single.persons().get(0).runCount());
+        assertThrows(com.running.studio.common.ApiException.class,()->stats.compare(1L,clubId,
+                new ClubStatsService.CompareInput(List.of("2", "3"),"SINGLE",null,null,Map.of("2","703"))));
+        // 自定义区间与校验：人数 2-4、区间合法、成员校验、非成员拒绝
+        var today=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        var custom=stats.compare(1L,clubId,new ClubStatsService.CompareInput(List.of("1", "2"),"CUSTOM",today.minusDays(1),today,null));
+        assertEquals(2,custom.persons().get(1).runCount());
+        assertThrows(com.running.studio.common.ApiException.class,()->stats.compare(1L,clubId,
+                new ClubStatsService.CompareInput(List.of("1"),"MONTH",null,null,null)));
+        assertThrows(com.running.studio.common.ApiException.class,()->stats.compare(1L,clubId,
+                new ClubStatsService.CompareInput(List.of("1", "2", "3", "4", "5"),"MONTH",null,null,null)));
+        assertThrows(com.running.studio.common.ApiException.class,()->stats.compare(1L,clubId,
+                new ClubStatsService.CompareInput(List.of("1", "99"),"MONTH",null,null,null)));
+        assertThrows(com.running.studio.common.ApiException.class,()->stats.compare(1L,clubId,
+                new ClubStatsService.CompareInput(List.of("1", "2"),"CUSTOM",today,today.minusDays(1),null)));
+        jdbc.update("INSERT INTO sys_user(id,username,nickname) SELECT 4,'club-outsider','外人' WHERE NOT EXISTS(SELECT 1 FROM sys_user WHERE id=4)");
+        jdbc.update("UPDATE sys_user SET enabled=TRUE,role='USER' WHERE id=4");
+        assertThrows(com.running.studio.common.ApiException.class,()->stats.compare(4L,clubId,
+                new ClubStatsService.CompareInput(List.of("1", "2"),"MONTH",null,null,null)));
     }
 }

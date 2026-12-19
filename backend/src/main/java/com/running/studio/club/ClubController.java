@@ -22,8 +22,9 @@ public class ClubController {
     private final ClubManagementService clubs;
     private final ClubMemberService members;
     private final ClubActivityService activities;
+    private final ClubStatsService stats;
 
-    public ClubController(ClubService club, ClubManagementService clubs, ClubMemberService members, ClubActivityService activities) { this.club = club; this.clubs = clubs; this.members = members; this.activities = activities; }
+    public ClubController(ClubService club, ClubManagementService clubs, ClubMemberService members, ClubActivityService activities, ClubStatsService stats) { this.club = club; this.clubs = clubs; this.members = members; this.activities = activities; this.stats = stats; }
 
     @GetMapping("/me")
     public ApiResponse<ClubService.Me> me(Authentication auth) {
@@ -168,6 +169,19 @@ public class ClubController {
     public ApiResponse<ClubActivityService.HideResult> setVisibility(Authentication auth, @PathVariable long activityId,
             @Valid @RequestBody ClubActivityService.HideInput input) {
         return ApiResponse.success(activities.setHidden(CurrentUser.id(auth), activityId, input));
+    }
+
+    @GetMapping("/clubs/{id}/leaderboard")
+    public ApiResponse<ClubStatsService.Leaderboard> leaderboard(Authentication auth, @PathVariable long id,
+            @RequestParam(defaultValue = "WEEK") String period,
+            @RequestParam(defaultValue = "DISTANCE") String metric) {
+        return ApiResponse.success(stats.leaderboard(CurrentUser.id(auth), id, period, metric));
+    }
+
+    @PostMapping("/clubs/{id}/compare")
+    public ApiResponse<ClubStatsService.CompareResult> compare(Authentication auth, @PathVariable long id,
+            @Valid @RequestBody ClubStatsService.CompareInput input) {
+        return ApiResponse.success(stats.compare(CurrentUser.id(auth), id, input));
     }
 
     @GetMapping("/regions")
