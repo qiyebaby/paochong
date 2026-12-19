@@ -45,15 +45,16 @@ public class ClubManagementService {
     public record Eligibility(boolean eligible, BigDecimal recentDistanceM, BigDecimal requiredDistanceM,
                               int windowDays, long ownedClubCount, int maxOwnedClubs, String reason) {}
     public record ClubCard(String id, String clubCode, String name, String logo, String description, String region,
-                           String clubType, String joinType, String announcement, String ownerNickname,
-                           long memberCount, BigDecimal weekDistanceM, BigDecimal monthDistanceM,
+                           String clubType, String joinType, String announcement, String ownerNickname, String ownerAvatar,
+                           long memberCount, BigDecimal weekDistanceM, BigDecimal monthDistanceM, BigDecimal last30DistanceM,
                            BigDecimal totalDistanceM, BigDecimal monthAverageDistanceM, long monthActiveMembers,
                            String myRole, String joinStatus, Instant joinedAt, Instant createdAt) {}
     public record ClubPage(List<ClubCard> records, long total, int page, int pageSize) {}
     public record MyClubs(List<ClubCard> created, List<ClubCard> joined) {}
+    public record PlazaStats(long clubCount, long memberCount) {}
 
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
-    private static final Set<String> SORTS = Set.of("ALL", "HOT", "NEW", "ACTIVE", "MONTH_DISTANCE");
+    private static final Set<String> SORTS = Set.of("ALL", "HOT", "NEW", "ACTIVE", "MONTH_DISTANCE", "RECOMMEND", "MEMBERS");
     private final JdbcTemplate jdbc;
     private final SecureRandom random = new SecureRandom();
 
@@ -206,15 +207,16 @@ public class ClubManagementService {
 
     /**
      * 卡片查询：成员数实时数 ACTIVE 成员；跑量汇总成员未关闭基础共享的跑步记录。
-     * 参数顺序固定：week, month, month, month, user(role), user(application), user(invite)。
+     * 参数顺序固定：week, month, last30, month, user(application), user(invite), user(role)。
      */
     private String cardSelect() {
         return """
                 SELECT c.id,c.club_code,c.club_name,c.club_logo,c.description,c.region,c.club_type,c.join_type,c.announcement,
-                  owner.nickname AS owner_nickname,c.created_at,
+                  owner.nickname AS owner_nickname,owner_profile.avatar AS owner_avatar,c.created_at,
                   (SELECT COUNT(*) FROM running_club_member m WHERE m.club_id=c.id AND m.status='ACTIVE') AS member_count,
                   COALESCE(SUM(CASE WHEN a.start_time>=? THEN a.distance_m ELSE 0 END),0) AS week_distance,
                   COALESCE(SUM(CASE WHEN a.start_time>=? THEN a.distance_m ELSE 0 END),0) AS month_distance,
+                  COALESCE(SUM(CASE WHEN a.start_time>=? THEN a.distance_m ELSE 0 END),0) AS last30_distance,
                   COALESCE(SUM(a.distance_m),0) AS total_distance,
                   COUNT(DISTINCT CASE WHEN a.start_time>=? THEN a.user_id END) AS month_active,
                   mine.role AS my_role,mine.joined_at,
@@ -224,6 +226,7 @@ public class ClubManagementService {
                        ELSE 'NONE' END AS join_status
                 FROM running_club c
                 JOIN sys_user owner ON owner.id=c.owner_user_id
+                LEFT JOIN user_profile owner_profile ON owner_profile.user_id=owner.id
                 LEFT JOIN running_club_member mine ON mine.club_id=c.id AND mine.user_id=? AND mine.status='ACTIVE'
                 LEFT JOIN running_club_member member ON member.club_id=c.id AND member.status='ACTIVE'
                 LEFT JOIN running_data_sharing sharing ON sharing.user_id=member.user_id
@@ -237,7 +240,7 @@ public class ClubManagementService {
 
     private String cardGroup() {
         return " GROUP BY c.id,c.club_code,c.club_name,c.club_logo,c.description,c.region,c.club_type,c.join_type,"
-                + "c.announcement,owner.nickname,c.created_at,mine.role,mine.joined_at,mine.user_id ";
+                + "c.announcement,owner.nickname,owner_profile.avatar,c.created_at,mine.role,mine.joined_at,mine.user_id ";
     }
 
     private ClubCard mapCard(ResultSet row) throws SQLException {
@@ -250,7 +253,8 @@ public class ClubManagementService {
         return new ClubCard(String.valueOf(row.getLong("id")), row.getString("club_code"), row.getString("club_name"),
                 row.getString("club_logo"), row.getString("description"), row.getString("region"),
                 row.getString("club_type"), row.getString("join_type"), row.getString("announcement"),
-                row.getString("owner_nickname"), members, row.getBigDecimal("week_distance"), month,
+                row.getString("owner_nickname"), row.getString("owner_avatar"), members, row.getBigDecimal("week_distance"), month,
+                row.getBigDecimal("last30_distance"),
                 row.getBigDecimal("total_distance"), average, row.getLong("month_active"),
                 row.getString("my_role"), row.getString("join_status"),
                 joined == null ? null : joined.toInstant(), created == null ? null : created.toInstant());
@@ -258,19 +262,27 @@ public class ClubManagementService {
 
     private List<Object> cardArgs(Long user) {
         List<Object> args = new ArrayList<>();
-        args.add(weekStart()); args.add(monthStart()); args.add(monthStart());
+        args.add(weekStart()); args.add(monthStart());
+        args.add(Timestamp.from(Instant.now().minus(Duration.ofDays(30)))); args.add(monthStart());
         args.add(user); args.add(user); args.add(user);
         return args;
     }
 
     /** 跑团广场：搜索名称/简介/地区/编码，筛选全部/热门/最新/活跃/地区/规模，分页。 */
     public ClubPage browse(Long user, String keyword, String sort, String region, String size, int page, int pageSize) {
+        return browse(user, keyword, sort, region, size, null, null, page, pageSize);
+    }
+
+    public ClubPage browse(Long user, String keyword, String sort, String region, String size,
+                           String clubType, String joinType, int page, int pageSize) {
         requireUser(user);
         String order = switch (sort == null ? "ALL" : sort.toUpperCase(Locale.ROOT)) {
             case "HOT" -> "member_count DESC,month_distance DESC,c.id DESC";
             case "NEW" -> "c.created_at DESC,c.id DESC";
             case "ACTIVE" -> "month_active DESC,month_distance DESC,c.id DESC";
             case "MONTH_DISTANCE" -> "month_distance DESC,member_count DESC,c.id DESC";
+            case "RECOMMEND" -> "month_active DESC,last30_distance DESC,member_count DESC,c.id DESC";
+            case "MEMBERS" -> "member_count DESC,last30_distance DESC,c.id DESC";
             case "ALL" -> "c.id DESC";
             default -> throw new ApiException(400, "筛选方式不支持");
         };
@@ -288,12 +300,28 @@ public class ClubManagementService {
         }
         String regionTerm = region == null ? "" : region.trim();
         if (!regionTerm.isEmpty()) { where.append(" AND c.region=? "); args.add(regionTerm); }
+        String typeTerm = clubType == null ? "" : clubType.trim().toUpperCase(Locale.ROOT);
+        if (!typeTerm.isEmpty()) {
+            if (!Set.of("GENERAL", "COMPETITIVE", "BEGINNER", "TRAIL", "CITY").contains(typeTerm))
+                throw new ApiException(400, "跑团类型筛选不支持");
+            where.append(" AND c.club_type=? "); args.add(typeTerm);
+        }
+        String joinTerm = joinType == null ? "" : joinType.trim().toUpperCase(Locale.ROOT);
+        if (!joinTerm.isEmpty()) {
+            if (!Set.of("PUBLIC", "APPROVAL", "INVITE").contains(joinTerm))
+                throw new ApiException(400, "加入方式筛选不支持");
+            where.append(" AND c.join_type=? "); args.add(joinTerm);
+        }
         String sizeFilter = size == null ? "" : size.trim().toUpperCase(Locale.ROOT);
         String having = switch (sizeFilter) {
             case "" -> "";
             case "SMALL" -> " HAVING member_count BETWEEN 1 AND 10 ";
             case "MEDIUM" -> " HAVING member_count BETWEEN 11 AND 50 ";
             case "LARGE" -> " HAVING member_count>50 ";
+            case "UNDER10" -> " HAVING member_count<10 ";
+            case "FROM10TO50" -> " HAVING member_count BETWEEN 10 AND 50 ";
+            case "FROM50TO100" -> " HAVING member_count BETWEEN 51 AND 100 ";
+            case "OVER100" -> " HAVING member_count>100 ";
             default -> throw new ApiException(400, "成员规模筛选不支持");
         };
         String base = cardSelect() + where + cardGroup() + having;
@@ -326,6 +354,18 @@ public class ClubManagementService {
         var rows = jdbc.query(sql, (row, index) -> mapCard(row), args.toArray());
         if (rows.isEmpty()) throw new ApiException(404, "跑团不存在");
         return rows.get(0);
+    }
+
+    /** 广场顶部平台统计：有效跑团数与加入跑团的成员人数（去重）。 */
+    public PlazaStats plazaStats(Long user) {
+        requireUser(user);
+        long clubs = count("SELECT COUNT(*) FROM running_club WHERE status='ACTIVE' AND deleted=FALSE");
+        long members = count("""
+                SELECT COUNT(DISTINCT m.user_id) FROM running_club_member m
+                JOIN running_club c ON c.id=m.club_id
+                WHERE m.status='ACTIVE' AND c.status='ACTIVE' AND c.deleted=FALSE
+                """);
+        return new PlazaStats(clubs, members);
     }
 
     /** 广场地区筛选项：已有跑团的地区去重。 */

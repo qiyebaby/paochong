@@ -59,9 +59,16 @@ public class ClubController {
             @RequestParam(defaultValue = "ALL") String sort,
             @RequestParam(required = false) String region,
             @RequestParam(required = false) String size,
+            @RequestParam(required = false) String clubType,
+            @RequestParam(required = false) String joinType,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "12") int pageSize) {
-        return ApiResponse.success(clubs.browse(CurrentUser.id(auth), keyword, sort, region, size, page, pageSize));
+        return ApiResponse.success(clubs.browse(CurrentUser.id(auth), keyword, sort, region, size, clubType, joinType, page, pageSize));
+    }
+
+    @GetMapping("/plaza-stats")
+    public ApiResponse<ClubManagementService.PlazaStats> plazaStats(Authentication auth) {
+        return ApiResponse.success(clubs.plazaStats(CurrentUser.id(auth)));
     }
 
     @GetMapping("/clubs/mine")
