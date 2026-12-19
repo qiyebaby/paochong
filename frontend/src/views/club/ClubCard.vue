@@ -37,7 +37,8 @@ function open(){void router.push('/club/'+props.club.id);}
  </article>
 </template>
 <style scoped>
-.club-card{display:flex;flex-direction:column;gap:14px;padding:20px;background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow)}
+.club-card{display:flex;flex-direction:column;gap:15px;padding:21px;background:var(--surface);border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow);transition:border-color .18s,box-shadow .18s,transform .18s}
+.club-card:hover{border-color:color-mix(in srgb,var(--blue) 42%,var(--border));box-shadow:0 10px 28px rgb(15 23 42 / 8%);transform:translateY(-2px)}
 .club-head{display:flex;align-items:center;gap:14px}.club-logo{width:56px;height:56px;border-radius:14px;object-fit:cover;flex-shrink:0;background:var(--blue-soft)}
 .club-logo.fallback{display:grid;place-items:center;font-size:24px;font-weight:700;color:#fff;background:linear-gradient(135deg,#2563eb,#38bdf8)}
 .club-title{flex:1;min-width:0}.club-title h3{margin:0;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -45,7 +46,7 @@ function open(){void router.push('/club/'+props.club.id);}
 .join-status{flex-shrink:0;padding:3px 10px;border-radius:999px;background:var(--surface-muted,var(--blue-soft));color:var(--muted);font-size:12px}
 .join-status.joined{background:#dcfce7;color:#15803d}
 .club-desc{margin:0;color:var(--muted);font-size:13px;line-height:1.6;min-height:42px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.club-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;}.club-stats.four{grid-template-columns:repeat(4,minmax(0,1fr))}.club-stats{padding:12px 0;border-top:1px solid var(--border);border-bottom:1px solid var(--border)}
+.club-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:13px 14px;border-radius:12px;background:var(--blue-soft)}.club-stats.four{grid-template-columns:repeat(4,minmax(0,1fr))}
 .club-stats span{display:block;font-size:11px;color:var(--muted);margin-bottom:3px}.club-stats strong{font-size:17px;color:var(--blue-text)}.club-stats small{font-size:11px;color:var(--muted);font-weight:500}
 .club-foot{display:flex;align-items:center;gap:12px}.owner{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}.owner svg{width:15px;height:15px}
 .joined-at{font-size:12px;color:var(--muted)}.club-foot .studio-button{margin-left:auto}

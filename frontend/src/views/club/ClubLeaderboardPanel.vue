@@ -67,13 +67,13 @@ onMounted(load);onActivated(load);watch(()=>props.clubId,load);
     <div v-for="row in pageRows" :key="row.userId" class="row" :class="{top:row.rank<=3,self:row.self}">
      <span class="rank">{{row.rank<=3?medals[row.rank-1]:row.rank}}</span>
      <span class="person"><img v-if="row.avatar" :src="row.avatar" alt=""/><i v-else>{{row.nickname.slice(0,1)}}</i>
-      <strong>{{row.nickname}}{{row.self?'（我）':''}}</strong>
-      <small>{{row.runnerCode||'—'}} · {{roleLabels[row.role]??row.role}}</small></span>
+      <span class="person-text"><strong>{{row.nickname}}{{row.self?'（我）':''}}</strong>
+      <small>{{row.runnerCode||'—'}} · {{roleLabels[row.role]??row.role}}</small></span></span>
      <span>{{row.runCount}} 次</span><span>{{km(row.totalDistanceM)}}</span>
      <span>{{pace(row.averagePaceSeconds)}}</span><span>{{km(row.longestDistanceM)}}</span>
      <span>{{duration(row.totalDurationS)}}</span>
     </div>
-    <div v-for="n in Math.max(0,pageSize-pageRows.length)" :key="'blank-'+n" class="row blank" aria-hidden="true"></div>
+    <div v-if="pageRows.length<pageSize" class="blank-space" :style="{height:((pageSize-pageRows.length)*48)+'px'}" aria-hidden="true"></div>
    </div>
    <div class="pager">
     <Pagination v-model:current="page" v-model:page-size="pageSize" :total="data.rows.length"
@@ -108,18 +108,22 @@ onMounted(load);onActivated(load);watch(()=>props.clubId,load);
 .podium-value{font-size:17px;font-weight:700;color:var(--blue-text);line-height:1.2}
 .place-1 .podium-value{font-size:20px}
 .podium-card small{color:var(--muted);font-size:12px}
-/* 列表：紧凑行高，默认 10 条一页尽量一屏看完 */
-.rank-table{border:1px solid var(--border);border-radius:10px;overflow:hidden}
-.row{display:grid;grid-template-columns:56px 2fr 1fr 1fr 1fr 1fr 1fr;gap:12px;align-items:center;height:40px;box-sizing:border-box;padding:0 14px;border-top:1px solid var(--border);font-size:13px}
-.row.blank{background:transparent}
-.row:first-child{border-top:0}.row.head{background:var(--blue-soft);color:var(--muted);font-size:12px;font-weight:600;height:34px}
-.row.top{background:#fffbeb}.row.self{box-shadow:inset 3px 0 0 var(--blue)}
-.rank{font-size:15px;font-weight:700;text-align:center}
-.person{display:flex;align-items:center;gap:8px;min-width:0}
-.person img,.person i{width:28px;height:28px;border-radius:50%;object-fit:cover;flex-shrink:0}
-.person i{display:grid;place-items:center;font-style:normal;font-weight:700;font-size:13px;color:#fff;background:linear-gradient(135deg,#2563eb,#38bdf8)}
-.person strong{font-size:13px;white-space:nowrap}
+/* 列表：列宽放宽、数字右对齐，空白占位为纯空白不画行线 */
+.rank-table{border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--surface)}
+.row{display:grid;grid-template-columns:64px minmax(220px,1.05fr) minmax(110px,.8fr) minmax(130px,.95fr) minmax(130px,.95fr) minmax(130px,.95fr) minmax(140px,1fr);column-gap:24px;align-items:center;height:48px;box-sizing:border-box;padding:0 22px;border-top:1px solid color-mix(in srgb,var(--border) 72%,transparent);font-size:14px;transition:background .15s}
+.row>span:nth-child(n+3){text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.row:not(.head):hover{background:var(--blue-soft)}
+.blank-space{background:transparent}
+.row:first-child{border-top:0}.row.head{background:var(--blue-soft);color:var(--muted);font-size:12px;font-weight:600;height:38px;letter-spacing:.02em}
+.row.top{background:#fffdf4}.row.self{box-shadow:inset 3px 0 0 var(--blue)}
+.rank{font-size:16px;font-weight:700;text-align:center}
+.person{display:flex;align-items:center;gap:11px;min-width:0}
+.person img,.person i{width:32px;height:32px;border-radius:50%;object-fit:cover;flex-shrink:0}
+.person i{display:grid;place-items:center;font-style:normal;font-weight:700;font-size:14px;color:#fff;background:linear-gradient(135deg,#2563eb,#38bdf8)}
+.person-text{display:flex;flex-direction:column;gap:1px;min-width:0;line-height:1.25}
+.person strong{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .person small{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pager{display:flex;justify-content:flex-end;align-items:center;height:28px;margin-top:8px}
-@media(max-width:900px){.row{grid-template-columns:44px 2fr 1fr 1fr}.row>span:nth-child(5),.row>span:nth-child(6),.row>span:nth-child(7){display:none}.podium{gap:8px}.person small{display:none}}
+.pager{display:flex;justify-content:flex-end;align-items:center;height:30px;margin-top:10px}
+@media(max-width:1100px){.row{grid-template-columns:52px minmax(190px,1.4fr) repeat(5,minmax(96px,.75fr));column-gap:14px;padding:0 16px}}
+@media(max-width:900px){.row{grid-template-columns:44px 2fr 1fr 1fr}.row>span:nth-child(5),.row>span:nth-child(6),.row>span:nth-child(7){display:none}.podium{gap:8px}}
 </style>
