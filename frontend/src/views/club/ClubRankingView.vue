@@ -27,8 +27,7 @@ function stop(){active=false;++request;}
 onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
 </script>
 <template>
- <div class="page-heading"><div><div class="overline">RUNNING CLUB</div><h1>跑团排行榜</h1>
-  <p>周、月、累计排行榜，只统计成员授权共享的有效跑步记录。</p></div>
+ <div class="ranking-head">
   <Select v-if="clubs.length" v-model:value="clubId" :options="options" class="club-select" placeholder="选择跑团"/>
  </div>
  <Spin :spinning="loading">
@@ -41,7 +40,8 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
  </Spin>
 </template>
 <style scoped>
+.ranking-head{display:flex;justify-content:flex-end;margin-bottom:12px}
 .club-select{width:260px}
-.ranking-panel{padding:22px 24px;border-radius:12px}
+.ranking-panel{padding:16px 20px;border-radius:12px}
 .studio-button.primary{background:var(--blue);border-color:var(--blue);color:#fff}
 </style>
