@@ -56,10 +56,8 @@ onMounted(()=>{window.addEventListener('studio-session-expired',sessionExpired);
     <RouterLink v-if="!isAdmin&&auth.can('device:manage')" to="/devices" class="nav-link"><StudioIcon name="server" />设备管理</RouterLink>
     <div v-if="!isAdmin&&auth.can('club:access')" class="nav-section">跑团中心</div>
     <RouterLink v-if="!isAdmin&&auth.can('club:access')" to="/club/plaza" class="nav-link"><StudioIcon name="users" />跑团广场</RouterLink>
-    <RouterLink v-if="!isAdmin&&auth.can('club:access')" to="/club/mine" class="nav-link"><StudioIcon name="trophy" />我的跑团</RouterLink>
+    <RouterLink v-if="!isAdmin&&auth.can('club:access')" to="/club/mine" class="nav-link"><StudioIcon name="trophy" />我的跑团<span v-if="clubPending" class="nav-badge">{{clubPending>99?'99+':clubPending}}</span></RouterLink>
     <RouterLink v-if="!isAdmin&&auth.can('club:access')" to="/club/ranking" class="nav-link"><StudioIcon name="trophy" />跑团排行榜</RouterLink>
-    <RouterLink v-if="!isAdmin&&auth.can('club:access')" to="/club/my-runner" class="nav-link"><StudioIcon name="users" />我的跑友</RouterLink>
-    <RouterLink v-if="!isAdmin&&auth.can('club:access')" to="/club/notifications" class="nav-link"><StudioIcon name="trophy" />跑团通知<span v-if="clubPending" class="nav-badge">{{clubPending>99?'99+':clubPending}}</span></RouterLink>
     <div class="sidebar-note runner-note"><StudioIcon name="run" /><p>{{isAdmin?'让每一位跑者安心出发':'小小跑虫，坚持向前。'}}</p></div>
    </aside>
    <div class="workspace">
