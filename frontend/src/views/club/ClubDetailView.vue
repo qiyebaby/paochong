@@ -87,7 +87,7 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
      <button v-if="isManager" type="button" class="studio-button hero-edit" @click="editorOpen=true">修改资料</button>
      <button v-if="!isMember&&club.joinStatus==='NONE'&&club.joinType!=='INVITE'" type="button" class="studio-button hero-join" :disabled="acting" @click="join">{{club.joinType==='PUBLIC'?'直接加入':'申请加入'}}</button>
      <button v-if="!isMember&&club.joinStatus==='PENDING'" type="button" class="studio-button hero-edit" :disabled="acting" @click="act(()=>clubMemberApi.cancelApplication(club!.id))">撤回申请</button>
-     <button v-if="!isMember&&club.joinStatus==='INVITED'" type="button" class="studio-button hero-join" @click="router.push('/club/notifications')">处理邀请</button>
+     <button v-if="!isMember&&club.joinStatus==='INVITED'" type="button" class="studio-button hero-join" @click="router.push('/club/mine?tab=notifications')">处理邀请</button>
      <span v-if="!isMember&&club.joinStatus==='NONE'&&club.joinType==='INVITE'" class="role-tag muted">仅邀请加入</span>
     </div>
    </section>

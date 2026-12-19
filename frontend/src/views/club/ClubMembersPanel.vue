@@ -77,7 +77,7 @@ defineExpose({load});
   <template v-else>
    <section v-if="isManager" class="block">
     <h3>邀请成员</h3>
-    <p class="hint">输入对方跑友编码（PC-XXXXXXXX）查询后邀请，对方在「跑团通知」中接受，邀请 7 天有效。</p>
+    <p class="hint">输入对方跑友编码（PC-XXXXXXXX）查询后邀请，对方在「我的跑团 · 通知」中接受，邀请 7 天有效。</p>
     <div class="toolbar">
      <Input v-model:value="inviteCode" placeholder="如 PC-8F29A6D1" style="max-width:260px" @press-enter="searchInvitee"/>
      <button type="button" class="studio-button" :disabled="searching" @click="searchInvitee">{{searching?'查询中…':'查询跑友'}}</button>

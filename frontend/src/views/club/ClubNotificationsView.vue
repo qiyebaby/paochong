@@ -6,6 +6,7 @@ import {clubMemberApi,type ClubNotificationCenter} from '../../api/club';
 import {errorMessage} from '../../api/client';
 import {toastOnError} from '../../error-toast';
 const router=useRouter();
+defineProps<{embedded?:boolean}>();
 const center=ref<ClubNotificationCenter>();const loading=ref(false);const acting=ref('');
 const error=ref('');toastOnError(error);
 function dateTime(v:string){return new Date(v).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});}
@@ -27,7 +28,7 @@ async function respond(id:string,clubId:string,accept:boolean){
 onMounted(load);onActivated(load);
 </script>
 <template>
- <section class="page-head">
+ <section v-if="!embedded" class="page-head">
   <div><h1>跑团通知</h1><p>入团邀请、待审核申请和申请结果都在这里处理。</p></div>
   <span v-if="center&&center.pendingCount" class="pending">{{center.pendingCount}} 条待处理</span>
  </section>
