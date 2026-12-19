@@ -87,3 +87,23 @@ export const clubMemberApi={
   notifications:()=>get<ClubNotificationCenter>('/club/notifications'),
 };
 export const operationLabels:Record<string,string>={CLUB_CREATED:'创建跑团',CLUB_UPDATED:'修改资料',MEMBER_JOINED:'公开加入',APPLICATION_SUBMITTED:'提交申请',APPLICATION_CANCELLED:'撤回申请',APPLICATION_APPROVED:'同意申请',APPLICATION_REJECTED:'拒绝申请',INVITATION_SENT:'发出邀请',INVITATION_ACCEPTED:'接受邀请',INVITATION_REJECTED:'拒绝邀请',MEMBER_LEFT:'退出跑团',MEMBER_REMOVED:'移除成员',ROLE_CHANGED:'角色变更'};
+
+export interface ClubFeedItem {
+  activityId:string;userId:string;nickname:string;avatar:string|null;runnerCode:string|null;
+  activityName:string;sportType:string;startTime:string;distanceM:number|null;durationS:number|null;
+  averageHeartRate:number|null;averageCadence:number|null;self:boolean;hidden:boolean;
+  detailAvailable:boolean;gpsShared:boolean;
+}
+export interface ClubFeedPage {records:ClubFeedItem[];total:number;page:number;pageSize:number;}
+export interface ClubActivityDetail {
+  activityId:string;userId:string;nickname:string;avatar:string|null;activityName:string;sportType:string;
+  startTime:string;distanceM:number|null;durationS:number|null;movingDurationS:number|null;
+  averageHeartRate:number|null;maxHeartRate:number|null;averageCadence:number|null;
+  totalAscent:number|null;calories:number|null;vo2max:number|null;self:boolean;hidden:boolean;
+  gpsShared:boolean;routeSegments:{latitude:number;longitude:number}[][];
+}
+export const clubActivityApi={
+  feed:(id:string,page=1,pageSize=20)=>get<ClubFeedPage>('/club/clubs/'+encodeURIComponent(id)+'/activities?page='+page+'&pageSize='+pageSize),
+  detail:(id:string,activityId:string)=>get<ClubActivityDetail>('/club/clubs/'+encodeURIComponent(id)+'/activities/'+encodeURIComponent(activityId)),
+  setHidden:(activityId:string,hidden:boolean)=>send<{activityId:string;hidden:boolean;message:string}>('PUT','/club/activities/'+encodeURIComponent(activityId)+'/visibility',{hidden}),
+};

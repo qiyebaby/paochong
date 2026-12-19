@@ -309,3 +309,14 @@ CREATE TABLE IF NOT EXISTS running_club_operation_log (
   CONSTRAINT fk_club_log_target FOREIGN KEY (target_user_id) REFERENCES sys_user(id)
 );
 CREATE INDEX IF NOT EXISTS idx_club_log_club ON running_club_operation_log(club_id,created_at);
+
+-- 跑团中心 Batch 005：单次运动对跑团隐藏标记（仅所有者可设置，他人动态/详情均不可见）。
+CREATE TABLE IF NOT EXISTS running_activity_visibility (
+  activity_id BIGINT PRIMARY KEY,
+  user_id BIGINT NOT NULL,
+  hidden BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_activity_visibility_activity FOREIGN KEY (activity_id) REFERENCES running_activity(id) ON DELETE CASCADE,
+  CONSTRAINT fk_activity_visibility_user FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
+);
