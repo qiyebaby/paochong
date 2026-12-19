@@ -81,6 +81,12 @@ public class ClubController {
         return ApiResponse.success(clubs.detail(CurrentUser.id(auth), id));
     }
 
+    @PostMapping("/clubs/{id}/read")
+    public ApiResponse<Boolean> markRead(Authentication auth, @PathVariable long id) {
+        clubs.markRead(CurrentUser.id(auth), id);
+        return ApiResponse.success(true);
+    }
+
     @PostMapping("/clubs/{id}/apply")
     public ApiResponse<ClubMemberService.JoinResult> apply(Authentication auth, @PathVariable long id,
             @Valid @RequestBody(required = false) ClubMemberService.ApplyInput input) {

@@ -371,3 +371,13 @@ CREATE TABLE IF NOT EXISTS ai_impersonation_token (
   created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_ai_impersonate_user FOREIGN KEY(user_id) REFERENCES sys_user(id) ON DELETE CASCADE
 );
+
+-- 我的跑团生态改版：成员动态已读状态（未读数按上次阅读时间计算）
+CREATE TABLE IF NOT EXISTS running_club_read_state (
+  club_id BIGINT NOT NULL,
+  user_id BIGINT NOT NULL,
+  last_read_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (club_id,user_id),
+  CONSTRAINT fk_club_read_club FOREIGN KEY (club_id) REFERENCES running_club(id),
+  CONSTRAINT fk_club_read_user FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
+);
