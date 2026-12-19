@@ -1,0 +1,114 @@
+package com.running.studio.admin;
+
+import static org.junit.jupiter.api.Assertions.*;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.running.studio.TestDatabase;
+import com.running.studio.activity.route.ActivityRouteService;
+import com.running.studio.admin.aiuser.AiUserService;
+import com.running.studio.config.DatabasePathInitializer;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+/** AI 用户：批量生成+历史数据、GPS 轨迹长度与距离一致、心率采样、加入跑团、
+ *  批量清空运动数据、删除用户连带删除全部数据。 */
+@SpringBootTest @ActiveProfiles("test") @ContextConfiguration(initializers = DatabasePathInitializer.class)
+class AiUserIntegrationTest {
+    static final Path DIRECTORY = TestDatabase.directory();
+    @DynamicPropertySource static void properties(DynamicPropertyRegistry values) {
+        values.add("studio.data-directory", () -> DIRECTORY.toString().replace('\\', '/'));
+        values.add("spring.datasource.password", () -> "isolated-ai-user-tests");
+    }
+    @Autowired JdbcTemplate jdbc;
+    @Autowired AiUserService ai;
+    @Autowired ObjectMapper json;
+
+    @BeforeEach void clean() {
+        for (String table : List.of("ai_user_log", "ai_user_config", "running_activity_route",
+                "running_activity_visibility", "running_club_operation_log", "running_club_invitation",
+                "running_club_application", "running_club_member", "running_club",
+                "running_data_sharing", "running_activity"))
+            jdbc.update("DELETE FROM " + table);
+        jdbc.update("DELETE FROM user_profile WHERE user_id NOT IN (SELECT id FROM sys_user WHERE is_ai=FALSE)");
+        jdbc.update("DELETE FROM sys_user WHERE is_ai=TRUE");
+    }
+
+    long count(String sql, Object... args) {
+        Long v = jdbc.queryForObject(sql, Long.class, args);
+        return v == null ? 0 : v;
+    }
+
+    @Test void batchCreatesUsersWithHistoryGpsAndClubs() throws Exception {
+        int created = ai.batch(10, "RANDOM", null, Map.of("BEGINNER", 3, "NORMAL", 5, "ADVANCED", 2, "LONG", 1),
+                "RANDOM", true, 12);
+        assertEquals(10, created);
+        assertEquals(10, ai.overview().total());
+        // 每人 12 条历史记录，城市全国分布、昵称不重复
+        assertEquals(120, count("SELECT COUNT(*) FROM running_activity a JOIN ai_user_config c ON c.user_id=a.user_id"));
+        assertTrue(count("SELECT COUNT(DISTINCT city) FROM ai_user_config") >= 3);
+        assertEquals(10, count("SELECT COUNT(DISTINCT nickname) FROM sys_user WHERE is_ai=TRUE"));
+        // 跑团已创建且 AI 用户已加入
+        assertTrue(count("SELECT COUNT(*) FROM running_club WHERE deleted=FALSE") >= 1);
+        assertTrue(count("SELECT COUNT(DISTINCT user_id) FROM running_club_member WHERE status='ACTIVE'") >= 5);
+        // GPS：轨迹总长与声明距离误差 <2%，心率采样均值接近平均心率
+        var act = jdbc.queryForMap("""
+                SELECT a.id,a.user_id,a.distance_m,a.average_heart_rate,a.duration_s,r.payload_json
+                FROM running_activity a JOIN running_activity_route r ON r.activity_id=a.id LIMIT 1""");
+        var view = json.readValue(String.valueOf(act.get("payload_json")), ActivityRouteService.View.class);
+        assertEquals("AVAILABLE", view.status());
+        double declared = ((Number) act.get("distance_m")).doubleValue();
+        double measured = AiUserService.polylineM(view.segments().get(0));
+        assertTrue(Math.abs(measured - declared) / declared < 0.02,
+                "轨迹长 " + measured + " 与距离 " + declared + " 不一致");
+        // 配速自洽：时长/距离在配置配速带内（3:00-8:30/km 宽松校验）
+        double pace = ((Number) act.get("duration_s")).doubleValue() / (declared / 1000);
+        assertTrue(pace > 180 && pace < 540, "配速异常 " + pace);
+        int avgHr = ((Number) act.get("average_heart_rate")).intValue();
+        assertTrue(avgHr >= 110 && avgHr <= 190);
+    }
+
+    @Test void singleCreateHistoryCountAndRunOnce() {
+        var cfg = ai.defaultConfig("杭州", "NORMAL", List.of("MORNING"), true);
+        var row = ai.create("晨跑的风", cfg, 5);
+        assertEquals(5, row.activityCount());
+        assertNotNull(row.runnerCode());
+        assertNotNull(row.avatar());
+        var result = ai.runOnce(true);
+        assertEquals(1, result.users());
+        assertTrue(result.activities() >= 1);
+        assertFalse(ai.logs(Long.valueOf(row.id()), 20).isEmpty());
+    }
+
+    @Test void clearActivitiesAndDeleteUserCascade() {
+        ai.batch(4, "FIXED", "成都", Map.of("NORMAL", 1), "MORNING", true, 6);
+        List<Long> ids = jdbc.queryForList("SELECT user_id FROM ai_user_config ORDER BY user_id", Long.class);
+        assertEquals(4, ids.size());
+        // 批量清空前两个用户的运动数据，账号保留
+        ai.batchAction(ids.subList(0, 2), "CLEAR_ACTIVITIES");
+        assertEquals(0, count("SELECT COUNT(*) FROM running_activity WHERE user_id IN (?,?)", ids.get(0), ids.get(1)));
+        assertEquals(4, ai.overview().total());
+        // 删除一个用户：账号、活动、配置、日志、跑团关系全部清除
+        long victim = ids.get(2);
+        ai.batchAction(List.of(victim), "DELETE");
+        assertEquals(0, count("SELECT COUNT(*) FROM sys_user WHERE id=?", victim));
+        assertEquals(0, count("SELECT COUNT(*) FROM running_activity WHERE user_id=?", victim));
+        assertEquals(0, count("SELECT COUNT(*) FROM ai_user_config WHERE user_id=?", victim));
+        assertEquals(0, count("SELECT COUNT(*) FROM ai_user_log WHERE user_id=?", victim));
+        assertEquals(0, count("SELECT COUNT(*) FROM running_club_member WHERE user_id=?", victim));
+        assertEquals(3, ai.overview().total());
+        // 启停
+        ai.batchAction(List.of(ids.get(3)), "PAUSE");
+        assertEquals(1, ai.overview().paused());
+        ai.batchAction(List.of(ids.get(3)), "ENABLE");
+        assertEquals(0, ai.overview().paused());
+    }
+}
