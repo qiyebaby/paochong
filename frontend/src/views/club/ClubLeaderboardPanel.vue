@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,onMounted,ref} from 'vue';
+import {computed,onActivated,onMounted,ref,watch} from 'vue';
 import {Empty,Segmented,Select,Spin,message} from 'ant-design-vue';
 import {clubStatsApi,roleLabels,type ClubLeaderboard} from '../../api/club';
 import {errorMessage} from '../../api/client';
@@ -29,7 +29,7 @@ async function load(){
  catch(cause){message.error(errorMessage(cause));}
  finally{loading.value=false;}
 }
-onMounted(load);
+onMounted(load);onActivated(load);watch(()=>props.clubId,load);
 </script>
 <template>
  <Spin :spinning="loading">

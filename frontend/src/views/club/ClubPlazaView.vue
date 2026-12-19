@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,onActivated,onBeforeUnmount,onMounted,ref} from 'vue';
+import {computed,onActivated,onBeforeUnmount,onDeactivated,onMounted,ref} from 'vue';
 import {useRouter} from 'vue-router';
 import {Empty,Pagination,Select,Spin,message} from 'ant-design-vue';
 import {clubApi,clubManageApi,type ClubCard as Club,type ClubEligibility,type MyRunner} from '../../api/club';
@@ -44,7 +44,7 @@ async function copyCode(){
 }
 function start(){if(active)return;active=true;void load();}
 function stop(){active=false;++request;}
-onMounted(start);onActivated(start);onBeforeUnmount(stop);
+onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
 </script>
 <template>
  <div class="page-heading"><div><div class="overline">RUNNING CLUB</div><h1>跑团广场</h1><p>发现跑团、查看本月跑量，或创建属于自己的跑团。</p></div>

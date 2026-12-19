@@ -355,6 +355,18 @@ public class ClubMemberService {
                         String.valueOf(r.getLong("club_id")), String.valueOf(r.getLong("id")),
                         r.getTimestamp("reviewed_at").toInstant()),
                 user, Timestamp.from(Instant.now().minus(Duration.ofDays(30)))));
+        items.addAll(jdbc.query("""
+                SELECT l.id,l.club_id,c.club_name,l.created_at
+                FROM running_club_operation_log l
+                JOIN running_club c ON c.id=l.club_id
+                WHERE l.target_user_id=? AND l.operation_type='MEMBER_REMOVED' AND l.created_at>=?
+                ORDER BY l.created_at DESC LIMIT 20
+                """, (r, i) -> new Notification("MEMBER_REMOVED",
+                        "你已被移出跑团「" + r.getString("club_name") + "」",
+                        "如需重新加入，可在跑团广场申请或联系团长",
+                        String.valueOf(r.getLong("club_id")), String.valueOf(r.getLong("id")),
+                        r.getTimestamp("created_at").toInstant()),
+                user, Timestamp.from(Instant.now().minus(Duration.ofDays(30)))));
         items.sort((a, b) -> b.createdAt().compareTo(a.createdAt()));
         long pending = invitations.size() + items.stream().filter(n -> "APPLICATION".equals(n.type())).count();
         return new NotificationCenter(pending, invitations, items);

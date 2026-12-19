@@ -33,7 +33,16 @@ const cards=computed(()=>[
  {key:'streak',title:'连续跑步',value:data.value?.streakDays??0,unit:'天',hint:`累计 ${distance(data.value?.lifetime.distanceM)} km · ${data.value?.lifetime.runCount??0} 次`,icon:'trophy' as const,tone:'amber'},
  {key:'pace',title:'本月平均配速',value:pace(data.value?.month.averagePaceSeconds),hint:paceChange.value==null?'上月无可比数据':paceChange.value===0?'与上月持平':`较上月${paceChange.value<0?'快':'慢'} ${Math.abs(paceChange.value)} 秒/公里`,icon:'gauge' as const,tone:'rose'}]);
 const trendMode=ref<'WEEK'|'MONTH'>('MONTH');
-const trendPoints=computed(()=>trendMode.value==='WEEK'?(data.value?.weeklyTrend??[]):(current.value?.trend??[]));
+const trendPoints=computed(()=>{
+ if(trendMode.value==='WEEK')return data.value?.weeklyTrend??[];
+ const byMonth=new Map<string,{period:string;metrics:{distanceM:number}}>();
+ for(const point of current.value?.trend??[]){
+  const month=point.period.slice(0,7);
+  const entry=byMonth.get(month)??{period:month,metrics:{distanceM:0}};
+  entry.metrics.distanceM+=point.metrics.distanceM??0;byMonth.set(month,entry);
+ }
+ return [...byMonth.values()] as unknown as NonNullable<typeof data.value>['weeklyTrend'];
+});
 const trendEmpty=computed(()=>!trendPoints.value.some(p=>(p.metrics.distanceM??0)>0));
 function trendLabel(period:string,index:number){
  if(trendMode.value==='WEEK'){const d=new Date(period+'T00:00:00');return `${d.getMonth()+1}/${d.getDate()}周`;}

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,onMounted,ref} from 'vue';
+import {computed,onActivated,onMounted,ref,watch} from 'vue';
 import {Empty,Modal,Pagination,Spin,message} from 'ant-design-vue';
 import {clubActivityApi,type ClubActivityDetail,type ClubFeedItem} from '../../api/club';
 import {errorMessage} from '../../api/client';
@@ -19,12 +19,15 @@ async function openDetail(item:ClubFeedItem){detailOpen.value=true;detailLoading
  catch(cause){message.error(errorMessage(cause));detailOpen.value=false;}finally{detailLoading.value=false;}}
 async function toggleHidden(item:ClubFeedItem){try{const result=await clubActivityApi.setHidden(item.activityId,!item.hidden);
  message.success(result.message);await load();}catch(cause){message.error(errorMessage(cause));}}
-const routePoints=computed(()=>{const segments=detail.value?.routeSegments??[];const all=segments.flat();if(all.length<2)return '';
+const routeSegments=computed(()=>{const segments=(detail.value?.routeSegments??[]).filter(seg=>seg.length>1);const all=segments.flat();if(all.length<2)return [];
  const lats=all.map(p=>p.latitude),lngs=all.map(p=>p.longitude);
  const minLat=Math.min(...lats),maxLat=Math.max(...lats),minLng=Math.min(...lngs),maxLng=Math.max(...lngs);
  const spanLat=Math.max(maxLat-minLat,1e-6),spanLng=Math.max(maxLng-minLng,1e-6);
- return segments.map(seg=>seg.map(p=>((p.longitude-minLng)/spanLng*560+20).toFixed(1)+','+(220-(p.latitude-minLat)/spanLat*200).toFixed(1)).join(' ')).join(' ');});
-onMounted(load);
+ const scale=Math.min(560/spanLng,200/spanLat);
+ const offsetX=(600-spanLng*scale)/2,offsetY=(240-spanLat*scale)/2;
+ return segments.map(seg=>seg.map(p=>((p.longitude-minLng)*scale+offsetX).toFixed(1)+','+(240-((p.latitude-minLat)*scale+offsetY)).toFixed(1)).join(' '));});
+const routePoints=computed(()=>routeSegments.value.join(' '));
+onMounted(load);onActivated(load);watch(()=>props.clubId,load);
 </script>
 <template>
  <Spin :spinning="loading">
@@ -67,7 +70,7 @@ onMounted(load);
      <div><span>卡路里</span><strong>{{detail.calories!=null?Math.round(detail.calories)+' kcal':'—'}}</strong></div>
      <div><span>VO₂max</span><strong>{{detail.vo2max!=null?detail.vo2max.toFixed(1):'—'}}</strong></div>
     </div>
-    <svg v-if="routePoints" class="route-svg" viewBox="0 0 600 240" preserveAspectRatio="none"><polyline :points="routePoints" fill="none" stroke="#2185f4" stroke-width="2.5"/></svg>
+    <svg v-if="routeSegments.length" class="route-svg" viewBox="0 0 600 240"><polyline v-for="(seg,i) in routeSegments" :key="i" :points="seg"/></svg>
     <p v-else class="detail-meta">{{detail.gpsShared?'暂无 GPS 轨迹数据':'GPS 路线未共享（成员默认隐藏精确路线）'}}</p>
    </template>
   </Spin>
@@ -94,5 +97,5 @@ onMounted(load);
 .detail-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:14px 0}
 .detail-grid span{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
 .detail-grid strong{font-size:17px}
-.route-svg{width:100%;height:220px;background:var(--blue-soft);border-radius:10px}
+.route-svg{width:100%!important;height:220px!important;background:var(--blue-soft);border-radius:10px;stroke:none}.route-svg polyline{fill:none;stroke:#2185f4;stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
 </style>

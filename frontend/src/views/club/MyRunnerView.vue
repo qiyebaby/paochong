@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,onActivated,onBeforeUnmount,onMounted,ref} from 'vue';
+import {computed,onActivated,onBeforeUnmount,onDeactivated,onMounted,ref} from 'vue';
 import {Empty,message,Spin,Switch} from 'ant-design-vue';
 import {clubApi,type MyRunner,type RunnerSearchResult,type SharingSettings} from '../../api/club';
 import {errorMessage} from '../../api/client';
@@ -58,7 +58,7 @@ async function toggleSharing(key:keyof SharingSettings,value:boolean){
 }
 function start(){if(active)return;active=true;void load();}
 function stop(){active=false;++request;}
-onMounted(start);onActivated(start);onBeforeUnmount(stop);
+onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
 </script>
 <template>
  <div class="page-heading"><div><div class="overline">RUNNING CLUB</div><h1>我的跑友</h1><p>我的跑友身份卡、跑友搜索与数据共享设置。</p></div></div>

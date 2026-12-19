@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {onActivated,onBeforeUnmount,onMounted,ref} from 'vue';
+import {onActivated,onBeforeUnmount,onDeactivated,onMounted,ref} from 'vue';
 import {useRouter} from 'vue-router';
 import {Empty,Spin} from 'ant-design-vue';
 import {clubManageApi,type MyClubs} from '../../api/club';
@@ -18,7 +18,7 @@ async function load(){
 }
 function start(){if(active)return;active=true;void load();}
 function stop(){active=false;++request;}
-onMounted(start);onActivated(start);onBeforeUnmount(stop);
+onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
 </script>
 <template>
  <div class="page-heading"><div><div class="overline">RUNNING CLUB</div><h1>我的跑团</h1><p>我创建的跑团与我加入的跑团。</p></div>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,onActivated,onBeforeUnmount,onMounted,ref,watch} from 'vue';
+import {computed,onActivated,onBeforeUnmount,onDeactivated,onMounted,ref,watch} from 'vue';
 import {useRoute,useRouter} from 'vue-router';
 import {Empty,Input,Modal,Spin,Tabs,message} from 'ant-design-vue';
 import {clubManageApi,clubMemberApi,clubTypeLabels,joinTypeLabels,roleLabels,type ClubCard as Club} from '../../api/club';
@@ -32,7 +32,7 @@ async function load(){
 function saved(updated:Club){club.value=updated;}
 async function act(action:()=>Promise<{message:string}>){
  acting.value=true;
- try{const result=await action();message.success(result.message);await load();}
+ try{const result=await action();message.success(result.message);window.dispatchEvent(new Event('club-notifications-changed'));window.dispatchEvent(new Event('club-notifications-changed'));await load();}
  catch(cause){message.error(errorMessage(cause));}
  finally{acting.value=false;}
 }
@@ -59,7 +59,7 @@ async function copyCode(){
 function start(){if(active)return;active=true;void load();}
 function stop(){active=false;++request;}
 watch(()=>route.params.id,()=>{if(active)void load();});
-onMounted(start);onActivated(start);onBeforeUnmount(stop);
+onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
 </script>
 <template>
  <Spin :spinning="loading">
@@ -101,7 +101,7 @@ onMounted(start);onActivated(start);onBeforeUnmount(stop);
     <div class="stat-card"><span>本月活跃成员</span><strong>{{club.monthActiveMembers}}<small> / {{club.memberCount}} 人</small></strong></div>
    </section>
    <section class="panel tab-panel">
-    <Tabs v-model:active-key="tab">
+    <Tabs v-model:active-key="tab" :destroy-inactive-tab-pane="true">
      <Tabs.TabPane key="activity" tab="跑团动态">
       <ClubFeedPanel v-if="isMember" :club-id="club.id"/>
       <Empty v-else description="加入跑团后可查看成员授权共享的跑步记录"/>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue';
+import {computed,nextTick,onActivated,onBeforeUnmount,onMounted,ref,watch} from 'vue';
 import {DatePicker,Empty,Segmented,Select,Spin,message} from 'ant-design-vue';
 import {init,use,type EChartsType} from 'echarts/core';
 import {BarChart} from 'echarts/charts';
