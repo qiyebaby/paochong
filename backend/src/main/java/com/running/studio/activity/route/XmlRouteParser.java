@@ -90,6 +90,26 @@ public final class XmlRouteParser {
         List<RawPoint> all = segmentPoints.stream().flatMap(List::stream).toList();
         if (all.isEmpty()) throw invalid("GPX", "缺少 trkpt 轨迹点");
         Map<String, Double> summary = new LinkedHashMap<>();
+        // Mi Fitness GPX 1.0: trkpt carries only lat/lon/time (no ele/hr) and the
+        // authoritative totals live in trk/extensions; GPS jitter inflates the
+        // haversine track length well past totalDistance, so prefer the file totals.
+        double extDistance = 0, extClimb = 0, extDecrease = 0;
+        boolean hasClimb = false, hasDecrease = false;
+        for (Element trk : tracks) {
+            for (Element ext : children(trk, "extensions")) {
+                Double d = number(childText(ext, "totalDistance"));
+                if (d != null && d > 0) extDistance += d;
+                Double climb = firstNumber(childText(ext, "cumulativeClimb"), childText(ext, "totalAscent"));
+                if (climb != null && climb >= 0) { extClimb += climb; hasClimb = true; }
+                Double decrease = firstNumber(childText(ext, "cumulativeDecrease"), childText(ext, "totalDescent"));
+                if (decrease != null && decrease >= 0) { extDecrease += decrease; hasDecrease = true; }
+            }
+            if (sport == null) sport = childText(trk, "name");
+        }
+        if (sport == null) sport = childText(root, "name");
+        if (extDistance > 0) summary.put("distanceM", extDistance);
+        if (hasClimb) summary.put("totalAscent", extClimb);
+        if (hasDecrease) summary.put("totalDescentM", extDecrease);
         putSport(summary, sport);
         // Laps are derived per kilometre from cumulative distance in build().
         return build(all, null, summary, "GPX");
@@ -151,6 +171,17 @@ public final class XmlRouteParser {
             }
             if (i > 0 && cumulative[i] < cumulative[i - 1]) cumulative[i] = cumulative[i - 1];
         }
+        // When the file declares an authoritative total (Mi Fitness totalDistance)
+        // but points carry no distance, scale the GPS-derived cumulative curve to
+        // it so laps / pace agree with the headline distance instead of jitter.
+        Double declared = summary.get("distanceM");
+        boolean pointsHaveDistance = points.stream().anyMatch(p -> p.distanceM() != null);
+        if ("GPX".equals(format) && declared != null && declared > 0 && !pointsHaveDistance
+                && cumulative[cumulative.length - 1] > 0) {
+            double ratio = declared / cumulative[cumulative.length - 1];
+            if (ratio >= 0.5 && ratio <= 2.0)
+                for (int i = 0; i < cumulative.length; i++) cumulative[i] *= ratio;
+        }
 
         List<FitRouteParser.Sample> samples = new ArrayList<>();
         List<List<FitRouteParser.Point>> segments = new ArrayList<>();
@@ -161,8 +192,12 @@ public final class XmlRouteParser {
             Double pace = null;
             if (p.speedMps() != null && p.speedMps() > 0.2) pace = 1000.0 / p.speedMps();
             else if (i > 0) {
-                long dt = p.time().getEpochSecond() - points.get(i - 1).time().getEpochSecond();
-                double dd = cumulative[i] - cumulative[i - 1];
+                // Windowed pace over ~10s: per-second GPS jitter (Mi Fitness
+                // 1s points) otherwise creates absurd pace spikes.
+                int j = i - 1;
+                while (j > 0 && p.time().getEpochSecond() - points.get(j).time().getEpochSecond() < 10) j--;
+                long dt = p.time().getEpochSecond() - points.get(j).time().getEpochSecond();
+                double dd = cumulative[i] - cumulative[j];
                 if (dt > 0 && dt <= 120 && dd > 0) pace = 1000.0 / (dd / dt);
             }
             samples.add(new FitRouteParser.Sample(p.time(), cumulative[i], pace, p.heartRate(),
@@ -282,10 +317,11 @@ public final class XmlRouteParser {
     private static void putSport(Map<String, Double> summary, String sport) {
         if (sport == null) return;
         String value = sport.trim().toLowerCase(Locale.ROOT);
-        if (value.contains("run")) summary.put("sport", 1.0);
-        else if (value.contains("bik") || value.contains("cycl")) summary.put("sport", 2.0);
-        else if (value.contains("walk") || value.contains("hik")) summary.put("sport", 11.0);
-        else if (value.contains("swim")) summary.put("sport", 5.0);
+        if (value.contains("run") || value.contains("跑")) summary.put("sport", 1.0);
+        else if (value.contains("bik") || value.contains("cycl") || value.contains("骑")) summary.put("sport", 2.0);
+        else if (value.contains("walk") || value.contains("hik") || value.contains("步行")
+                || value.contains("健走") || value.contains("徒步")) summary.put("sport", 11.0);
+        else if (value.contains("swim") || value.contains("游泳")) summary.put("sport", 5.0);
     }
 
     // ---- XML helpers (XXE-hardened, local-name matching) ----

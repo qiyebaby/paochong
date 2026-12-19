@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import {computed,reactive,ref,watch} from 'vue';
 import {Alert,Button,Form,Input,InputNumber,Modal} from 'ant-design-vue';
+import {toastOnError} from '../error-toast';
 import {profileApi,type UserProfile} from '../api/profile';
 import {errorMessage} from '../api/client';
 import defaultAvatar from '../assets/images/logo-mark.webp';
 const props=defineProps<{profile:UserProfile;prompt:boolean}>();
 const emit=defineEmits<{(event:'close'):void;(event:'saved',value:UserProfile):void}>();
 const form=reactive({nickname:'',avatar:null as string|null,age:null as number|null,weightKg:null as number|null,signature:'',maxHeartRate:null as number|null,restingHeartRate:null as number|null});
-const dirty=ref(false);const saving=ref(false);const uploading=ref(false);const error=ref('');const picker=ref<HTMLInputElement>();const avatarFailed=ref(false);const version=ref(props.profile.version);
+const dirty=ref(false);const saving=ref(false);const uploading=ref(false);const error=ref('');toastOnError(error);const picker=ref<HTMLInputElement>();const avatarFailed=ref(false);const version=ref(props.profile.version);
 const edited=new Set<string>();
 watch(()=>props.profile,value=>{if(dirty.value)return;Object.assign(form,{nickname:value.nickname,avatar:value.avatar,age:value.age,weightKg:value.weightKg,signature:value.signature??'',maxHeartRate:value.maxHeartRate,restingHeartRate:value.restingHeartRate});version.value=value.version;},{immediate:true});
 watch(()=>form.avatar,()=>avatarFailed.value=false);
@@ -22,7 +23,6 @@ async function save(){if(saving.value||uploading.value)return;saving.value=true;
   <div class="profile-settings">
    <p class="profile-intro">让跑虫更了解你。已授权设备中的资料会自动补齐，手动修改会优先保留。</p>
    <Alert v-if="prompt&&missing" type="info" show-icon :message="'还可以完善：'+missing+'。今天最多提醒一次，也可以稍后填写。'"/>
-   <Alert v-if="error" type="error" show-icon :message="error"/>
    <Form :model="form" layout="vertical" @finish="save">
     <div class="profile-avatar-editor"><img :src="avatar" alt="个人头像" referrerpolicy="no-referrer" @error="avatarFailed=true"/><div><strong>我的头像</strong><p>支持PNG、JPEG、WebP，最大3MB</p><div class="profile-avatar-actions"><Button :loading="uploading" :disabled="saving" @click="picker?.click()">更换头像</Button><Button :disabled="saving" @click="form.avatar=null;changed('avatar')">使用跑虫头像</Button></div></div><input ref="picker" type="file" accept="image/png,image/jpeg,image/webp" hidden @change="chooseAvatar"/></div>
     <Form.Item label="昵称"><Input v-model:value="form.nickname" :maxlength="100" placeholder="跑虫" @update:value="changed('nickname')"/><small v-if="profile.sources.nickname==='COROS'" class="profile-source">已从高驰补齐</small></Form.Item>

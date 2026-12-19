@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import {computed, onMounted, ref} from 'vue';
 import {useRouter} from 'vue-router';
-import {Alert, Button, Checkbox, Input, Table, Tabs, Tag} from 'ant-design-vue';
+import {Button, Checkbox, Input, Table, Tabs, Tag, message} from 'ant-design-vue';
+import {toastOnError} from '../../error-toast';
 import StudioIcon from '../../components/StudioIcon.vue';
 import {fitImportApi, type FitImportResult, type FitPreview, type ManualImportRecord} from '../../api/fit-import';
 import {errorMessage} from '../../api/client';
@@ -11,6 +12,7 @@ const activeTab = ref('import');
 const dragging = ref(false);
 const busy = ref(false);
 const error = ref('');
+toastOnError(error);
 const url = ref('');
 const preview = ref<FitPreview>();
 const selected = ref<number[]>([]);
@@ -25,6 +27,7 @@ const recordsPage = ref(1);
 const recordsPageSize = ref(10);
 const recordsLoading = ref(false);
 const recordsError = ref('');
+toastOnError(recordsError);
 
 const columns = [
   {title: '', key: 'select', width: 44},
@@ -65,9 +68,21 @@ function accept(data: FitPreview) {
   result.value = undefined;
   selected.value = data.items.filter(item => item.valid && !item.duplicate).map(item => item.index);
 }
+async function sniffTrackFile(file: File): Promise<boolean> {
+  // Extensionless exports (e.g. Mi Fitness GPX) are recognised by content,
+  // mirroring the backend detectFormat sniffing.
+  const head = new Uint8Array(await file.slice(0, 4096).arrayBuffer());
+  if (head.length > 4 && head[0] === 0x50 && head[1] === 0x4b) return true; // zip PK
+  if (head.length > 12 && new TextDecoder().decode(head.slice(8, 12)) === '.FIT') return true;
+  const text = new TextDecoder().decode(head);
+  return text.includes('<gpx') || text.includes('TrainingCenterDatabase');
+}
 async function upload(files: File[]) {
-  const usable = files.filter(file => /\.(fit|tcx|gpx|zip)$/i.test(file.name));
-  if (!usable.length) { error.value = '请选择 .fit/.tcx/.gpx 文件或含轨迹文件的 .zip 压缩包'; return; }
+  const usable: File[] = [];
+  for (const file of files) {
+    if (/\.(fit|tcx|gpx|zip)$/i.test(file.name) || await sniffTrackFile(file)) usable.push(file);
+  }
+  if (!usable.length) { error.value = '请选择 .fit/.tcx/.gpx 文件或含轨迹文件的 .zip 压缩包（无扩展名文件会按内容识别）'; return; }
   busy.value = true; error.value = '';
   try { accept(await fitImportApi.preview(usable)); }
   catch (cause) { error.value = errorMessage(cause); }
@@ -111,6 +126,9 @@ async function confirm() {
   busy.value = true; error.value = '';
   try {
     result.value = await fitImportApi.confirm(preview.value.token, selected.value);
+    const summary = `导入完成：成功 ${result.value.imported} 条，跳过重复 ${result.value.skippedDuplicates} 条，失败 ${result.value.failed} 条`;
+    if (result.value.failed) message.warning(`${summary}；${result.value.messages.join('；')}`, 6);
+    else message.success(summary);
     preview.value = undefined;
     selected.value = [];
     recordsPage.value = 1;
@@ -159,10 +177,6 @@ onMounted(loadRecords);
 </script>
 <template>
   <div class="page-heading"><div><h1>手动导入</h1><p>FIT / TCX / GPX 轨迹文件导入，重复记录默认跳过。</p></div></div>
-  <Alert v-if="error" type="error" show-icon :message="error" class="page-alert"/>
-  <Alert v-if="result" type="success" show-icon class="page-alert"
-    :message="`导入完成：成功 ${result.imported} 条，跳过重复 ${result.skippedDuplicates} 条，失败 ${result.failed} 条`"
-    :description="result.failed ? result.messages.join('；') : undefined"/>
   <Tabs v-model:active-key="activeTab" class="manual-import-tabs" @change="onTabChange">
     <Tabs.TabPane key="import" tab="轨迹文件导入">
       <section class="panel fit-drop" :class="{dragging}"
@@ -170,9 +184,9 @@ onMounted(loadRecords);
         <StudioIcon name="file"/>
         <div class="fit-drop-text">
           <strong>拖拽轨迹文件或压缩包到这里</strong>
-          <span>支持单个 / 多个 .fit、.tcx、.gpx，及含多种轨迹文件的 .zip，一次最多 100 条</span>
+          <span>支持单个 / 多个 .fit、.tcx、.gpx，及含多种轨迹文件的 .zip，一次最多 100 条；无扩展名文件（如小米运动健康导出的 GPX）会按内容识别</span>
         </div>
-        <input ref="fileInput" type="file" accept=".fit,.tcx,.gpx,.zip" multiple hidden @change="onPick"/>
+        <input ref="fileInput" type="file" multiple hidden @change="onPick"/>
         <Button type="primary" :loading="busy" @click="fileInput?.click()">选择文件</Button>
       </section>
       <section class="panel fit-url">
@@ -224,7 +238,6 @@ onMounted(loadRecords);
       </div>
     </Tabs.TabPane>
     <Tabs.TabPane key="records" tab="导入记录">
-      <Alert v-if="recordsError" type="error" show-icon :message="recordsError" class="page-alert"/>
       <section class="panel fit-records">
         <Table :columns="recordColumns" :data-source="records" row-key="id" size="small"
           :loading="recordsLoading"

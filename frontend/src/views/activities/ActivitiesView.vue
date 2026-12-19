@@ -2,7 +2,8 @@
 import { computed, nextTick, onMounted, onBeforeUnmount, onActivated, onDeactivated, reactive, ref, watch } from 'vue';
 import {byBrandOrder} from '../../brand-order';
 import { useRouter } from 'vue-router';
-import { Alert, Button, DatePicker, Empty, Input, InputNumber, Pagination, Select, Spin } from 'ant-design-vue';
+import { Button, DatePicker, Empty, Input, InputNumber, Pagination, Select, Spin } from 'ant-design-vue';
+import {toastOnError} from '../../error-toast';
 import StudioIcon from '../../components/StudioIcon.vue';
 import ActivityRecordCard from './ActivityRecordCard.vue';
 import { activityApi } from '../../api/activities';
@@ -15,7 +16,7 @@ import type { Activity, ActivityPage } from '../../types/activity';
 import {readCompactView,saveCompactView} from './view-preference';
 import {activityTabTitle} from './tab-title';
 const router = useRouter(); const tabs = useTabsStore(); const auth = useAuthStore(); const appearance = useAppearanceStore();
-const data = ref<ActivityPage>(); const loading = ref(false); const inFlight = ref(false); const error = ref(''); const page = ref(1); const size = ref(10); const compact = ref(readCompactView()); const updatedAt = ref('');
+const data = ref<ActivityPage>(); const loading = ref(false); const inFlight = ref(false); const error = ref('');toastOnError(error); const page = ref(1); const size = ref(10); const compact = ref(readCompactView()); const updatedAt = ref('');
 watch(compact,saveCompactView,{immediate:true});
 const recordsScroll = ref<HTMLElement>();
 type Period = '7D' | '30D' | 'MONTH' | 'YEAR' | 'ALL' | 'CUSTOM';
@@ -60,7 +61,6 @@ onMounted(()=>{ void loadSources(); start(); }); onActivated(()=>{ void loadSour
 </script>
 <template>
     <div class="activities-page records-studio" :style="{ '--records-on-accent': appearance.buttonText }">
-        <Alert v-if="error" type="error" show-icon :message="error" class="page-alert" />
         <section class="records-filters" aria-label="筛选运动记录">
             <form @submit.prevent="search">
                 <div class="records-filter-top">

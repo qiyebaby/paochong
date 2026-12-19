@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import {computed,onMounted,ref} from 'vue';
-import {Alert,Button,Empty,Spin,message} from 'ant-design-vue';
+import {Button,Empty,Spin,message} from 'ant-design-vue';
+import {toastOnError} from '../../error-toast';
 import {corosDetailApi,type CorosDetail} from '../../api/coros-detail';
 import {garminDetailApi} from '../../api/garmin-detail';
 import {errorMessage} from '../../api/client';
 import type {Activity} from '../../types/activity';
 
 const props=defineProps<{activity:Activity}>();
-const detail=ref<CorosDetail>();const loading=ref(false);const error=ref('');
+const detail=ref<CorosDetail>();const loading=ref(false);const error=ref('');toastOnError(error);
 const isCoros=computed(()=>props.activity.providerCode==='COROS');
 const isDevice=computed(()=>isCoros.value||props.activity.providerCode==='GARMIN');
 const sourceName=computed(()=>isCoros.value?'高驰':'佳明');
@@ -41,7 +42,6 @@ async function copyText(text:string,label:string){
 <template>
 <section class="complete-panel">
   <h2>完整数据</h2>
-  <Alert v-if="error" type="error" show-icon :message="error" class="complete-alert"/>
   <Spin :spinning="loading">
     <div class="complete-group">
       <div class="complete-text">
