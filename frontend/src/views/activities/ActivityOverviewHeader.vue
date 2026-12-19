@@ -16,7 +16,8 @@ const runner=computed(()=>themeStore.theme==='dark'?(auth.gender==='FEMALE'?fema
 const runnerEdge=computed(()=>themeStore.theme==='dark'?(auth.gender==='FEMALE'?'#0b0d11':'#0f1415'):(auth.gender==='FEMALE'?'#fdfdfd':'#fefefe'));
 const started=computed(()=>{const value=new Date(props.activity.startTime);return value.toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'})+' '+value.toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});});
 const source=computed(()=>sport(props.activity.sportType)+' · '+(props.activity.providerCode==='COROS'?'COROS 高驰':props.activity.sourceLabel));
-const ringLabel=computed(()=>(training.value??'基础有氧').split(' ')[0]!);
+// 无心率数据时不臆测训练分类（小米 GPX 无心率却显示基础有氧）；圆环改显运动类型
+const ringLabel=computed(()=>(training.value??(props.activity.averageHeartRate!=null?'基础有氧':sport(props.activity.sportType))).split(' ')[0]!);
 const ringFontSize=computed(()=>{const n=ringLabel.value.length;return n<=4?17:n<=6?14:n<=8?12:10;});
 const training=computed(()=>props.activity.trainingLabel?props.activity.trainingLabel+(props.activity.trainingLabelEn?' '+props.activity.trainingLabelEn:''):props.activity.providerCode==='COROS'?undefined:recordTraining(props.activity)?.label);
 const elapsed=computed(()=>duration(props.activity.durationS).replace(/^00:/,''));

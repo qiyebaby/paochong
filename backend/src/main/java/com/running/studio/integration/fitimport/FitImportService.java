@@ -208,7 +208,7 @@ public class FitImportService {
         row.setTotalAscent(decimal(summary.get("totalAscent")));
         row.setCalories(decimal(summary.get("calories")));
         row.setRouteStatus(route.pointCount() > 0 ? "AVAILABLE" : "NOT_FETCHED");
-        row.setNotes("手动导入 · " + item.fileName());
+        row.setNotes("手动录入 · " + item.fileName());
         row.setVersion(0); row.setDeleted(false);
         row.setCreatedAt(DeviceService.now()); row.setUpdatedAt(row.getCreatedAt());
         activities.insert(row);
