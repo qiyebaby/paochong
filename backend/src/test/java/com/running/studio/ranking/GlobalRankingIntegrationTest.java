@@ -66,6 +66,7 @@ class GlobalRankingIntegrationTest {
         assertEquals(2, board.mine().rank());
         assertEquals(5000, board.mine().gapDistanceM().longValue());
         assertNotNull(board.rows().get(1).runnerCode());
+        assertEquals("2", board.rows().get(0).userId());
         assertTrue(board.rows().get(1).self());
     }
 
@@ -87,5 +88,32 @@ class GlobalRankingIntegrationTest {
         jdbc.update("INSERT INTO running_activity_visibility(activity_id,user_id,hidden) VALUES(22,1,TRUE)");
         assertEquals(0, ranking.board(1L, "BEST10K").rows().size());
         assertNull(ranking.board(1L, "BEST10K").mine().rank());
+    }
+
+    @Test void runnerProfileRespectsSharing() {
+        Instant now = Instant.now();
+        act(31, 2, now, 10000, 3000);
+        jdbc.update("UPDATE running_activity SET average_heart_rate=150,average_cadence=176 WHERE id=31");
+        // 默认基础共享开、详情/心率关：能看记录列表，心率脱敏，详情拒绝
+        var profile = ranking.profile(1L, 2L);
+        assertTrue(profile.shareActivity());
+        assertEquals(1, profile.activities().size());
+        assertNull(profile.activities().get(0).averageHeartRate());
+        assertFalse(profile.activities().get(0).detailAvailable());
+        assertThrows(Exception.class, () -> ranking.activityDetail(1L, 2L, 31L));
+        // 开启详情+心率后可看详情与心率，GPS 仍默认隐藏
+        jdbc.update("INSERT INTO running_data_sharing(user_id,share_activity,share_detail,share_heart_rate) VALUES(2,TRUE,TRUE,TRUE)");
+        var detail = ranking.activityDetail(1L, 2L, 31L);
+        assertEquals(150, detail.averageHeartRate());
+        assertFalse(detail.gpsShared());
+        assertTrue(detail.routeSegments().isEmpty());
+        // 关闭基础共享：只剩公开资料，统计与记录不返回，详情拒绝
+        jdbc.update("UPDATE running_data_sharing SET share_activity=FALSE WHERE user_id=2");
+        var closed = ranking.profile(1L, 2L);
+        assertFalse(closed.shareActivity());
+        assertNull(closed.totalDistanceM());
+        assertTrue(closed.activities().isEmpty());
+        assertNotNull(closed.runnerCode());
+        assertThrows(Exception.class, () -> ranking.activityDetail(1L, 2L, 31L));
     }
 }
