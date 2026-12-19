@@ -14,5 +14,5 @@ public class ActivityRouteController {
     public ActivityRouteController(ActivityRouteService routes){this.routes=routes;}
     @GetMapping("/api/activities/{id}/route") public ApiResponse<ActivityRouteService.View> get(Authentication auth,@PathVariable Long id){return ApiResponse.success(routes.get(CurrentUser.id(auth),id));}
     @GetMapping("/api/activities/{id}/samples") public ApiResponse<ActivityRouteService.Samples> samples(Authentication auth,@PathVariable Long id){return ApiResponse.success(routes.samples(CurrentUser.id(auth),id));}
-    @GetMapping("/api/activities/{id}/fit") public ResponseEntity<Resource> fit(Authentication auth,@PathVariable Long id){var file=routes.original(CurrentUser.id(auth),id);return ResponseEntity.ok().header("Content-Type","application/octet-stream").header("Content-Disposition","attachment; filename=activity-"+id+".fit").body(new FileSystemResource(file));}
+    @GetMapping("/api/activities/{id}/fit") public ResponseEntity<Resource> fit(Authentication auth,@PathVariable Long id){var file=routes.original(CurrentUser.id(auth),id);return ResponseEntity.ok().header("Content-Type","application/octet-stream").header("Content-Disposition","attachment; filename=activity-"+id+file.getFileName().toString().substring(file.getFileName().toString().lastIndexOf('.'))).body(new FileSystemResource(file));}
 }

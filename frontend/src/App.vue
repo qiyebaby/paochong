@@ -48,7 +48,7 @@ onMounted(()=>{window.addEventListener('studio-session-expired',sessionExpired);
     <RouterLink v-if="!isAdmin&&auth.can('running:access')" to="/dashboard" class="nav-link"><StudioIcon name="dashboard" />工作台</RouterLink>
     <RouterLink v-if="!isAdmin&&auth.can('running:access')" to="/activities" class="nav-link" :class="{active:route.path.startsWith('/activities')}"><StudioIcon name="run" />运动记录</RouterLink>
     <RouterLink v-if="!isAdmin&&auth.can('running:access')" to="/analytics" class="nav-link"><StudioIcon name="dashboard" />数据分析</RouterLink>
-    <RouterLink v-if="!isAdmin&&auth.can('fit:import')" to="/fit-import" class="nav-link"><StudioIcon name="file" />FIT 导入</RouterLink>
+    <RouterLink v-if="!isAdmin&&auth.can('fit:import')" to="/fit-import" class="nav-link"><StudioIcon name="file" />手动导入</RouterLink>
     <RouterLink v-if="!isAdmin&&auth.can('device:manage')" to="/devices" class="nav-link"><StudioIcon name="server" />设备管理</RouterLink>
     <div class="sidebar-note runner-note"><StudioIcon name="run" /><p>{{isAdmin?'让每一位跑者安心出发':'小小跑虫，坚持向前。'}}</p></div>
    </aside>

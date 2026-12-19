@@ -5,6 +5,7 @@ import com.running.studio.activity.entity.RunningActivity;
 import com.running.studio.activity.mapper.RunningActivityMapper;
 import com.running.studio.activity.route.ActivityRouteService;
 import com.running.studio.activity.route.FitRouteParser;
+import com.running.studio.activity.route.XmlRouteParser;
 import com.running.studio.activity.service.ActivityHardDelete;
 import com.running.studio.common.ApiException;
 import com.running.studio.device.service.DeviceService;
@@ -28,17 +29,20 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import org.springframework.stereotype.Service;
 
-/** FIT file import: preview staging, fingerprint de-duplication, then confirm. */
+/** Manual import (FIT/TCX/GPX): preview staging, fingerprint de-duplication, then confirm. */
 @Service
 public class FitImportService {
     public record NamedBytes(String name, byte[] bytes) {}
-    public record PreviewItem(int index, String fileName, boolean valid, String error, Instant startTime,
+    public record PreviewItem(int index, String fileName, String format, boolean valid, String error, Instant startTime,
                               Double distanceM, Integer durationS, String device, String sportType,
                               boolean duplicate, String duplicateReason) {}
+    public record ImportRecord(String id, String fileName, String format, int successCount,
+                               int skippedCount, int failedCount, String username, Instant createdAt) {}
+    public record RecordPage(List<ImportRecord> records, long total, int page, int pageSize) {}
     public record Preview(String token, List<PreviewItem> items, int validCount, int duplicateCount, int invalidCount) {}
     public record ImportResult(int imported, int skippedDuplicates, int failed, List<String> messages, List<String> activityIds) {}
     private record Staged(Long user, Instant expiresAt, List<StagedItem> items) {}
-    private record StagedItem(String fileName, byte[] bytes, FitRouteParser.Route route, PreviewItem preview) {}
+    private record StagedItem(String fileName, String format, byte[] bytes, FitRouteParser.Route route, PreviewItem preview) {}
 
     static final int MAX_FILES = 100;
     static final int MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -53,40 +57,49 @@ public class FitImportService {
     private final ActivityRouteService routes;
     private final ActivityHardDelete hardDelete;
     private final FitRouteParser parser = new FitRouteParser();
+    private final XmlRouteParser xmlParser = new XmlRouteParser();
+    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
     private final Map<String, Staged> staging = new ConcurrentHashMap<>();
 
-    public FitImportService(RunningActivityMapper activities, ActivityRouteService routes, ActivityHardDelete hardDelete) {
-        this.activities = activities; this.routes = routes; this.hardDelete = hardDelete;
+    public FitImportService(RunningActivityMapper activities, ActivityRouteService routes, ActivityHardDelete hardDelete,
+                            org.springframework.jdbc.core.JdbcTemplate jdbc) {
+        this.activities = activities; this.routes = routes; this.hardDelete = hardDelete; this.jdbc = jdbc;
     }
 
     public Preview preview(Long user, List<NamedBytes> uploads) {
         List<NamedBytes> fits = expand(uploads);
-        if (fits.isEmpty()) throw new ApiException(400, "没有找到可导入的 FIT 文件（支持 .fit 与含 .fit 的 .zip）");
+        if (fits.isEmpty()) throw new ApiException(400, "没有找到可导入的轨迹文件（支持 .fit/.tcx/.gpx 与含轨迹文件的 .zip）");
         if (fits.size() > MAX_FILES) throw new ApiException(400, "一次最多导入 " + MAX_FILES + " 条记录");
         List<StagedItem> items = new ArrayList<>();
         Set<String> batchFingerprints = new HashSet<>();
         int index = 0;
         for (NamedBytes file : fits) {
             index++;
+            String format = detectFormat(file.name(), file.bytes());
             try {
                 if (file.bytes().length > MAX_FILE_BYTES) throw new IllegalArgumentException("文件超过 25MB 上限");
-                var route = parser.parse(file.bytes());
-                if (route.startedAt() == null) throw new IllegalArgumentException("FIT 缺少开始时间");
+                if (format == null) throw new IllegalArgumentException("不支持的文件格式（仅支持 .fit/.tcx/.gpx）");
+                var route = switch (format) {
+                    case "TCX" -> xmlParser.parseTcx(file.bytes());
+                    case "GPX" -> xmlParser.parseGpx(file.bytes());
+                    default -> parser.parse(file.bytes());
+                };
+                if (route.startedAt() == null) throw new IllegalArgumentException(format + " 缺少开始时间");
                 Double distance = distance(route);
                 Integer duration = duration(route);
-                if (distance == null || duration == null) throw new IllegalArgumentException("FIT 缺少距离或时长");
+                if (distance == null || duration == null) throw new IllegalArgumentException(format + " 缺少距离或时长");
                 String fingerprint = fingerprint(route.startedAt(), distance, duration);
                 boolean duplicate = false; String reason = null;
                 var prior = byFingerprint(user, fingerprint);
                 if (!batchFingerprints.add(fingerprint)) { duplicate = true; reason = "与本次导入中的另一条记录重复"; }
                 else if (prior != null && !Boolean.TRUE.equals(prior.getDeleted())) { duplicate = true; reason = "此前已导入过同一条记录"; }
                 else if (exists(user, route.startedAt(), distance, duration)) { duplicate = true; reason = "已有相同开始时间、距离与时长的记录"; }
-                var item = new PreviewItem(index, file.name(), true, null, route.startedAt(), distance, duration,
-                    device(route), sportType(route), duplicate, reason);
-                items.add(new StagedItem(file.name(), file.bytes(), route, item));
+                var item = new PreviewItem(index, file.name(), format, true, null, route.startedAt(), distance, duration,
+                    device(route, format), sportType(route), duplicate, reason);
+                items.add(new StagedItem(file.name(), format, file.bytes(), route, item));
             } catch (Exception e) {
-                var item = new PreviewItem(index, file.name(), false, clean(e), null, null, null, null, null, false, null);
-                items.add(new StagedItem(file.name(), null, null, item));
+                var item = new PreviewItem(index, file.name(), format == null ? "未知" : format, false, clean(e), null, null, null, null, null, false, null);
+                items.add(new StagedItem(file.name(), format, null, null, item));
             }
         }
         staging.entrySet().removeIf(e -> e.getValue().expiresAt().isBefore(Instant.now()));
@@ -97,15 +110,17 @@ public class FitImportService {
         return new Preview(token, items.stream().map(StagedItem::preview).toList(), valid, dup, items.size() - valid);
     }
 
-    public ImportResult confirm(Long user, String token, List<Integer> indexes) {
+    public ImportResult confirm(Long user, String username, String token, List<Integer> indexes) {
         Staged staged = staging.remove(token);
         if (staged == null || !staged.user().equals(user) || staged.expiresAt().isBefore(Instant.now()))
             throw new ApiException(400, "导入预览已过期，请重新上传");
         Set<Integer> selected = indexes == null || indexes.isEmpty() ? null : new HashSet<>(indexes);
         int imported = 0, skipped = 0, failed = 0;
         List<String> messages = new ArrayList<>(), ids = new ArrayList<>();
+        List<StagedItem> considered = new ArrayList<>();
         for (StagedItem item : staged.items()) {
             if (selected != null && !selected.contains(item.preview().index())) continue;
+            considered.add(item);
             if (!item.preview().valid()) { failed++; messages.add(item.fileName() + "：" + item.preview().error()); continue; }
             if (item.preview().duplicate()) { skipped++; continue; }
             try {
@@ -117,7 +132,7 @@ public class FitImportService {
                 // 旧版软删除残留行先彻底删除，再按新记录导入
                 if (prior != null) hardDelete.delete(user, prior.getId());
                 Long id = insert(user, item);
-                routes.persistFit(user, id, item.bytes());
+                routes.persistImported(user, id, item.bytes(), item.format(), item.route());
                 imported++; ids.add(id.toString());
             } catch (org.springframework.dao.DuplicateKeyException e) {
                 // Concurrent import of the same file won the race: count as duplicate.
@@ -126,7 +141,40 @@ public class FitImportService {
                 failed++; messages.add(item.fileName() + "：" + clean(e));
             }
         }
+        writeLog(user, username, considered, imported, skipped, failed);
         return new ImportResult(imported, skipped, failed, List.copyOf(messages), List.copyOf(ids));
+    }
+
+    /** One row per confirm: summarized file name / formats with success, skipped and failed totals. */
+    private void writeLog(Long user, String username, List<StagedItem> items, int success, int skipped, int failed) {
+        if (items.isEmpty()) return;
+        String fileName = items.size() == 1 ? items.get(0).fileName()
+            : items.get(0).fileName() + " 等 " + items.size() + " 个文件";
+        if (fileName == null || fileName.isBlank()) fileName = "手动导入";
+        if (fileName.length() > 500) fileName = fileName.substring(0, 500);
+        var formats = new LinkedHashSet<String>();
+        for (StagedItem item : items) formats.add(item.format() == null ? "未知" : item.format());
+        String format = String.join("/", formats);
+        if (format.length() > 64) format = format.substring(0, 64);
+        String name = username == null || username.isBlank() ? "未知" : username.trim();
+        try {
+            jdbc.update("INSERT INTO manual_import_log(user_id,username,file_name,format,success_count,skipped_count,failed_count,created_at) VALUES (?,?,?,?,?,?,?,?)",
+                user, name, fileName, format, success, skipped, failed, DeviceService.now());
+        } catch (Exception ignored) { /* Import itself already succeeded; the log must not fail it. */ }
+    }
+
+    public RecordPage records(Long user, int page, int pageSize) {
+        int safePage = Math.max(1, page);
+        int safeSize = Math.min(100, Math.max(1, pageSize));
+        Long total = jdbc.queryForObject("SELECT COUNT(*) FROM manual_import_log WHERE user_id=?", Long.class, user);
+        var records = jdbc.query(
+            "SELECT id,file_name,format,success_count,skipped_count,failed_count,username,created_at "
+            + "FROM manual_import_log WHERE user_id=? ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",
+            (row, index) -> new ImportRecord(String.valueOf(row.getLong(1)), row.getString(2), row.getString(3),
+                row.getInt(4), row.getInt(5), row.getInt(6), row.getString(7),
+                row.getTimestamp(8) == null ? null : row.getTimestamp(8).toLocalDateTime().toInstant(ZoneOffset.UTC)),
+            user, safeSize, (safePage - 1) * safeSize);
+        return new RecordPage(records, total == null ? 0 : total, safePage, safeSize);
     }
 
     public Preview previewUrl(Long user, String url) {
@@ -160,7 +208,7 @@ public class FitImportService {
         row.setTotalAscent(decimal(summary.get("totalAscent")));
         row.setCalories(decimal(summary.get("calories")));
         row.setRouteStatus(route.pointCount() > 0 ? "AVAILABLE" : "NOT_FETCHED");
-        row.setNotes("FIT 导入 · " + item.fileName());
+        row.setNotes("手动导入 · " + item.fileName());
         row.setVersion(0); row.setDeleted(false);
         row.setCreatedAt(DeviceService.now()); row.setUpdatedAt(row.getCreatedAt());
         activities.insert(row);
@@ -168,8 +216,8 @@ public class FitImportService {
     }
 
     private String name(StagedItem item) {
-        String base = item.fileName() == null ? "" : item.fileName().replaceAll("(?i)\\.fit$", "").trim();
-        if (base.isBlank() || base.length() > 60) base = "FIT 导入记录";
+        String base = item.fileName() == null ? "" : item.fileName().replaceAll("(?i)\\.(fit|tcx|gpx)$", "").trim();
+        if (base.isBlank() || base.length() > 60) base = "手动导入记录";
         return base;
     }
 
@@ -213,7 +261,8 @@ public class FitImportService {
                 try (var zip = new ZipInputStream(new ByteArrayInputStream(upload.bytes()))) {
                     ZipEntry entry; long zipTotal = 0;
                     while ((entry = zip.getNextEntry()) != null) {
-                        if (entry.isDirectory() || !entry.getName().toLowerCase(Locale.ROOT).endsWith(".fit")) continue;
+                        String entryLower = entry.getName().toLowerCase(Locale.ROOT);
+                        if (entry.isDirectory() || !(entryLower.endsWith(".fit") || entryLower.endsWith(".tcx") || entryLower.endsWith(".gpx"))) continue;
                         byte[] bytes = zip.readNBytes(MAX_FILE_BYTES + 1);
                         zipTotal += bytes.length;
                         if (zipTotal > MAX_TOTAL_BYTES) throw new ApiException(400, "压缩包解压后超过 100MB 上限");
@@ -223,8 +272,6 @@ public class FitImportService {
                     }
                 } catch (ApiException e) { throw e; }
                 catch (Exception e) { throw new ApiException(400, "压缩包无法读取：" + upload.name()); }
-            } else if (lower.endsWith(".fit") || isFit(upload.bytes())) {
-                result.add(upload);
             } else {
                 result.add(upload); // keep so preview reports it as invalid with a reason
             }
@@ -236,10 +283,24 @@ public class FitImportService {
     private static boolean isFit(byte[] b) {
         return b.length > 12 && new String(b, 8, 4, StandardCharsets.US_ASCII).equals(".FIT");
     }
+    /** Content sniffing wins over the file name so URL downloads without a proper name still parse. */
+    static String detectFormat(String name, byte[] bytes) {
+        if (bytes != null && isFit(bytes)) return "FIT";
+        if (bytes != null) {
+            String head = new String(bytes, 0, Math.min(bytes.length, 4096), StandardCharsets.UTF_8);
+            if (head.contains("TrainingCenterDatabase")) return "TCX";
+            if (head.contains("<gpx")) return "GPX";
+        }
+        String lower = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".fit")) return "FIT";
+        if (lower.endsWith(".tcx")) return "TCX";
+        if (lower.endsWith(".gpx")) return "GPX";
+        return null;
+    }
 
     // ---- remote URL download with SSRF guard ----
     byte[] download(String url) {
-        if (url == null || url.isBlank()) throw new ApiException(400, "请输入 FIT 文件链接");
+        if (url == null || url.isBlank()) throw new ApiException(400, "请输入轨迹文件链接");
         URI uri;
         try { uri = URI.create(url.trim()); } catch (Exception e) { throw new ApiException(400, "链接格式不合法"); }
         HttpClient client = HttpClient.newBuilder()
@@ -250,7 +311,7 @@ public class FitImportService {
             requirePublic(uri);
             try {
                 var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(30))
-                    .header("User-Agent", "Paochong FIT Import").GET().build();
+                    .header("User-Agent", "Paochong Manual Import").GET().build();
                 var response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
                 int status = response.statusCode();
                 if (status >= 300 && status < 400) {
@@ -264,7 +325,7 @@ public class FitImportService {
                 try (var in = response.body()) {
                     byte[] bytes = in.readNBytes(MAX_FILE_BYTES + 1);
                     if (bytes.length > MAX_FILE_BYTES) throw new ApiException(400, "远程文件超过 25MB 上限");
-                    if (!isFit(bytes) && !isZip(bytes)) throw new ApiException(400, "链接内容不是 FIT 文件或压缩包");
+                    if (!isFit(bytes) && !isZip(bytes) && detectFormat(null, bytes) == null) throw new ApiException(400, "链接内容不是轨迹文件（FIT/TCX/GPX）或压缩包");
                     return bytes;
                 }
             } catch (ApiException e) { throw e; }
@@ -317,9 +378,9 @@ public class FitImportService {
         }
         return route.pointCount() > 0 ? "OUTDOOR_RUN" : "INDOOR_RUN";
     }
-    private String device(FitRouteParser.Route route) {
+    private String device(FitRouteParser.Route route, String format) {
         Double manufacturer = route.summary().get("manufacturer");
-        if (manufacturer == null) return "FIT 设备";
+        if (manufacturer == null) return format + " 文件";
         return MANUFACTURERS.getOrDefault(manufacturer.intValue(), "FIT 设备（厂商 " + manufacturer.intValue() + "）");
     }
     private Double averageHr(FitRouteParser.Route route) {
@@ -346,7 +407,7 @@ public class FitImportService {
     }
     private String clean(Exception e) {
         String message = e.getMessage();
-        if (message == null || message.isBlank()) return "无法解析该 FIT 文件";
+        if (message == null || message.isBlank()) return "无法解析该轨迹文件";
         // Never leak SQL / stack details to the user.
         String lower = message.toLowerCase(Locale.ROOT);
         if (lower.contains("sql") || lower.contains("jdbc") || lower.contains("unique index")

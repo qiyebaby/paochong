@@ -11,6 +11,7 @@ import {deviceApi} from '../../api/devices';
 import {adminApi} from '../../api/admin';import type {PlatformPolicy} from '../../api/admin';
 const policies=ref<PlatformPolicy[]>([]);
 import {errorMessage} from '../../api/client';
+import {byBrandOrder,brandRank} from '../../brand-order';
 import type {Authorization,DeviceConfig,DevicePage,LogPage,Provider} from '../../types/device';
 const providers=ref<Provider[]>([]);const data=ref<DevicePage>();const logs=ref<LogPage>();const loading=ref(false);const logLoading=ref(false);const error=ref('');const feedback=ref('');const feedbackType=ref<'success'|'warning'>('success');const tab=ref('devices');
 const page=ref(1);const size=ref(20);const provider=ref<string>();const enabledFilter=ref<string>();const keyword=ref('');const logPage=ref(1);const logProvider=ref<string>();const logOperation=ref<string>();const logStatus=ref<string>();
@@ -18,11 +19,11 @@ const editorOpen=ref(false);const editing=ref<DeviceConfig>();const saving=ref(f
 const showLogs=ref(false);const toggling=ref('');const activeDevice=computed(()=>data.value?.records.find(item=>item.enabled));
 const detailOpen=ref(false);const detail=ref<DeviceConfig>();const authorization=ref<Authorization>();const detailLogs=ref<LogPage>();const detailLoading=ref(false);const deleting=ref<DeviceConfig>();const deleteLoading=ref(false);const purging=ref<DeviceConfig>();const purgeCount=ref<number>();const purgeLoading=ref(false);const checking=ref('');
 const UNOPENED=new Set(['LOCAL_IMPORT']);
-const providerMeta:Record<string,{namePlaceholder:string;modelPlaceholder:string;hint:string;savedHint:string}>={COROS:{namePlaceholder:'例如：我的高驰手表',modelPlaceholder:'例如：COROS PACE 4（可选）',hint:'保存后，点击卡片上的「高驰连接 / 自动同步」完成授权，即可自动同步运动记录。',savedHint:'下一步：点击卡片上的「高驰连接 / 自动同步」完成授权。'},XIAOMI:{namePlaceholder:'例如：我的小米手环',modelPlaceholder:'例如：Xiaomi Watch S4（可选）',hint:'实验功能（非官方）：保存后点击卡片上的「小米连接 / 同步」，扫码登录小米账号后拉取运动记录，协议可能失效。',savedHint:'下一步：点击卡片上的「小米连接 / 同步」扫码连接。'},HUAWEI:{namePlaceholder:'例如：我的华为手表',modelPlaceholder:'例如：HUAWEI WATCH GT 5（可选）',hint:'实验功能（非官方）：保存后点击卡片上的「华为连接 / 同步」，按步骤授权登录华为账号后拉取运动记录，协议可能失效。',savedHint:'下一步：点击卡片上的「华为连接 / 同步」完成授权。'},GARMIN:{namePlaceholder:'例如：我的佳明手表',modelPlaceholder:'例如：Garmin Forerunner 965（可选）',hint:'保存后，点击卡片上的「佳明连接」，按提示创建佳明 Personal API 密钥并粘贴测试。',savedHint:'下一步：点击卡片上的「佳明连接」完成连接。'},LOCAL_IMPORT:{namePlaceholder:'例如：本地导入',modelPlaceholder:'',hint:'本地导入即将开放，开放后可在这里选择文件导入。',savedHint:''}};
+const providerMeta:Record<string,{namePlaceholder:string;modelPlaceholder:string;hint:string;savedHint:string}>={COROS:{namePlaceholder:'例如：我的高驰手表',modelPlaceholder:'例如：COROS PACE 4（可选）',hint:'保存后，点击卡片上的「高驰连接 / 自动同步」完成授权，即可自动同步运动记录。',savedHint:'下一步：点击卡片上的「高驰连接 / 自动同步」完成授权。'},GARMIN:{namePlaceholder:'例如：我的佳明手表',modelPlaceholder:'例如：Garmin Forerunner 965（可选）',hint:'保存后，点击卡片上的「佳明连接」，按提示创建佳明 Personal API 密钥并粘贴测试。',savedHint:'下一步：点击卡片上的「佳明连接」完成连接。'},HUAWEI:{namePlaceholder:'例如：我的华为手表',modelPlaceholder:'例如：HUAWEI WATCH GT 5（可选）',hint:'实验功能（非官方）：保存后点击卡片上的「华为连接 / 同步」，按步骤授权登录华为账号后拉取运动记录，协议可能失效。',savedHint:'下一步：点击卡片上的「华为连接 / 同步」完成授权。'},XIAOMI:{namePlaceholder:'例如：我的小米手环',modelPlaceholder:'例如：Xiaomi Watch S4（可选）',hint:'实验功能（非官方）：保存后点击卡片上的「小米连接 / 同步」，扫码登录小米账号后拉取运动记录，协议可能失效。',savedHint:'下一步：点击卡片上的「小米连接 / 同步」扫码连接。'},LOCAL_IMPORT:{namePlaceholder:'例如：本地导入',modelPlaceholder:'',hint:'本地导入即将开放，开放后可在这里选择文件导入。',savedHint:''}};
 const meta=computed(()=>providerMeta[form.providerCode]??providerMeta.COROS!);
-const showModel=computed(()=>['COROS','GARMIN','XIAOMI','HUAWEI'].includes(form.providerCode));
-const providerOptions=computed(()=>providers.value.map(value=>({value:value.code,label:UNOPENED.has(value.code)?value.name+'（即将开放）':value.name,disabled:UNOPENED.has(value.code)||policies.value.some(item=>item.code===value.code&&!item.enabled)})));
-const sortedRecords=computed(()=>[...(data.value?.records??[])].sort((a,b)=>Number(b.enabled)-Number(a.enabled)||b.updatedAt.localeCompare(a.updatedAt)));
+const showModel=computed(()=>['COROS','GARMIN','HUAWEI','XIAOMI'].includes(form.providerCode));
+const providerOptions=computed(()=>[...providers.value].sort(byBrandOrder(value=>value.code)).map(value=>({value:value.code,label:UNOPENED.has(value.code)?value.name+'（即将开放）':value.name,disabled:UNOPENED.has(value.code)||policies.value.some(item=>item.code===value.code&&!item.enabled)})));
+const sortedRecords=computed(()=>[...(data.value?.records??[])].sort((a,b)=>brandRank(a.providerCode)-brandRank(b.providerCode)||Number(b.enabled)-Number(a.enabled)||b.updatedAt.localeCompare(a.updatedAt)));
 const switchWarning=computed(()=>form.enabled&&activeDevice.value&&activeDevice.value.id!==editing.value?.id?activeDevice.value:undefined);
 watch(()=>[form.displayName,form.providerCode,form.enabled],()=>{formError.value='';});
 watch(feedback,(value)=>{if(value){if(feedbackType.value==='warning')message.warning(value,5);else message.success(value,4);feedback.value='';}});
@@ -69,8 +70,8 @@ onMounted(async()=>{try{policies.value=await adminApi.userPlatforms();providers.
     <div class="source-ops">
         <button v-if="record.providerCode==='COROS'" type="button" @click="corosDevice=record">高驰连接 / 自动同步</button>
         <button v-else-if="record.providerCode==='GARMIN'" type="button" @click="garminDevice=record">佳明连接</button>
-        <button v-else-if="record.providerCode==='XIAOMI'" type="button" @click="xiaomiDevice=record">小米连接 / 同步</button>
         <button v-else-if="record.providerCode==='HUAWEI'" type="button" @click="huaweiDevice=record">华为连接 / 同步</button>
+        <button v-else-if="record.providerCode==='XIAOMI'" type="button" @click="xiaomiDevice=record">小米连接 / 同步</button>
         <button v-else type="button" disabled title="文件导入即将开放">文件导入（即将开放）</button>
         <button type="button" :disabled="!!checking" @click="check(record)">{{checking===record.id?'检查中':'检查能否同步'}}</button>
         <button type="button" @click="showDetail(record)">详情</button>

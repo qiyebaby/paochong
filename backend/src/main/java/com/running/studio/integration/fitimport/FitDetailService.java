@@ -10,7 +10,7 @@ import java.time.Instant;
 import java.util.*;
 import org.springframework.stereotype.Service;
 
-/** FIT-imported activity detail: same normalized shape as the Garmin detail view. */
+/** Manually imported (FIT/TCX/GPX) activity detail: same normalized shape as the Garmin detail view. */
 @Service
 public class FitDetailService {
     public record Field(String key, String label, String value, String category) {}
@@ -27,7 +27,7 @@ public class FitDetailService {
 
     public View get(Long user, Long id) {
         var row = activities.owned(user, id);
-        if (!"FIT_FILE".equals(row.getProviderCode())) throw new ApiException(409, "此记录不是 FIT 导入来源");
+        if (!"FIT_FILE".equals(row.getProviderCode())) throw new ApiException(409, "此记录不是手动导入来源");
         var samples = routes.samples(user, id);
         ObjectNode raw = json.createObjectNode();
         var summary = new LinkedHashMap<String, BigDecimal>();
@@ -39,7 +39,7 @@ public class FitDetailService {
         }
         boolean fit = routes.hasOriginal(user, id);
         List<Field> fields = new ArrayList<>();
-        summary.forEach((key, value) -> fields.add(new Field("fitSummary." + key, key, value.toPlainString(), "FIT 原始数据")));
+        summary.forEach((key, value) -> fields.add(new Field("fitSummary." + key, key, value.toPlainString(), "导入原始数据")));
         List<Object> laps = new ArrayList<>();
         if (samples.laps() != null) samples.laps().forEach(lap -> {
             var lapRow = new LinkedHashMap<String, Object>();
@@ -52,7 +52,8 @@ public class FitDetailService {
                 lapRow.put("avgPace", lap.seconds() / (lap.distanceM() / 1000.0));
             laps.add(lapRow);
         });
-        return new View(fit ? "COMPLETE" : "NOT_FETCHED", samples.fetchedAt(), List.copyOf(fields),
+        boolean complete = fit || "AVAILABLE".equals(samples.status());
+        return new View(complete ? "COMPLETE" : "NOT_FETCHED", samples.fetchedAt(), List.copyOf(fields),
             List.of(), List.copyOf(laps), List.of(), "s/km", List.of(), raw, Map.copyOf(summary), fit);
     }
 }

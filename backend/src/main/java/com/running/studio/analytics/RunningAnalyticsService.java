@@ -21,7 +21,8 @@ public class RunningAnalyticsService {
     public record Overview(String range,String timezone,String startDate,String endDate,String granularity,
         Metrics metrics,List<Point> trend,List<Source> sources,List<ActivityDtos.View> recentActivities) {}
     private static final Set<String> RANGES=Set.of("7D","30D","90D","MONTH","YEAR","ALL");
-    private static final Set<String> PROVIDERS=Set.of("COROS","MANUAL","GARMIN","FIT_FILE","LOCAL_IMPORT");
+    private static final Set<String> PROVIDERS=Set.of("COROS","GARMIN","HUAWEI","XIAOMI","MANUAL","FIT_FILE","LOCAL_IMPORT");
+    private static final List<String> SOURCE_ORDER=List.of("COROS","GARMIN","HUAWEI","XIAOMI","MANUAL","LOCAL_IMPORT");
     private final RunningActivityMapper records;private final ActivityService activities;private final Clock clock;
     public RunningAnalyticsService(RunningActivityMapper records,ActivityService activities,Clock clock){this.records=records;this.activities=activities;this.clock=clock;}
 
@@ -33,7 +34,8 @@ public class RunningAnalyticsService {
         var query=new QueryWrapper<RunningActivity>().eq("user_id",user).eq("deleted",false).in("sport_type",List.of("OUTDOOR_RUN","INDOOR_RUN","TRAIL_RUN"))
             .lt("start_time",utc(today.plusDays(1).atStartOfDay(zone).toInstant()));
         if(start!=null)query.ge("start_time",utc(start.atStartOfDay(zone).toInstant()));
-        if(provider!=null)query.eq("provider_code",provider);
+        if("MANUAL".equals(provider))query.in("provider_code",List.of("MANUAL","FIT_FILE"));
+        else if(provider!=null)query.eq("provider_code",provider);
         var rows=records.selectList(query.orderByAsc("start_time","id").last("LIMIT 100001"));
         if(rows.size()>100000)throw new ApiException(400,"记录范围过大，请缩小筛选范围");
         LocalDate first=start!=null?start:rows.isEmpty()?today.minusDays(6):localDate(rows.get(0),zone);
@@ -42,12 +44,12 @@ public class RunningAnalyticsService {
         Map<String,List<RunningActivity>> groups=new LinkedHashMap<>();
         if(monthly){for(YearMonth month=YearMonth.from(first);!month.isAfter(YearMonth.from(today));month=month.plusMonths(1))groups.put(month.toString(),new ArrayList<>());}
         else{for(LocalDate day=first;!day.isAfter(today);day=day.plusDays(1))groups.put(day.toString(),new ArrayList<>());}
-        Map<String,List<RunningActivity>> bySource=new TreeMap<>();
-        for(var row:rows){String key=monthly?YearMonth.from(localDate(row,zone)).toString():localDate(row,zone).toString();groups.get(key).add(row);bySource.computeIfAbsent(row.getProviderCode(),ignored->new ArrayList<>()).add(row);}
+        Map<String,List<RunningActivity>> bySource=new LinkedHashMap<>();
+        for(var row:rows){String key=monthly?YearMonth.from(localDate(row,zone)).toString():localDate(row,zone).toString();groups.get(key).add(row);bySource.computeIfAbsent("FIT_FILE".equals(row.getProviderCode())?"MANUAL":row.getProviderCode(),ignored->new ArrayList<>()).add(row);}
         List<ActivityDtos.View> recent=new ArrayList<>();for(int index=rows.size()-1;index>=Math.max(0,rows.size()-8);index--)recent.add(activities.view(rows.get(index)));
         return new Overview(range,zone.getId(),first.toString(),today.toString(),monthly?"MONTH":"DAY",metrics(rows),
             groups.entrySet().stream().map(entry->new Point(entry.getKey(),metrics(entry.getValue()))).toList(),
-            bySource.entrySet().stream().map(entry->new Source(entry.getKey(),metrics(entry.getValue()))).toList(),List.copyOf(recent));
+            bySource.entrySet().stream().sorted(Comparator.comparingInt(entry->{int i=SOURCE_ORDER.indexOf(entry.getKey());return i<0?SOURCE_ORDER.size():i;})).map(entry->new Source(entry.getKey(),metrics(entry.getValue()))).toList(),List.copyOf(recent));
     }
     private LocalDateTime utc(Instant instant){return LocalDateTime.ofInstant(instant,ZoneOffset.UTC);}
     private LocalDate localDate(RunningActivity row,ZoneId zone){return row.getStartTime().toInstant(ZoneOffset.UTC).atZone(zone).toLocalDate();}

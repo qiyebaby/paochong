@@ -20,7 +20,7 @@ public class ActivityService {
     public record Filter(int page,int pageSize,Instant start,Instant end,BigDecimal minDistanceM,BigDecimal maxDistanceM,String sportType,String provider,String keyword,String sort,String direction) {}
     private static final String PACE_SQL="CASE WHEN sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN') AND distance_m>0 AND duration_s>0 THEN 1000.0*duration_s/distance_m ELSE NULL END";
     private static final Map<String,String> SORTS=Map.of("DATE","start_time","DISTANCE","distance_m","PACE",PACE_SQL,"HEART_RATE","average_heart_rate");
-    private static final Map<String,String> SOURCES=Map.of("MANUAL","用户手工录入","COROS","COROS 高驰","GARMIN","Garmin 佳明","FIT_FILE","FIT 导入","LOCAL_IMPORT","本地导入");
+    private static final Map<String,String> SOURCES=Map.of("COROS","COROS 高驰","GARMIN","Garmin 佳明","HUAWEI","华为运动健康","XIAOMI","小米运动健康","MANUAL","手动录入","FIT_FILE","手动录入","LOCAL_IMPORT","本地导入");
     private final RunningActivityMapper mapper;
     private final org.springframework.context.ApplicationEventPublisher events;
     private final ActivityRecordFiles files;
@@ -46,7 +46,8 @@ public class ActivityService {
         if(input.minDistanceM()!=null) query.ge("distance_m",input.minDistanceM());
         if(input.maxDistanceM()!=null) query.le("distance_m",input.maxDistanceM());
         if(input.sportType()!=null) query.eq("sport_type",input.sportType());
-        if(input.provider()!=null) query.eq("provider_code",input.provider());
+        if("MANUAL".equals(input.provider())) query.in("provider_code",java.util.List.of("MANUAL","FIT_FILE"));
+        else if(input.provider()!=null) query.eq("provider_code",input.provider());
         if(input.keyword()!=null&&!input.keyword().isBlank()) query.like("activity_name",input.keyword().trim());
         return query;
     }
