@@ -23,6 +23,7 @@ const acting=ref(false);const applyOpen=ref(false);const applyMessage=ref('');
 function km(m:number){return (m/1000).toFixed(1);}
 function date(value:string){return new Date(value).toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric'});}
 async function load(){
+ if(!route.params.id)return;
  const id=++request;loading.value=true;
  try{const result=await clubManageApi.detail(String(route.params.id));if(id===request){club.value=result;logoFailed.value=false;error.value='';}}
  catch(cause){if(id===request)error.value=errorMessage(cause);}
@@ -55,10 +56,6 @@ async function copyCode(){
  try{await navigator.clipboard.writeText(club.value.clubCode);message.success('跑团编码已复制：'+club.value.clubCode);}
  catch{message.error('复制失败，请手动复制编码');}
 }
-const tabs=[
- {key:'activity',label:'跑团动态',hint:'成员最近的跑步记录将在数据共享批次开放，届时只展示成员授权共享的记录。'},
-
-];
 function start(){if(active)return;active=true;void load();}
 function stop(){active=false;++request;}
 watch(()=>route.params.id,()=>{if(active)void load();});
@@ -120,7 +117,7 @@ onMounted(start);onActivated(start);onBeforeUnmount(stop);
       <ClubComparePanel v-if="isMember" :club-id="club.id"/>
       <Empty v-else description="加入跑团后可对比成员数据"/>
      </Tabs.TabPane>
-     <Tabs.TabPane v-if="isMember" key="settings" tab="跑团设置">
+     <Tabs.TabPane v-if="isMember" key="settings" :tab="isManager?'跑团设置':'退出跑团'">
       <ClubMembersPanel :club-id="club.id" :my-role="club.myRole" mode="settings" @changed="load"/>
       <section class="leave-block">
        <div><strong>退出跑团</strong><p>{{isOwner?'团长不能直接退出，请先转让团长或解散跑团。':'退出后立即失去该跑团的数据访问权限，历史跑步数据不受影响。'}}</p></div>

@@ -399,4 +399,39 @@ class ClubIntegrationTest {
         assertThrows(com.running.studio.common.ApiException.class,()->stats.compare(4L,clubId,
                 new ClubStatsService.CompareInput(List.of("1", "2"),"MONTH",null,null,null)));
     }
+
+    @Test void batch007StatsRespectSharingHiddenHistoryAndPagination(){
+        long clubId=createClubForOwner(); // user1 120km
+        jdbc.update("UPDATE running_club SET join_type='PUBLIC' WHERE id=?",clubId);
+        // user2 加入前 50km 历史 + 加入后 10km，关闭历史共享并隐藏加入后记录中的 4km
+        insertActivity(801,2,"OUTDOOR_RUN",Instant.now().minusSeconds(86400),50000);
+        members.apply(2L,clubId,null);
+        insertActivity(802,2,"OUTDOOR_RUN",Instant.now().plusSeconds(60),6000);
+        insertActivity(803,2,"OUTDOOR_RUN",Instant.now().plusSeconds(120),4000);
+        club.updateSharing(2L,new ClubService.Sharing(true,false,false,false,false,false));
+        clubActivities.setHidden(2L,803,new ClubActivityService.HideInput(true));
+        // 跑团卡片总跑量只算共享口径：120km + 6km（历史50/隐藏4不计）
+        assertEquals(0,new BigDecimal("126000").compareTo(clubs.detail(1L,clubId).totalDistanceM()));
+        // 成员列表他人视角同样口径；本人视角看自己全部
+        var seenByOwner=members.members(1L,clubId,"").stream().filter(m->m.userId().equals("2")).findFirst().orElseThrow();
+        assertEquals(0,new BigDecimal("6000").compareTo(seenByOwner.totalDistanceM()));
+        var seenBySelf=members.members(2L,clubId,"").stream().filter(m->m.userId().equals("2")).findFirst().orElseThrow();
+        assertEquals(0,new BigDecimal("60000").compareTo(seenBySelf.totalDistanceM()));
+        // 搜索跑友：关闭基础共享后近30天归零，本人搜索自己仍可见
+        club.updateSharing(2L,new ClubService.Sharing(false,false,false,false,false,true));
+        String code2=club.ensureRunnerCode(2L);
+        assertEquals(0,BigDecimal.ZERO.compareTo(club.search(1L,code2).get(0).last30DistanceM()));
+        assertTrue(club.search(2L,code2).get(0).last30DistanceM().signum()>0);
+        // 申请列表跑量同样尊重共享开关
+        jdbc.update("UPDATE running_club SET join_type='APPROVAL' WHERE id=?",clubId);
+        members.apply(3L,clubId,null);
+        insertActivity(804,3,"OUTDOOR_RUN",Instant.now().minusSeconds(3600),8000);
+        club.updateSharing(3L,new ClubService.Sharing(false,false,false,false,false,true));
+        var app=members.applications(1L,clubId).stream().filter(a->a.userId().equals("3")).findFirst().orElseThrow();
+        assertEquals(0,BigDecimal.ZERO.compareTo(app.totalDistanceM()));
+        // 分页极端页码不溢出报错，返回空页
+        assertTrue(clubs.browse(1L,"","ALL","","",Integer.MAX_VALUE,12).records().isEmpty());
+        assertTrue(clubActivities.feed(1L,clubId,Integer.MAX_VALUE,20).records().isEmpty());
+        assertEquals(1,clubs.browse(1L,"","ALL","","",-5,0).page());
+    }
 }

@@ -154,7 +154,9 @@ public class ClubMemberService {
                 LEFT JOIN running_data_sharing s ON s.user_id=m.user_id
                 LEFT JOIN running_activity a ON a.user_id=m.user_id AND a.deleted=FALSE
                   AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
-                  AND (m.user_id=? OR COALESCE(s.share_activity,TRUE)=TRUE)
+                  AND (m.user_id=? OR (COALESCE(s.share_activity,TRUE)=TRUE
+                    AND NOT EXISTS(SELECT 1 FROM running_activity_visibility vis WHERE vis.activity_id=a.id AND vis.hidden=TRUE)
+                    AND (COALESCE(s.share_history,TRUE)=TRUE OR a.start_time>=m.joined_at)))
                 WHERE m.club_id=? AND m.status='ACTIVE'
                   AND (?='' OR u.nickname LIKE ? ESCAPE '\\' OR UPPER(COALESCE(p.runner_code,''))=UPPER(?))
                 GROUP BY m.user_id,u.nickname,p.avatar,p.runner_code,m.role,m.joined_at
@@ -171,9 +173,15 @@ public class ClubMemberService {
         Timestamp last30 = Timestamp.from(Instant.now().minus(Duration.ofDays(30)));
         return jdbc.query("""
                 SELECT ap.id,ap.user_id,u.nickname,p.avatar,p.runner_code,ap.application_message,ap.status,ap.created_at,
-                  (SELECT COALESCE(SUM(a.distance_m),0) FROM running_activity a WHERE a.user_id=ap.user_id AND a.deleted=FALSE
+                  (SELECT COALESCE(SUM(a.distance_m),0) FROM running_activity a
+                     LEFT JOIN running_data_sharing s ON s.user_id=a.user_id
+                     WHERE a.user_id=ap.user_id AND a.deleted=FALSE AND COALESCE(s.share_activity,TRUE)=TRUE
+                     AND NOT EXISTS(SELECT 1 FROM running_activity_visibility vis WHERE vis.activity_id=a.id AND vis.hidden=TRUE)
                      AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN') AND a.start_time>=?) AS last30,
-                  (SELECT COALESCE(SUM(a.distance_m),0) FROM running_activity a WHERE a.user_id=ap.user_id AND a.deleted=FALSE
+                  (SELECT COALESCE(SUM(a.distance_m),0) FROM running_activity a
+                     LEFT JOIN running_data_sharing s ON s.user_id=a.user_id
+                     WHERE a.user_id=ap.user_id AND a.deleted=FALSE AND COALESCE(s.share_activity,TRUE)=TRUE
+                     AND NOT EXISTS(SELECT 1 FROM running_activity_visibility vis WHERE vis.activity_id=a.id AND vis.hidden=TRUE)
                      AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')) AS total_d
                 FROM running_club_application ap
                 JOIN sys_user u ON u.id=ap.user_id

@@ -230,6 +230,8 @@ public class ClubManagementService {
                 LEFT JOIN running_activity a ON a.user_id=member.user_id AND a.deleted=FALSE
                   AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
                   AND COALESCE(sharing.share_activity,TRUE)=TRUE
+                  AND NOT EXISTS(SELECT 1 FROM running_activity_visibility vis WHERE vis.activity_id=a.id AND vis.hidden=TRUE)
+                  AND (COALESCE(sharing.share_history,TRUE)=TRUE OR a.start_time>=member.joined_at)
                 """;
     }
 
@@ -272,7 +274,7 @@ public class ClubManagementService {
             case "ALL" -> "c.id DESC";
             default -> throw new ApiException(400, "筛选方式不支持");
         };
-        int safePage = Math.max(1, page);
+        int safePage = Math.min(100000, Math.max(1, page));
         int safeSize = Math.min(50, Math.max(1, pageSize));
         StringBuilder where = new StringBuilder(" WHERE c.status='ACTIVE' AND c.deleted=FALSE ");
         List<Object> args = cardArgs(user);
@@ -298,7 +300,7 @@ public class ClubManagementService {
         long total = count("SELECT COUNT(*) FROM (" + base + ") clubs", args.toArray());
         List<Object> pageArgs = new ArrayList<>(args);
         pageArgs.add(safeSize);
-        pageArgs.add((safePage - 1) * safeSize);
+        pageArgs.add((long) (safePage - 1) * safeSize);
         List<ClubCard> records = jdbc.query(base + " ORDER BY " + order + " LIMIT ? OFFSET ?",
                 (row, index) -> mapCard(row), pageArgs.toArray());
         return new ClubPage(records, total, safePage, safeSize);

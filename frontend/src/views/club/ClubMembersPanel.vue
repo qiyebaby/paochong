@@ -57,7 +57,7 @@ defineExpose({load});
  <Spin :spinning="loading">
   <template v-if="mode==='members'">
    <div class="toolbar">
-    <Input v-model:value="keyword" placeholder="搜索成员昵称或跑友编码" allow-clear style="max-width:320px" @press-enter="load"/>
+    <Input v-model:value="keyword" placeholder="搜索成员昵称或跑友编码" allow-clear style="max-width:320px" @press-enter="load" @change="keyword===''&&load()"/>
     <button type="button" class="studio-button" @click="load">搜索</button>
     <span class="hint">共 {{members.length}} 名成员，跑量只统计成员授权共享的记录</span>
    </div>
@@ -106,7 +106,7 @@ defineExpose({load});
     <Empty v-else description="暂无待审核申请"/>
    </section>
 
-   <section class="block">
+   <section v-if="isManager" class="block">
     <h3>成员管理</h3>
     <div class="list">
      <div v-for="member in members" :key="member.userId" class="item">
