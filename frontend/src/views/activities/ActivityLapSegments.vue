@@ -178,7 +178,10 @@ function summaryAfter(index:number):string|null{
   const dist=group.reduce((a,s)=>a+s.distanceM,0);
   const secs=group.reduce((a,s)=>a+(s.seconds??0),0);
   if(!dist||!secs)return null;
-  return `前${(dist/1000).toFixed(dist%1000?2:0)}公里 ${clock(secs)} · ${formatPace(secs/(dist/1000)).replace('/km','')}`;
+  const startKm=segments.value.slice(0,index-4).reduce((a,s)=>a+s.distanceM,0)/1000;
+  const endKm=startKm+dist/1000;
+  const label=startKm<0.01?`前${endKm.toFixed(endKm%1?2:0)}公里`:`第${startKm.toFixed(startKm%1?2:0)}–${endKm.toFixed(endKm%1?2:0)}公里`;
+  return `${label} ${clock(secs)} · ${formatPace(secs/(dist/1000)).replace('/km','')}`;
 }
 function tip(seg:Segment){return [`第${seg.index}段${seg.type?' '+seg.type:''} ${(seg.distanceM/1000).toFixed(2)}km`,`配速 ${formatPace(seg.pace)}`,`平均心率 ${round(seg.heartRate)} bpm`,`步频 ${round(seg.cadence)} spm`,seg.powerW!=null?`功率 ${round(seg.powerW)} W`:null,seg.stanceMs!=null?`触地 ${round(seg.stanceMs)} ms`:null].filter(Boolean).join('\n');}
 const round=(v:number|null)=>v==null?'—':String(Math.round(v));
@@ -208,7 +211,7 @@ const one=(v:number|null)=>v==null?'—':v.toFixed(1);
   <div v-if="showType" class="lap-type-filter">
     <button v-for="option in typeOptions" :key="option" type="button" :class="{active:typeFilter===option}" @click="typeFilter=option">{{option}}</button>
   </div>
-  <p v-if="!fromSamples&&segments.length&&segmentKm!=='training'" class="lap-note">无 FIT 采样，以下为设备原生分圈。</p>
+  <p v-if="!fromSamples&&segments.length&&segmentKm!=='training'" class="lap-note">无轨迹采样，以下为设备原生分圈。</p>
   <template v-if="segments.length">
     <div v-if="view==='table'" class="lap-table-wrap">
       <table class="lap-table">

@@ -20,23 +20,29 @@ import ActivityLapSegments from './ActivityLapSegments.vue';
 import ActivityHeartZones from './ActivityHeartZones.vue';
 import ActivityCompleteData from './ActivityCompleteData.vue';
 import ActivitySeriesChart from './ActivitySeriesChart.vue';
-import {fitSeries,gapPaceSeconds,lapSeries,seriesFor,type ActivitySamples} from './overview-data';
+import {fitSeries,gapPaceSeconds,lapSeries,seriesFor,sampleSourceLabel,bestPaceOf,type ActivitySamples} from './overview-data';
 import ActivityEditor from './ActivityEditor.vue';
 import {activityTabTitle} from './tab-title';
 import {closeWorkspaceTab} from '../../router/tab-navigation';
 const props = defineProps<{ id: string }>(); const router = useRouter(); const tabs = useTabsStore(); const data = ref<Activity>(); const summary = ref<CorosSummary>({}); const loading = ref(false); const error = ref(''); const feedback = ref(''); const editorOpen = ref(false); const deleteOpen = ref(false); const removing = ref(false); let request = 0; let active = false;
 const detail=ref<CorosDetail>();const route=ref<ActivityRoute>();const samples=ref<ActivitySamples>();const extraError=ref('');const selectedTab=ref('overview');let timer:ReturnType<typeof setInterval>|undefined;
-const sampled=computed(()=>fitSeries(samples.value)),laps=computed(()=>lapSeries(detail.value));const paceSeries=computed(()=>seriesFor('pace',sampled.value,laps.value)),heartSeries=computed(()=>seriesFor('heartRate',sampled.value,laps.value));
+const sampled=computed(()=>fitSeries(samples.value)),laps=computed(()=>lapSeries(detail.value));const paceSeries=computed(()=>seriesFor('pace',sampled.value,laps.value,samples.value?.source)),heartSeries=computed(()=>seriesFor('heartRate',sampled.value,laps.value,samples.value?.source));const sampleSource=computed(()=>sampleSourceLabel(samples.value?.source));const bestPace=computed(()=>bestPaceOf(paceSeries.value.points)??samples.value?.bestPaceSeconds??null);
 // 等强/调整配速：高驰 summary 已有则保持；佳明 FIT 无此字段，按采样坡度 Minetti 模型计算补齐
 const effectiveSummary=computed<CorosSummary>(()=>{
-  if(summary.value.adjustedPaceSeconds!=null)return summary.value;
+  const hasAltitude=(samples.value?.samples??[]).some(x=>x.altitudeM!=null);
+  const base=(!hasAltitude&&summary.value.totalDescentM===0)?{...summary.value,totalDescentM:undefined}:summary.value;
+  if(base.adjustedPaceSeconds!=null)return base;
   const rows=(samples.value?.samples??[]).filter(x=>x.distanceM!=null&&x.timestamp).sort((a,b)=>a.distanceM!-b.distanceM!);
-  if(rows.length<2)return summary.value;
+  if(rows.length<2)return base;
   const seconds=(Date.parse(rows[rows.length-1]!.timestamp!)-Date.parse(rows[0]!.timestamp!))/1000;
   const gap=gapPaceSeconds(rows.map(x=>({d:x.distanceM!,alt:x.altitudeM})),seconds);
-  return gap==null?summary.value:{...summary.value,adjustedPaceSeconds:gap};
+  return gap==null?base:{...base,adjustedPaceSeconds:gap};
 });
-const display = computed(() => data.value ? { ...data.value, ...effectiveSummary.value } : undefined);
+const display = computed(() => { if(!data.value)return undefined; const merged={...data.value,...effectiveSummary.value};
+  // 旧版小米 GPX 把缺失爬升填 0：无海拔采样时 0 视为未提供，显示 —
+  const hasAltitude=(samples.value?.samples??[]).some(s=>s.altitudeM!=null);
+  if(!hasAltitude&&merged.totalAscent===0)merged.totalAscent=null;
+  return merged; });
 // 垂直振幅/垂直比/触地平衡：优先 summary，旧快照无此字段时从详情原始数据兜底提取
 const dynamicsExtra = computed(() => {
     const find = (keys: string[], min: number, max: number): number | undefined => {
@@ -102,10 +108,10 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);wa
                     <Tabs.TabPane key="overview"><template #tab><span class="detail-tab-label"><StudioIcon name="dashboard"/>运动概览</span></template><ActivityOverview :activity="display" :summary="effectiveSummary" :average-pace="averagePace" :detail="detail" :route="route" :samples="samples" :loading="loading" :route-error="extraError"/></Tabs.TabPane>
                     <Tabs.TabPane key="laps"><template #tab><span class="detail-tab-label"><StudioIcon name="list"/>分圈详情</span></template><ActivityLapSegments :samples="samples?.samples" :detail="detail" :fit-laps="samples?.laps"/></Tabs.TabPane>
                     <Tabs.TabPane key="zones"><template #tab><span class="detail-tab-label"><StudioIcon name="zones"/>跑步分区</span></template><ActivityHeartZones :samples="samples?.samples" :session-max-heart-rate="display.maxHeartRate??samples?.maxHeartRate"/></Tabs.TabPane>
-                    <Tabs.TabPane key="pace"><template #tab><span class="detail-tab-label"><StudioIcon name="gauge"/>配速分析</span></template><ActivitySeriesChart resizable title="配速变化趋势" metric="pace" :points="paceSeries.points" :source="paceSeries.source" :average="averagePace" :best="samples?.bestPaceSeconds"/></Tabs.TabPane>
+                    <Tabs.TabPane key="pace"><template #tab><span class="detail-tab-label"><StudioIcon name="gauge"/>配速分析</span></template><ActivitySeriesChart resizable title="配速变化趋势" metric="pace" :points="paceSeries.points" :source="paceSeries.source" :average="averagePace" :best="bestPace"/></Tabs.TabPane>
                     <Tabs.TabPane key="heart"><template #tab><span class="detail-tab-label"><StudioIcon name="heart"/>心率分析</span></template><ActivitySeriesChart resizable title="心率变化趋势" metric="heartRate" :points="heartSeries.points" :source="heartSeries.source" :average="display.averageHeartRate" :best="display.maxHeartRate??samples?.maxHeartRate"/></Tabs.TabPane>
-                    <Tabs.TabPane key="dynamics"><template #tab><span class="detail-tab-label"><StudioIcon name="footprints"/>跑步动态</span></template><section class="overview-tab-panel"><h2>跑姿指标</h2><Descriptions :column="{xs:1,sm:2}" size="small"><Descriptions.Item label="平均步频">{{display.averageCadence==null?'—':Math.round(display.averageCadence)}} spm</Descriptions.Item><Descriptions.Item label="平均步幅">{{summary.averageStrideLengthM==null?'—':summary.averageStrideLengthM.toFixed(2)}} m</Descriptions.Item><Descriptions.Item label="平均功率">{{summary.averagePowerW==null?'—':Math.round(summary.averagePowerW)}} W</Descriptions.Item><Descriptions.Item label="平均触地时间">{{dynamicsExtra.groundContactMs==null?'—':Math.round(dynamicsExtra.groundContactMs)}} ms</Descriptions.Item><Descriptions.Item v-if="dynamicsExtra.verticalOscillationCm!=null" label="平均垂直振幅">{{dynamicsExtra.verticalOscillationCm.toFixed(1)}} cm</Descriptions.Item><Descriptions.Item v-if="dynamicsExtra.verticalRatio!=null" label="平均垂直比">{{dynamicsExtra.verticalRatio.toFixed(1)}} %</Descriptions.Item><Descriptions.Item v-if="dynamicsExtra.groundBalance!=null" label="触地时间平衡">左 {{dynamicsExtra.groundBalance.toFixed(1)}}% / 右 {{(100-dynamicsExtra.groundBalance).toFixed(1)}}%</Descriptions.Item></Descriptions><p>未提供的跑姿指标保持空缺。</p></section><ActivitySeriesChart title="步频采样（spm）" metric="cadence" :points="sampled" source="FIT原始采样"/></Tabs.TabPane>
-                    <Tabs.TabPane key="altitude"><template #tab><span class="detail-tab-label"><StudioIcon name="mountain"/>海拔分析</span></template><section class="overview-tab-panel"><Descriptions :column="2"><Descriptions.Item label="累计爬升">{{display.totalAscent==null?'—':Math.round(display.totalAscent)}} m</Descriptions.Item><Descriptions.Item label="累计下降">{{summary.totalDescentM==null?'—':Math.round(summary.totalDescentM)}} m</Descriptions.Item></Descriptions></section><ActivitySeriesChart title="海拔变化趋势" metric="altitude" :points="sampled" source="FIT原始采样"/></Tabs.TabPane>
+                    <Tabs.TabPane key="dynamics"><template #tab><span class="detail-tab-label"><StudioIcon name="footprints"/>跑步动态</span></template><section class="overview-tab-panel"><h2>跑姿指标</h2><Descriptions :column="{xs:1,sm:2}" size="small"><Descriptions.Item label="平均步频">{{display.averageCadence==null?'—':Math.round(display.averageCadence)}} spm</Descriptions.Item><Descriptions.Item label="平均步幅">{{summary.averageStrideLengthM==null?'—':summary.averageStrideLengthM.toFixed(2)}} m</Descriptions.Item><Descriptions.Item label="平均功率">{{summary.averagePowerW==null?'—':Math.round(summary.averagePowerW)}} W</Descriptions.Item><Descriptions.Item label="平均触地时间">{{dynamicsExtra.groundContactMs==null?'—':Math.round(dynamicsExtra.groundContactMs)}} ms</Descriptions.Item><Descriptions.Item v-if="dynamicsExtra.verticalOscillationCm!=null" label="平均垂直振幅">{{dynamicsExtra.verticalOscillationCm.toFixed(1)}} cm</Descriptions.Item><Descriptions.Item v-if="dynamicsExtra.verticalRatio!=null" label="平均垂直比">{{dynamicsExtra.verticalRatio.toFixed(1)}} %</Descriptions.Item><Descriptions.Item v-if="dynamicsExtra.groundBalance!=null" label="触地时间平衡">左 {{dynamicsExtra.groundBalance.toFixed(1)}}% / 右 {{(100-dynamicsExtra.groundBalance).toFixed(1)}}%</Descriptions.Item></Descriptions><p>未提供的跑姿指标保持空缺。</p></section><ActivitySeriesChart title="步频采样（spm）" metric="cadence" :points="sampled" :source="sampleSource"/></Tabs.TabPane>
+                    <Tabs.TabPane key="altitude"><template #tab><span class="detail-tab-label"><StudioIcon name="mountain"/>海拔分析</span></template><section class="overview-tab-panel"><Descriptions :column="2"><Descriptions.Item label="累计爬升">{{display.totalAscent==null?'—':Math.round(display.totalAscent)+' m'}}</Descriptions.Item><Descriptions.Item label="累计下降">{{summary.totalDescentM==null?'—':Math.round(summary.totalDescentM)+' m'}}</Descriptions.Item></Descriptions></section><ActivitySeriesChart title="海拔变化趋势" metric="altitude" :points="sampled" :source="sampleSource"/></Tabs.TabPane>
                     <Tabs.TabPane key="complete"><template #tab><span class="detail-tab-label"><StudioIcon name="file"/>完整数据</span></template><ActivityCompleteData :activity="display"/></Tabs.TabPane>
                 </Tabs>
 

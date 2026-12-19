@@ -37,12 +37,21 @@ public class ActivityRouteService {
         // Older caches predate session summaries; reparse the local FIT once without a cloud request.
         if((cached.cacheVersion()==null||cached.cacheVersion()<6)&&hasFitOriginal(user,id)){synchronized(locks.computeIfAbsent(id,key->new Object())){Path fit=directory(user).resolve(id+".fit");if(Files.size(fit)<=MAX_FILE){byte[] bytes=Files.readAllBytes(fit);persist(user,row,bytes,parser.parse(bytes));return json.readValue(Files.readAllBytes(path),Samples.class);}}}
         return cached;}catch(ApiException e){throw e;}catch(Exception e){throw new ApiException(503,"采样缓存暂时无法读取，请稍后重试");}}
+    /** Best pace at the 1st percentile: a single GPS spike must not become
+     *  the headline "best instant pace" (Mi Fitness GPX showed 3'33"/km in a
+     *  6'55"/km run). */
+    static Double bestPace(List<FitRouteParser.Sample> samples){
+        var paces=samples.stream().map(FitRouteParser.Sample::paceSeconds)
+            .filter(Objects::nonNull).filter(v->v>0&&v<=1200).sorted().toList();
+        if(paces.isEmpty())return null;
+        return paces.get(Math.min(paces.size()-1,Math.max(0,(int)Math.floor(paces.size()*0.01))));
+    }
     private boolean complete(View value){return value!=null&&List.of("AVAILABLE","NO_GPS","NOT_SUPPORTED").contains(value.status());}
     private View state(String status,String message,Instant retry){return new View(status,message,"WGS84",List.of(),0,Instant.now(),retry);}
     private Path directory(Long user){if(user==null||user<=0)throw new ApiException(400,"用户不合法");return root.resolve(user.toString());}
     private View save(Long user,Long id,View value){repository.save(user,id,value);return value;}
     private View persist(Long user,RunningActivity row,byte[] bytes,FitRouteParser.Route route)throws Exception{activities.owned(user,row.getId());Files.createDirectories(directory(user));atomic(directory(user).resolve(row.getId()+".fit"),bytes);return persistRoute(user,row.getId(),route,"FIT","本次运动的FIT原始采样","设备同步的官方FIT轨迹");}
-    private View persistRoute(Long user,Long id,FitRouteParser.Route route,String source,String sampleMessage,String routeMessage)throws Exception{var all=route.samples();List<FitRouteParser.Sample> sampled=all.size()<=4000?all:java.util.stream.IntStream.range(0,4000).mapToObj(i->all.get((int)Math.round(i*(all.size()-1)/3999.0))).toList();Double best=all.stream().map(FitRouteParser.Sample::paceSeconds).filter(Objects::nonNull).filter(value->value>0).min(Double::compare).orElse(null);Integer max=all.stream().map(FitRouteParser.Sample::heartRate).filter(Objects::nonNull).max(Integer::compare).orElse(null);atomic(directory(user).resolve(id+".samples.json"),json.writeValueAsBytes(new Samples(all.isEmpty()?"NO_SAMPLES":"AVAILABLE",all.isEmpty()?source+"未提供记录采样":sampleMessage,source,sampled,all.size(),best,max,Instant.now(),6,route.laps(),route.summary())));return save(user,id,new View(route.pointCount()==0?"NO_GPS":"AVAILABLE",route.pointCount()==0?"此运动没有GPS轨迹":routeMessage,"WGS84",route.segments(),route.pointCount(),Instant.now(),null));}
+    private View persistRoute(Long user,Long id,FitRouteParser.Route route,String source,String sampleMessage,String routeMessage)throws Exception{var all=route.samples();List<FitRouteParser.Sample> sampled=all.size()<=4000?all:java.util.stream.IntStream.range(0,4000).mapToObj(i->all.get((int)Math.round(i*(all.size()-1)/3999.0))).toList();Double best=bestPace(all);Integer max=all.stream().map(FitRouteParser.Sample::heartRate).filter(Objects::nonNull).max(Integer::compare).orElse(null);atomic(directory(user).resolve(id+".samples.json"),json.writeValueAsBytes(new Samples(all.isEmpty()?"NO_SAMPLES":"AVAILABLE",all.isEmpty()?source+"未提供记录采样":sampleMessage,source,sampled,all.size(),best,max,Instant.now(),6,route.laps(),route.summary())));return save(user,id,new View(route.pointCount()==0?"NO_GPS":"AVAILABLE",route.pointCount()==0?"此运动没有GPS轨迹":routeMessage,"WGS84",route.segments(),route.pointCount(),Instant.now(),null));}
     /** 手动导入（FIT/TCX/GPX）：保存原文件与轨迹/采样/分圈缓存，详情与列表轨迹与同步记录同等可用。 */
     public void persistImported(Long user,Long id,byte[] bytes,String format,FitRouteParser.Route route){synchronized(locks.computeIfAbsent(id,key->new Object())){try{activities.owned(user,id);Files.createDirectories(directory(user));String ext="."+format.toLowerCase(Locale.ROOT);atomic(directory(user).resolve(id+ext),bytes);persistRoute(user,id,route,format,"本次运动的手动导入采样","手动导入的轨迹");}catch(ApiException e){throw e;}catch(Exception e){throw new ApiException(502,"导入轨迹保存失败");}}}
     private View local(Long user,Long id)throws Exception{View saved=repository.get(user,id);Path fit=directory(user).resolve(id+".fit");if(complete(saved)&&(!Files.isRegularFile(fit)||Files.isRegularFile(directory(user).resolve(id+".samples.json"))))return saved;if(Files.isRegularFile(fit)){if(Files.size(fit)>MAX_FILE)throw new IllegalArgumentException("FIT文件过大");byte[] bytes=Files.readAllBytes(fit);return persist(user,activities.owned(user,id),bytes,parser.parse(bytes));}
@@ -52,7 +61,7 @@ public class ActivityRouteService {
     public void persistExternal(Long user,Long id,String source,List<FitRouteParser.Sample> samples,List<FitRouteParser.Lap> laps,Map<String,Double> summary,String noGpsMessage){
         synchronized(locks.computeIfAbsent(id,key->new Object())){try{
             activities.owned(user,id);Files.createDirectories(directory(user));
-            Double best=samples.stream().map(FitRouteParser.Sample::paceSeconds).filter(Objects::nonNull).filter(v->v>0).min(Double::compare).orElse(null);
+            Double best=bestPace(samples);
             Integer max=samples.stream().map(FitRouteParser.Sample::heartRate).filter(Objects::nonNull).max(Integer::compare).orElse(null);
             atomic(directory(user).resolve(id+".samples.json"),json.writeValueAsBytes(new Samples(samples.isEmpty()?"NO_SAMPLES":"AVAILABLE",samples.isEmpty()?"来源未提供采样":source+"分钟分段采样",source,samples,samples.size(),best,max,Instant.now(),6,laps,summary)));
             List<FitRouteParser.Point> points=samples.stream().filter(x->x.latitude()!=null&&x.longitude()!=null&&Math.abs(x.latitude())<=90&&Math.abs(x.longitude())<=180&&(x.latitude()!=0||x.longitude()!=0)).map(x->new FitRouteParser.Point(x.latitude(),x.longitude())).toList();

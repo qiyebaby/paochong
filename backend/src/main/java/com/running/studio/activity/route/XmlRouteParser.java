@@ -28,10 +28,17 @@ public final class XmlRouteParser {
         List<Element> activities = descendants(doc.getDocumentElement(), "Activity");
         if (activities.isEmpty()) throw invalid("TCX", "缺少 Activity 节点");
         String sport = activities.get(0).getAttribute("Sport");
+        String creator = doc.getDocumentElement().getAttribute("creator");
         List<FitRouteParser.Lap> laps = new ArrayList<>();
         List<List<RawPoint>> lapPoints = new ArrayList<>();
         double calories = 0; boolean hasCalories = false;
+        double activityCalories = 0; boolean hasActivityCalories = false;
+        double hrWeighted = 0, hrSeconds = 0, totalSteps = 0;
         for (Element activity : activities) {
+            // Mi Fitness puts a non-standard total <Calories> directly under
+            // Activity (718) while Lap carries active calories (597).
+            Double actCal = number(childText(activity, "Calories"));
+            if (actCal != null) { activityCalories += actCal; hasActivityCalories = true; }
             for (Element lapEl : children(activity, "Lap")) {
                 List<RawPoint> points = new ArrayList<>();
                 for (Element tp : descendants(lapEl, "Trackpoint")) points.add(tcxPoint(tp));
@@ -40,9 +47,17 @@ public final class XmlRouteParser {
                 Double distance = number(childText(lapEl, "DistanceMeters"));
                 Double cal = number(childText(lapEl, "Calories"));
                 if (cal != null) { calories += cal; hasCalories = true; }
+                // Standard TCX: AverageHeartRateBpm/Value. Mi Fitness instead
+                // writes a flat lap-level <HeartRateBpm>154</HeartRateBpm> summary
+                // (trackpoints carry no heart rate at all).
                 Integer avgHr = intNumber(descendantText(lapEl, "AverageHeartRateBpm", "Value"));
+                if (avgHr == null) avgHr = intNumber(childText(lapEl, "HeartRateBpm"));
                 Integer maxHr = intNumber(descendantText(lapEl, "MaximumHeartRateBpm", "Value"));
                 Integer cadence = intNumber(childText(lapEl, "Cadence"));
+                Double steps = number(childText(lapEl, "Steps"));
+                if (steps != null && steps > 0) totalSteps += steps;
+                if (cadence == null && steps != null && steps > 0 && seconds != null && seconds > 0)
+                    cadence = (int) Math.round(steps / (seconds / 60.0));
                 Double avgPower = firstNumber(descendantText(lapEl, "AvgWatts"), descendantText(lapEl, "Watts"));
                 Instant start = instant(lapEl.getAttribute("StartTime"));
                 if (start == null && !points.isEmpty()) start = points.get(0).time();
@@ -51,6 +66,7 @@ public final class XmlRouteParser {
                 if (distance == null) distance = spanDistance(points);
                 if (seconds == null && start != null && end != null)
                     seconds = (double) Math.max(0, end.getEpochSecond() - start.getEpochSecond());
+                if (avgHr != null && seconds != null && seconds > 0) { hrWeighted += avgHr * seconds; hrSeconds += seconds; }
                 laps.add(new FitRouteParser.Lap(laps.size() + 1, start, end, distance, seconds, 0,
                         avgHr != null ? avgHr : avgHr(points), maxHr != null ? maxHr : maxHr(points),
                         cadence != null ? cadence : avgCadence(points), avgPower,
@@ -65,8 +81,20 @@ public final class XmlRouteParser {
         if (lapDistance > 0) summary.put("distanceM", lapDistance);
         if (lapSeconds > 0) { summary.put("durationS", lapSeconds); summary.put("movingDurationS", lapSeconds); }
         if (hasCalories) summary.put("calories", calories);
+        else if (hasActivityCalories) summary.put("calories", activityCalories);
+        if (hrSeconds > 0) summary.put("averageHeartRate", Math.round(hrWeighted / hrSeconds) * 1.0);
+        if (totalSteps > 0 && lapSeconds > 0) {
+            summary.put("averageCadence", Math.round(totalSteps / (lapSeconds / 60.0)) * 1.0);
+            if (lapDistance > 0) summary.put("averageStrideLengthM", lapDistance / totalSteps);
+            summary.put("totalSteps", totalSteps);
+        }
+        if (creator != null && creator.toLowerCase(Locale.ROOT).contains("mi fitness"))
+            summary.put("manufacturer", 575.0); // Xiaomi, for preview device label
         putSport(summary, sport);
-        return build(all, laps, summary, "TCX");
+        // Mi Fitness writes one whole-activity Lap; a single long lap gives no
+        // per-kilometre splits, so derive kilometre laps from the trackpoints.
+        boolean singleLongLap = laps.size() == 1 && lapDistance > 2000;
+        return build(all, singleLongLap ? null : laps, summary, "TCX");
     }
 
     public FitRouteParser.Route parseGpx(byte[] bytes) {
@@ -108,8 +136,11 @@ public final class XmlRouteParser {
         }
         if (sport == null) sport = childText(root, "name");
         if (extDistance > 0) summary.put("distanceM", extDistance);
-        if (hasClimb) summary.put("totalAscent", extClimb);
-        if (hasDecrease) summary.put("totalDescentM", extDecrease);
+        // Mi Fitness GPX declares cumulativeClimb/Decrease as 0.0 with no ele
+        // samples at all: that is "not provided", not a measured flat course.
+        boolean hasAltitude = all.stream().anyMatch(pt -> pt.altitudeM() != null);
+        if (hasClimb && (extClimb > 0 || hasAltitude)) summary.put("totalAscent", extClimb);
+        if (hasDecrease && (extDecrease > 0 || hasAltitude)) summary.put("totalDescentM", extDecrease);
         putSport(summary, sport);
         // Laps are derived per kilometre from cumulative distance in build().
         return build(all, null, summary, "GPX");
@@ -176,30 +207,46 @@ public final class XmlRouteParser {
         // it so laps / pace agree with the headline distance instead of jitter.
         Double declared = summary.get("distanceM");
         boolean pointsHaveDistance = points.stream().anyMatch(p -> p.distanceM() != null);
-        if ("GPX".equals(format) && declared != null && declared > 0 && !pointsHaveDistance
+        if (declared != null && declared > 0 && !pointsHaveDistance
                 && cumulative[cumulative.length - 1] > 0) {
             double ratio = declared / cumulative[cumulative.length - 1];
             if (ratio >= 0.5 && ratio <= 2.0)
                 for (int i = 0; i < cumulative.length; i++) cumulative[i] *= ratio;
         }
 
+        // Derived pace (no speed field): 10s window, then rolling-median
+        // smoothing so 1s GPS jitter (Mi Fitness) cannot create 3'33"/km
+        // spikes in a 6'55"/km run. Device speed values are kept as-is.
+        Double[] paces = new Double[points.size()];
+        for (int i = 0; i < points.size(); i++) {
+            RawPoint p = points.get(i);
+            if (p.speedMps() != null && p.speedMps() > 0.2) { paces[i] = 1000.0 / p.speedMps(); continue; }
+            if (i == 0) continue;
+            int j = i - 1;
+            while (j > 0 && p.time().getEpochSecond() - points.get(j).time().getEpochSecond() < 10) j--;
+            long dt = p.time().getEpochSecond() - points.get(j).time().getEpochSecond();
+            double dd = cumulative[i] - cumulative[j];
+            if (dt > 0 && dt <= 120 && dd > 0) paces[i] = 1000.0 / (dd / dt);
+        }
+        if (points.stream().noneMatch(p -> p.speedMps() != null && p.speedMps() > 0.2)) {
+            Double[] smoothed = new Double[paces.length];
+            for (int i = 0; i < paces.length; i++) {
+                if (paces[i] == null) continue;
+                List<Double> window = new ArrayList<>();
+                for (int k = Math.max(0, i - 15); k <= Math.min(paces.length - 1, i + 15); k++)
+                    if (paces[k] != null) window.add(paces[k]);
+                window.sort(Double::compareTo);
+                smoothed[i] = window.isEmpty() ? paces[i] : window.get(window.size() / 2);
+            }
+            paces = smoothed;
+        }
         List<FitRouteParser.Sample> samples = new ArrayList<>();
         List<List<FitRouteParser.Point>> segments = new ArrayList<>();
         List<FitRouteParser.Point> segment = new ArrayList<>();
         int pointCount = 0;
         for (int i = 0; i < points.size(); i++) {
             RawPoint p = points.get(i);
-            Double pace = null;
-            if (p.speedMps() != null && p.speedMps() > 0.2) pace = 1000.0 / p.speedMps();
-            else if (i > 0) {
-                // Windowed pace over ~10s: per-second GPS jitter (Mi Fitness
-                // 1s points) otherwise creates absurd pace spikes.
-                int j = i - 1;
-                while (j > 0 && p.time().getEpochSecond() - points.get(j).time().getEpochSecond() < 10) j--;
-                long dt = p.time().getEpochSecond() - points.get(j).time().getEpochSecond();
-                double dd = cumulative[i] - cumulative[j];
-                if (dt > 0 && dt <= 120 && dd > 0) pace = 1000.0 / (dd / dt);
-            }
+            Double pace = paces[i];
             samples.add(new FitRouteParser.Sample(p.time(), cumulative[i], pace, p.heartRate(),
                     p.cadence(), p.altitudeM(), p.lat(), p.lon(), p.powerW(), null));
             if (p.lat() == null || p.lon() == null) {
