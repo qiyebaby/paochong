@@ -62,7 +62,7 @@ public class ClubActivityService {
     /** 跑团动态：成员授权共享的最近跑步记录，分页；本人隐藏的记录仅本人可见并带标记。 */
     public FeedPage feed(Long user, long clubId, int page, int pageSize) {
         requireMember(user, clubId);
-        int safePage = Math.max(1, page);
+        int safePage = Math.min(100000, Math.max(1, page));
         int safeSize = Math.min(50, Math.max(1, pageSize));
         String where = """
                 FROM running_activity a
@@ -93,7 +93,7 @@ public class ClubActivityService {
                         (Integer) r.getObject("duration_s"), (Integer) r.getObject("hr"),
                         (Integer) r.getObject("cadence"), r.getLong("user_id") == user,
                         r.getBoolean("hidden"), r.getBoolean("detail_ok"), r.getBoolean("gps_ok")),
-                user, user, user, user, clubId, user, user, user, safeSize, (safePage - 1) * safeSize);
+                user, user, user, user, clubId, user, user, user, safeSize, (long) (safePage - 1) * safeSize);
         return new FeedPage(records, total == null ? 0 : total, safePage, safeSize);
     }
 

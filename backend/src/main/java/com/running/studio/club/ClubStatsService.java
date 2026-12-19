@@ -90,6 +90,10 @@ public class ClubStatsService {
 
     /** 某成员对查看者可见的共享记录（时间窗可空）；本人看自己全部记录。 */
     private List<Act> visibleActivities(Long viewer, Member member, Instant from, Instant to) {
+        return visibleActivities(viewer, member, from, to, 0);
+    }
+
+    private List<Act> visibleActivities(Long viewer, Member member, Instant from, Instant to, int limit) {
         if (member.userId() != viewer && !member.shareActivity()) return List.of();
         StringBuilder sql = new StringBuilder("""
                 SELECT a.id,a.user_id,a.activity_name,a.start_time,a.distance_m,a.duration_s,
@@ -101,17 +105,18 @@ public class ClubStatsService {
         List<Object> args = new ArrayList<>(List.of(member.userId()));
         if (from != null) { sql.append(" AND a.start_time>=?"); args.add(Timestamp.from(from)); }
         if (to != null) { sql.append(" AND a.start_time<?"); args.add(Timestamp.from(to)); }
+        if (member.userId() != viewer) {
+            sql.append(" AND COALESCE(v.hidden,FALSE)=FALSE");
+            if (!member.shareHistory()) { sql.append(" AND a.start_time>=?"); args.add(member.joinedAt()); }
+        }
         sql.append(" ORDER BY a.start_time DESC,a.id DESC");
+        if (limit > 0) { sql.append(" LIMIT ?"); args.add(limit); }
         List<Act> all = jdbc.query(sql.toString(), (r, i) -> new Act(r.getLong("id"), r.getLong("user_id"),
                 r.getString("activity_name"), r.getTimestamp("start_time").toInstant(), r.getBigDecimal("distance_m"),
                 (Integer) r.getObject("duration_s"), (Integer) r.getObject("average_heart_rate"),
                 (Integer) r.getObject("average_cadence"), r.getBigDecimal("vo2max"), r.getBoolean("hidden")),
                 args.toArray());
-        if (member.userId() == viewer) return all;
-        return all.stream()
-                .filter(a -> !a.hidden())
-                .filter(a -> member.shareHistory() || !a.start().isBefore(member.joinedAt().toInstant()))
-                .toList();
+        return all;
     }
 
     private Instant[] periodRange(String period) {
@@ -268,8 +273,7 @@ public class ClubStatsService {
             Member member = byId.get(id);
             if (member == null) throw new ApiException(400, "所选用户不是该跑团成员");
             boolean self = member.userId() == user;
-            List<Act> allVisible = visibleActivities(user, member, null, null);
-            List<ActivityOption> options = allVisible.stream().limit(30)
+            List<ActivityOption> options = visibleActivities(user, member, null, null, 30).stream()
                     .map(a -> new ActivityOption(String.valueOf(a.id()),
                             a.name() == null || a.name().isBlank() ? "跑步记录" : a.name(),
                             a.start(), a.distanceM()))
@@ -278,18 +282,14 @@ public class ClubStatsService {
             Act single = null;
             if ("SINGLE".equals(type)) {
                 Long wanted = chosen.get(id);
-                single = allVisible.stream()
+                single = visibleActivities(user, member, null, null).stream()
                         .filter(a -> wanted == null || a.id() == wanted)
                         .findFirst().orElse(null);
                 if (wanted != null && single == null)
                     throw new ApiException(403, "所选运动记录不在共享范围内");
                 acts = single == null ? List.of() : List.of(single);
             } else {
-                Instant f = from, t = to;
-                acts = allVisible.stream()
-                        .filter(a -> f == null || !a.start().isBefore(f))
-                        .filter(a -> t == null || a.start().isBefore(t))
-                        .toList();
+                acts = visibleActivities(user, member, from, to);
             }
             BigDecimal total = sumDistance(acts);
             BigDecimal averageDistance = acts.isEmpty() || total.signum() == 0 ? null

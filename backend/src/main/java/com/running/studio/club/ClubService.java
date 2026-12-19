@@ -116,7 +116,11 @@ public class ClubService {
         Timestamp from = Timestamp.from(Instant.now().minus(Duration.ofDays(30)));
         return jdbc.query("""
                 SELECT u.id,u.nickname,p.avatar,p.runner_code,
-                  (SELECT COALESCE(SUM(a.distance_m),0) FROM running_activity a WHERE a.user_id=u.id AND a.deleted=FALSE
+                  (SELECT COALESCE(SUM(a.distance_m),0) FROM running_activity a
+                     LEFT JOIN running_data_sharing s ON s.user_id=a.user_id
+                     WHERE a.user_id=u.id AND a.deleted=FALSE
+                     AND (a.user_id=? OR (COALESCE(s.share_activity,TRUE)=TRUE
+                       AND NOT EXISTS(SELECT 1 FROM running_activity_visibility vis WHERE vis.activity_id=a.id AND vis.hidden=TRUE)))
                      AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN') AND a.start_time>=?) AS last30,
                   (SELECT COUNT(*) FROM running_club_member m WHERE m.user_id=u.id AND m.status='ACTIVE') AS clubs
                 FROM sys_user u JOIN user_profile p ON p.user_id=u.id
@@ -126,7 +130,7 @@ public class ClubService {
                 """, (row, index) -> new Runner(String.valueOf(row.getLong("id")), row.getString("nickname"),
                         row.getString("avatar"), row.getString("runner_code"), row.getBigDecimal("last30"),
                         row.getLong("clubs"), row.getLong("id") == user),
-                from, term.toUpperCase(Locale.ROOT), like, term.toUpperCase(Locale.ROOT));
+                user, from, term.toUpperCase(Locale.ROOT), like, term.toUpperCase(Locale.ROOT));
     }
 
     /** 读取共享设置；首次访问按默认值建行（基础共享、GPS 隐藏）。 */
