@@ -20,6 +20,7 @@ export const router = createRouter({
     { path: '/club/notifications', redirect: {path:'/club/mine',query:{tab:'notifications'}} },
     { path: '/club/my-runner', redirect: {path:'/club/mine',query:{tab:'runner'}} },
     { path: '/club/:id', component: ()=>import('../views/club/ClubDetailView.vue'), props:true, meta: { title: '跑团详情',requiresAuth:true } },
+    { path: '/ranking', component: ()=>import('../views/ranking/GlobalRankingView.vue'), meta: { title: '全站排行榜',requiresAuth:true } },
     { path: '/analytics', component: ()=>import('../views/analytics/RunningAnalyticsView.vue'), meta: { title: '跑步数据分析',requiresAuth:true } },
     {path:'/admin/users',component:()=>import('../views/admin/AdminUsersView.vue'),meta:{title:'用户管理',requiresAuth:true}},
     {path:'/admin/platforms',component:()=>import('../views/admin/AdminPlatformsView.vue'),meta:{title:'设备平台',requiresAuth:true}},

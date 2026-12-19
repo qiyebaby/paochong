@@ -4,7 +4,7 @@ import {ref} from 'vue';
 export interface WorkspaceTab {path:string;title:string;pinned:boolean;cacheId:number}
 export type CloseKind='others'|'all'|'left'|'right';
 export interface ClosePlan {paths:string[];target:string}
-const titles:Record<string,string>={'/dashboard':'工作台','/activities':'运动记录','/analytics':'数据分析','/fit-import':'手动导入','/club/plaza':'跑团广场','/club/mine':'我的跑团','/club/ranking':'跑团排行榜','/devices':'设备管理','/admin/users':'用户管理','/admin/platforms':'设备平台','/admin/permissions':'权限管理','/admin/settings':'系统配置','/forbidden':'访问权限'};
+const titles:Record<string,string>={'/dashboard':'工作台','/activities':'运动记录','/analytics':'数据分析','/fit-import':'手动导入','/club/plaza':'跑团广场','/club/mine':'我的跑团','/club/ranking':'跑团排行榜','/ranking':'全站排行榜','/devices':'设备管理','/admin/users':'用户管理','/admin/platforms':'设备平台','/admin/permissions':'权限管理','/admin/settings':'系统配置','/forbidden':'访问权限'};
 export function tabPath(path:string):string{return path.split(/[?#]/)[0]!.replace(/\/+$/,'')||'/';}
 function valid(path:string){return Object.prototype.hasOwnProperty.call(titles,path)||/^\/activities\/[1-9]\d{0,18}$/.test(path)||/^\/club\/[1-9]\d{0,18}$/.test(path);}
 function titleFor(path:string,title:string){
