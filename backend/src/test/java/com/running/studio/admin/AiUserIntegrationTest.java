@@ -83,6 +83,8 @@ class AiUserIntegrationTest {
         var cfg = ai.defaultConfig("杭州", "NORMAL", List.of("MORNING"), true);
         var row = ai.create("晨跑的风", cfg, 5);
         assertEquals(5, row.activityCount());
+        // AI新用户与真实新用户一致：历史共享默认最近30天，不是全部
+        assertEquals(30L, count("SELECT share_history_days FROM running_data_sharing WHERE user_id=?", Long.valueOf(row.id())));
         assertNotNull(row.runnerCode());
         assertNotNull(row.avatar());
         var result = ai.runOnce(true);

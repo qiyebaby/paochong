@@ -29,7 +29,7 @@ public class DatabaseRecoveryService {
         Path zip = backup.resolve("database.zip");
         if (!DatabaseBackupService.sha256(zip).equals(manifest.get("sha256"))) throw new IOException("Backup checksum mismatch");
         int version=((Number)manifest.get("schemaVersion")).intValue();
-        if(version<1||version>15)throw new IOException("Unsupported backup schema version");
+        if(version<1||version>16)throw new IOException("Unsupported backup schema version");
         Path destination = properties.dataDirectory().resolve("restore/" + UUID.randomUUID()).toAbsolutePath().normalize();
         Files.createDirectories(destination);
         try (var entries = new ZipInputStream(Files.newInputStream(zip))) {

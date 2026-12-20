@@ -264,7 +264,7 @@ public class AiUserService {
                 220 - age, 55 + random.nextInt(15));
         club.ensureRunnerCode(id);
         if (count("SELECT COUNT(*) FROM running_data_sharing WHERE user_id=?", id) == 0)
-            jdbc.update("INSERT INTO running_data_sharing(user_id,share_activity,share_detail,share_heart_rate,share_running_dynamics,share_gps,share_history,share_history_days) VALUES(?,TRUE,TRUE,TRUE,TRUE,FALSE,TRUE,0)", id);
+            jdbc.update("INSERT INTO running_data_sharing(user_id,share_activity,share_detail,share_heart_rate,share_running_dynamics,share_gps,share_history,share_history_days) VALUES(?,TRUE,TRUE,TRUE,TRUE,FALSE,TRUE,30)", id);
         insertConfig(id, cfg);
         log(id, "CREATE", "创建 AI 用户（" + cfg.city() + " · " + levelName(cfg.level()) + "）");
         return id;
