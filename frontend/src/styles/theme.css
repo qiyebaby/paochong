@@ -41,10 +41,6 @@ main{max-width:none;margin:0;padding:14px 16px 12px}.topbar{padding:0 20px}foote
 
 /* 下拉箭头：全局 svg{fill:none} 会吞掉 Ant Select 箭头，恢复填充并定尺寸 */
 .ant-select-arrow svg{width:12px;height:12px;fill:currentColor;stroke:none}
-.impersonate-banner{display:flex;gap:12px;align-items:center;padding:8px 16px;background:#E9F5ED;color:#197A4E;font-size:13px;border-bottom:1px solid #CDE8D6}
-.impersonate-banner button{border:1px solid #269B65;background:#fff;color:#197A4E;border-radius:6px;padding:2px 10px;cursor:pointer}
-[data-theme='dark'] .impersonate-banner{background:#14301F;color:#8FD3AC;border-color:#1E4A2E}
-[data-theme='dark'] .impersonate-banner button{background:#1B2A20;color:#8FD3AC}
 /* 主按钮文字色统一：饱和主题色白字、极浅色深字（--on-accent 由外观设置按对比度计算） */
 .ant-btn-primary,.ant-btn-primary:hover,.ant-btn-primary:focus{color:var(--on-accent,#fff)}
 .studio-button.primary{background:var(--accent,var(--blue));border-color:var(--accent,var(--blue));color:var(--on-accent,#fff)}
