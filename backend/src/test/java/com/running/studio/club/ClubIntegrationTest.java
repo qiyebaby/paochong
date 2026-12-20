@@ -104,6 +104,7 @@ class ClubIntegrationTest {
     @Test void runnerFriendRequestAcceptRejectRemoveAndHomepage(){
         club.ensureRunnerCode(1L);club.ensureRunnerCode(2L);club.ensureRunnerCode(3L);
         insertActivity(201,2,"OUTDOOR_RUN",Instant.now().minusSeconds(86400),12000);
+        insertActivity(202,2,"OUTDOOR_RUN",Instant.now().minusSeconds(40L*86400),9000);
         // 申请 -> 对方收到 -> 重复申请拦截 -> 接受 -> 双方列表可见
         assertEquals("PENDING",friends.request(1L,2L).status());
         assertEquals(1,friends.incomingCount(2L));
@@ -118,7 +119,14 @@ class ClubIntegrationTest {
         assertEquals("FRIEND",friends.search(1L,"晨跑").get(0).relation());
         // 主页遵循共享：默认共享可见跑量与最近记录，关闭后不可见
         var home=friends.homepage(1L,2L);
-        assertTrue(home.shared());assertEquals(1,home.runCount());assertEquals(1,home.recent().size());
+        assertTrue(home.shared());assertEquals(30,home.historyDays());
+        assertEquals(1,home.runCount());assertEquals(1,home.recent().size()); // 默认30天过滤40天前记录
+        club.updateSharing(2L,new ClubService.Sharing(true,true,false,false,false,true,0));
+        var allHome=friends.homepage(1L,2L,1,1);
+        assertEquals(2,allHome.runCount());assertEquals(2,allHome.recentTotal());assertEquals(1,allHome.recent().size());
+        assertEquals(1,friends.homepage(1L,2L,2,1).recent().size()); // 分页第二页
+        club.updateSharing(2L,new ClubService.Sharing(true,true,false,false,false,true,7));
+        assertEquals(1,friends.homepage(1L,2L).runCount());
         club.updateSharing(2L,new ClubService.Sharing(false,true,false,false,false,true));
         var hidden=friends.homepage(1L,2L);
         assertFalse(hidden.shared());assertNull(hidden.totalDistanceM());assertTrue(hidden.recent().isEmpty());
@@ -141,10 +149,13 @@ class ClubIntegrationTest {
         var defaults=club.sharing(1L);
         assertTrue(defaults.shareActivity());
         assertTrue(defaults.shareHistory());
+        assertEquals(30,defaults.shareHistoryDays()); // 历史共享默认最近30天
         assertFalse(defaults.shareGps());
         assertFalse(defaults.shareHeartRate());
-        var updated=club.updateSharing(1L,new ClubService.Sharing(true,true,true,false,true,true));
-        assertTrue(updated.shareGps());
+        var updated=club.updateSharing(1L,new ClubService.Sharing(true,true,true,false,true,true,90));
+        assertTrue(updated.shareGps());assertEquals(90,updated.shareHistoryDays());
+        assertThrows(com.running.studio.common.ApiException.class,
+            ()->club.updateSharing(1L,new ClubService.Sharing(true,true,true,false,true,true,5)));
         assertTrue(club.sharing(1L).shareDetail());
         assertFalse(club.sharing(2L).shareGps());
     }
@@ -382,11 +393,13 @@ class ClubIntegrationTest {
         club.updateSharing(2L,new ClubService.Sharing(false,true,true,true,true,true));
         assertTrue(clubActivities.feed(1L,clubId,1,20).records().stream().noneMatch(r->r.activityId().equals("501")));
         assertThrows(com.running.studio.common.ApiException.class,()->clubActivities.detail(1L,clubId,501));
-        club.updateSharing(2L,new ClubService.Sharing(true,true,true,true,true,false));
-        // 历史不共享：加入前记录（501 在加入前开始？改为加入后新记录验证）
+        club.updateSharing(2L,new ClubService.Sharing(true,true,true,true,true,true,3));
+        // 历史共享最近3天：10天前记录他人不可见，近期记录可见
         insertActivity(502,2,"OUTDOOR_RUN",Instant.now().plusSeconds(60),5000);
+        insertActivity(503,2,"OUTDOOR_RUN",Instant.now().minusSeconds(10L*86400),5000);
         var ids=clubActivities.feed(1L,clubId,1,20).records().stream().map(ClubActivityService.FeedItem::activityId).toList();
-        assertFalse(ids.contains("501"));assertTrue(ids.contains("502"));
+        assertTrue(ids.contains("501"));assertTrue(ids.contains("502"));assertFalse(ids.contains("503"));
+        assertThrows(com.running.studio.common.ApiException.class,()->clubActivities.detail(1L,clubId,503));
         // 退出后权限回收
         members.leave(2L,clubId);
         assertThrows(com.running.studio.common.ApiException.class,()->clubActivities.feed(2L,clubId,1,20));
@@ -488,11 +501,11 @@ class ClubIntegrationTest {
         long clubId=createClubForOwner(); // user1 120km
         jdbc.update("UPDATE running_club SET join_type='PUBLIC' WHERE id=?",clubId);
         // user2 加入前 50km 历史 + 加入后 10km，关闭历史共享并隐藏加入后记录中的 4km
-        insertActivity(801,2,"OUTDOOR_RUN",Instant.now().minusSeconds(86400),50000);
+        insertActivity(801,2,"OUTDOOR_RUN",Instant.now().minusSeconds(40L*86400),50000);
         members.apply(2L,clubId,null);
         insertActivity(802,2,"OUTDOOR_RUN",Instant.now().plusSeconds(60),6000);
         insertActivity(803,2,"OUTDOOR_RUN",Instant.now().plusSeconds(120),4000);
-        club.updateSharing(2L,new ClubService.Sharing(true,false,false,false,false,false));
+        club.updateSharing(2L,new ClubService.Sharing(true,false,false,false,false,true,30));
         clubActivities.setHidden(2L,803,new ClubActivityService.HideInput(true));
         // 跑团卡片总跑量只算共享口径：120km + 6km（历史50/隐藏4不计）
         assertEquals(0,new BigDecimal("126000").compareTo(clubs.detail(1L,clubId).totalDistanceM()));

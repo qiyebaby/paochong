@@ -258,8 +258,9 @@ public class ClubController {
     }
 
     @GetMapping("/friends/{userId}/homepage")
-    public ApiResponse<RunnerFriendService.Homepage> friendHomepage(Authentication auth, @PathVariable long userId) {
-        return ApiResponse.success(friends.homepage(CurrentUser.id(auth), userId));
+    public ApiResponse<RunnerFriendService.Homepage> friendHomepage(Authentication auth, @PathVariable long userId,
+            @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "10") int pageSize) {
+        return ApiResponse.success(friends.homepage(CurrentUser.id(auth), userId, page, pageSize));
     }
 
     @PutMapping("/sharing")
