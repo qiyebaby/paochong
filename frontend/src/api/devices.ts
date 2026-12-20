@@ -1,6 +1,6 @@
 import { get,send,http } from './client';
 import type { ApiResponse } from '../types/api';
-import type { Authorization,DeviceConfig,DeviceInput,DevicePage,LogPage,Provider,SyncCheck } from '../types/device';
+import type { Authorization,AutoSyncResult,DeviceConfig,DeviceInput,DevicePage,LogPage,Provider,SyncCheck } from '../types/device';
 export const deviceApi={
   providers:()=>get<Provider[]>('/devices/providers'),
   async list(params:Record<string,unknown>){const response=await http.get<ApiResponse<DevicePage>>('/devices',{params});if(response.data.code!==0)throw new Error(response.data.message);return response.data.data;},
@@ -14,4 +14,6 @@ export const deviceApi={
   deviceLogs:(id:string)=>get<LogPage>('/devices/'+id+'/sync-logs'),
   syncedCount:(id:string)=>get<{providerCode:string;displayName:string;activityCount:number}>('/devices/'+id+'/synced-count'),
   purgeSynced:(id:string)=>send<{deletedCount:number}>('DELETE','/devices/'+id+'/synced-data'),
+  autoSync:()=>send<AutoSyncResult>('POST','/devices/auto-sync'),
+  autoSyncStatus:()=>get<AutoSyncResult>('/devices/auto-sync'),
 };

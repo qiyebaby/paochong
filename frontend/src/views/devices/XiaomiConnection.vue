@@ -65,7 +65,8 @@ onBeforeUnmount(stopPoll);
     <div class="xiaomi-controls">
       <Button :loading="busy" @click="startQr">{{status?.hasCredentials?'重新扫码连接':'扫码连接小米账号'}}</Button>
       <SyncScopeSelect v-model="syncScopeKey" :disabled="syncing"/>
-      <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials" @click="sync">同步运动记录</Button>
+      <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials||!device.enabled" @click="sync">同步运动记录</Button>
+      <span v-if="!device.enabled" class="form-note">小米不是当前数据来源，启用后才能同步</span>
     </div>
     <p class="form-note">同步会拉取{{scopeLabel}}运动记录并去重入库（默认最近 90 天，可在上方下拉选择范围）。详情采样与 GPS 轨迹暂未接入，先同步距离、时长、心率、卡路里等概要数据。</p>
   </div>

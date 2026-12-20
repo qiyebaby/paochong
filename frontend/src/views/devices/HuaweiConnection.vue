@@ -81,7 +81,8 @@ onMounted(loadStatus);
     <div class="huawei-controls">
       <Button type="primary" :loading="connecting" :disabled="!answer.trim()" @click="connect">完成连接</Button>
       <SyncScopeSelect v-model="syncScopeKey" :disabled="syncing"/>
-      <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials" @click="sync">同步运动记录</Button>
+      <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials||!device.enabled" @click="sync">同步运动记录</Button>
+      <span v-if="!device.enabled" class="form-note">华为不是当前数据来源，启用后才能同步</span>
     </div>
     <p class="form-note">同步会拉取{{scopeLabel}}运动记录并去重入库（默认最近 90 天，可在上方下拉选择范围）。先同步距离、时长、心率、步频、卡路里等概要数据，轨迹与详情采样暂未接入。</p>
   </div>

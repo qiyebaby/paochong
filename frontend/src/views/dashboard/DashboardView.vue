@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, onActivated, onDeactivated, ref } from 'vue';
+import { computed, onMounted, onBeforeUnmount, onActivated, onDeactivated, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Empty, Spin } from 'ant-design-vue';
 import {toastOnError} from '../../error-toast';
@@ -15,6 +15,8 @@ import VbenOverviewCards from '../../components/vben/VbenOverviewCards.vue';
 import SourceBrand from '../../components/SourceBrand.vue';
 import ActivityRoutePreview from '../activities/ActivityRoutePreview.vue';
 import {useAuthStore} from '../../stores/auth';const auth=useAuthStore();
+import {useAutoSyncStore} from '../../stores/auto-sync';const autoSync=useAutoSyncStore();
+import AutoSyncStatus from '../../components/AutoSyncStatus.vue';
 const router=useRouter();
 const clock=ref(new Date());
 const greeting=computed(()=>{const hour=clock.value.getHours();return (hour<6?'夜深了':hour<12?'上午好':hour<18?'下午好':'晚上好')+'，跑虫';});
@@ -50,7 +52,8 @@ function trendLabel(period:string,index:number){
  return period+(first?' 起':last?' 未完':'');
 }
 const trendExtras=computed(()=>({labels:true,averageLine:true,hideLegend:true,incompleteLast:true,periodLabel:trendLabel}));
-let active = false; let request = 0; let timer: ReturnType<typeof setInterval> | undefined;
+let active = false; let request = 0;
+watch(()=>autoSync.finishedCount,()=>{if(active)void refresh(true);}); let timer: ReturnType<typeof setInterval> | undefined;
 async function refresh(quiet = false) {
  clock.value=new Date();
  const id = ++request;
@@ -59,10 +62,10 @@ async function refresh(quiet = false) {
  catch (cause) { if (id === request) { error.value = errorMessage(cause); data.value = undefined; } }
  finally { if (id === request) loading.value = false; }
 }
-function backgroundRefresh() { if (document.visibilityState === 'visible' && !loading.value) void refresh(true); }
+function backgroundRefresh() { if (document.visibilityState === 'visible' && !loading.value) { void autoSync.ensure(); void refresh(true); } }
 function date(value: string) { return new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false,month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}); }
 function recordTitle(name:string,sportType:string){const cleaned=(name||'').replace(/户外跑步/g,'户外跑').trim();return cleaned||sport(sportType);}
-function start() { if(active)return;active=true;void refresh(!!data.value);timer=setInterval(backgroundRefresh,15000);window.addEventListener('focus',backgroundRefresh);document.addEventListener('visibilitychange',backgroundRefresh); }
+function start() { if(active)return;active=true;void autoSync.ensure();void refresh(!!data.value);timer=setInterval(backgroundRefresh,15000);window.addEventListener('focus',backgroundRefresh);document.addEventListener('visibilitychange',backgroundRefresh); }
 function stop() { active=false;if(timer)clearInterval(timer);timer=undefined;window.removeEventListener('focus',backgroundRefresh);document.removeEventListener('visibilitychange',backgroundRefresh); }
 onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(()=>{stop();++request;});
 </script>
@@ -74,6 +77,7 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(()=>{sto
     <div class="week-goal-bar"><i :style="{width:weekPercent+'%'}"/></div>
    </div>
   </VbenWorkbenchHeader>
+  <div class="dashboard-sync-row"><AutoSyncStatus/></div>
   <VbenOverviewCards :items="cards"/>
   <div class="workbench-body">
    <section class="panel workbench-trend">
@@ -103,6 +107,7 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(()=>{sto
  </Spin>
 </template>
 <style scoped>
+.dashboard-sync-row{display:flex;justify-content:flex-end;min-height:0;margin:2px 0 6px}.dashboard-sync-row:empty{display:none}
 .week-goal{width:240px;max-width:100%;flex-shrink:0}
 .week-goal-head{display:flex;align-items:baseline;gap:8px;white-space:nowrap}
 .week-goal-head span{font-size:12px;color:var(--muted)}
