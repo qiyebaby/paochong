@@ -11,6 +11,7 @@ const ProfileSettings=defineAsyncComponent(()=>import('./ProfileSettings.vue'));
 const emit=defineEmits<{(event:'logout'):void}>();
 const auth=useAuthStore();const router=useRouter();const profile=ref<UserProfile>();const open=ref(false);const prompt=ref(false);const loading=ref(false);const error=ref('');toastOnError(error);const avatarFailed=ref(false);
 const dropdownOpen=ref(false);
+const impersonating=computed(()=>{try{return !!sessionStorage.getItem('paochong-impersonate-token');}catch{return false;}});
 const nickname=computed(()=>profile.value?.nickname??(auth.status?.user?.nickname&&auth.status.user.nickname!==auth.status.user.username?auth.status.user.nickname:'跑虫'));
 const avatar=computed(()=>!avatarFailed.value&&profile.value?.avatar?profile.value.avatar:defaultAvatar);
 let alive=true;let generation=0;let reminder:ReturnType<typeof setTimeout>|undefined;let refresh:ReturnType<typeof setInterval>|undefined;
@@ -26,7 +27,7 @@ watch(open,value=>{if(refresh)clearInterval(refresh);refresh=undefined;if(value)
 onBeforeUnmount(()=>{alive=false;generation++;if(reminder)clearTimeout(reminder);if(refresh)clearInterval(refresh);});
 </script>
 <template>
- <Dropdown v-model:open="dropdownOpen" :trigger="['click']" placement="bottomRight"><button class="profile-account-trigger" type="button" :aria-label="'账户菜单：'+nickname" aria-haspopup="menu" :aria-expanded="dropdownOpen"><img :src="avatar" alt="" referrerpolicy="no-referrer" @error="avatarFailed=true"/><span>{{nickname}}</span><svg class="profile-menu-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button><template #overlay><Menu class="profile-account-menu" @click="menuClick"><Menu.Item key="identity" disabled>{{nickname}} · {{auth.status?.user?.role==='ADMIN'?'管理端':'用户端'}}</Menu.Item><Menu.Divider/><Menu.Item key="profile">{{auth.status?.user?.role==='ADMIN'?'个人信息':'个人中心'}}</Menu.Item><Menu.Item key="logout" danger>退出登录</Menu.Item></Menu></template></Dropdown>
+ <Dropdown v-model:open="dropdownOpen" :trigger="['click']" placement="bottomRight"><button class="profile-account-trigger" type="button" :aria-label="'账户菜单：'+nickname" aria-haspopup="menu" :aria-expanded="dropdownOpen"><img :src="avatar" alt="" referrerpolicy="no-referrer" @error="avatarFailed=true"/><span>{{nickname}}</span><svg class="profile-menu-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button><template #overlay><Menu class="profile-account-menu" @click="menuClick"><Menu.Item key="identity" disabled>{{nickname}} · {{auth.status?.user?.role==='ADMIN'?'管理端':'用户端'}}</Menu.Item><Menu.Divider/><Menu.Item key="profile">{{auth.status?.user?.role==='ADMIN'?'个人信息':'个人中心'}}</Menu.Item><Menu.Item key="logout" danger>{{impersonating?'退出该身份':'退出登录'}}</Menu.Item></Menu></template></Dropdown>
  <ProfileSettings v-if="open&&profile" :profile="profile" :prompt="prompt" @close="close" @saved="saved"/>
  <Modal v-else-if="open" :open="true" title="个人信息设置" :footer="null" @cancel="close"><p>{{loading?'正在读取个人信息…':'个人信息读取失败，请重新读取'}}</p><Button :loading="loading" @click="load">重新读取</Button></Modal>
 </template>
