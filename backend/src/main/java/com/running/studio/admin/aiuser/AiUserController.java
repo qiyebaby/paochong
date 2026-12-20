@@ -1,5 +1,6 @@
 package com.running.studio.admin.aiuser;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.running.studio.common.ApiException;
 import com.running.studio.common.ApiResponse;
 import com.running.studio.security.StudioPrincipal;
@@ -35,9 +36,12 @@ public class AiUserController {
     }
     public record CreateInput(@Size(max = 100) String nickname, @Valid @NotNull ConfigInput config, @Min(0) @Max(200) Integer historyCount) {}
     public record UpdateInput(@Size(max = 100) String nickname, @Valid @NotNull ConfigInput config) {}
-    public record BatchInput(@Min(1) @Max(200) int count, String cityMode, String city,
-                             Map<String, Integer> levelWeights, String slotMode, Boolean autoEnable, @Min(0) @Max(200) Integer historyCount,
-                             @Min(0) @Max(200) Integer historyMin, @Min(0) @Max(200) Integer historyMax) {}
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record BatchInput(@Min(value = 1, message = "生成数量需在 1–200 之间") @Max(value = 200, message = "生成数量需在 1–200 之间") int count, String cityMode, String city,
+                             Map<String, Integer> levelWeights, String slotMode, Boolean autoEnable,
+                             @Min(value = 0, message = "历史跑步数据需在 0–200 条之间") @Max(value = 200, message = "历史跑步数据需在 0–200 条之间") Integer historyCount,
+                             @Min(value = 0, message = "历史跑步数据下限需在 0–200 条之间") @Max(value = 200, message = "历史跑步数据下限需在 0–200 条之间") Integer historyMin,
+                             @Min(value = 0, message = "历史跑步数据上限需在 0–200 条之间") @Max(value = 200, message = "历史跑步数据上限需在 0–200 条之间") Integer historyMax) {}
     public record BatchActionInput(@NotEmpty List<Long> ids,
                                    @Pattern(regexp = "ENABLE|PAUSE|DELETE|CLEAR_ACTIVITIES") String action) {}
     public record ControlInput(@NotNull Boolean enabled) {}
