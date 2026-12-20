@@ -42,3 +42,4 @@ UPDATE sys_setting SET setting_value='12',updated_at=CURRENT_TIMESTAMP WHERE set
 INSERT INTO sys_setting (id, setting_key, setting_value) SELECT COALESCE(MAX(id),0)+1,'club.create.auto-grant.enabled','false' FROM sys_setting HAVING NOT EXISTS(SELECT 1 FROM sys_setting WHERE setting_key='club.create.auto-grant.enabled');
 INSERT INTO sys_setting (id, setting_key, setting_value) SELECT COALESCE(MAX(id),0)+1,'club.create.auto-grant.min-monthly-km','100' FROM sys_setting HAVING NOT EXISTS(SELECT 1 FROM sys_setting WHERE setting_key='club.create.auto-grant.min-monthly-km');
 UPDATE sys_setting SET setting_value='13',updated_at=CURRENT_TIMESTAMP WHERE setting_key='schema.version' AND setting_value='12';
+UPDATE sys_setting SET setting_value='14',updated_at=CURRENT_TIMESTAMP WHERE setting_key='schema.version' AND setting_value='13';

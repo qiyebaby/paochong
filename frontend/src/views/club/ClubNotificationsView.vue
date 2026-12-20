@@ -68,7 +68,7 @@ onMounted(load);onActivated(load);
 .person i{display:grid;place-items:center;font-style:normal;font-weight:700;font-size:18px;color:#fff;background:linear-gradient(135deg,#2563eb,#38bdf8)}
 .person strong{display:block}.person small{display:block;color:var(--muted);font-size:12px;margin-top:3px}
 .actions{display:flex;gap:8px;flex-shrink:0}
-.studio-button.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+.studio-button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent,#fff)}
 .studio-button.danger{color:#dc2626;border-color:#fecaca}
 .list{display:grid;gap:10px}
 .notice{display:flex;align-items:center;justify-content:space-between;gap:14px;width:100%;padding:14px 16px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:inherit;text-align:left;cursor:pointer}

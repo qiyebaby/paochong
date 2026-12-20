@@ -156,7 +156,7 @@ defineExpose({load});
 .preview,.item{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 16px;border:1px solid var(--border);border-radius:10px;margin-top:10px}
 .list{display:grid;gap:10px}.list .item{margin-top:0}
 .actions{display:flex;gap:8px;flex-shrink:0}
-.studio-button.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+.studio-button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent,#fff)}
 .studio-button.danger{color:#dc2626;border-color:#fecaca}
 .logs{display:grid;gap:8px;max-height:360px;overflow:auto}
 .log-row{display:flex;gap:14px;font-size:13px;padding:8px 12px;border-radius:8px;background:var(--surface-muted,var(--blue-soft))}

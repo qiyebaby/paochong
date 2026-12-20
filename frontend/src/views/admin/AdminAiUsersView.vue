@@ -449,8 +449,8 @@ onActivated(() => { void load(); });
 .ai-form-grid .ant-radio-wrapper,.ai-form-grid .ant-checkbox-wrapper{display:inline-flex;align-items:center;gap:6px;margin:0}
 .ai-page .ant-switch-checked{background:var(--eco)}
 :global(.ai-modal-wrap .ant-switch-checked){background:#269B65}
-:global(.ai-modal-wrap .ant-btn-primary){background:#269B65;border-color:#269B65}
-:global(.ai-modal-wrap .ant-btn-primary:hover){background:#197A4E;border-color:#197A4E}
+:global(.ai-modal-wrap .ant-btn-primary){background:#269B65;border-color:#269B65;color:#fff}
+:global(.ai-modal-wrap .ant-btn-primary:hover){background:#197A4E;border-color:#197A4E;color:#fff}
 :global(.ai-modal-wrap .ant-radio-checked .ant-radio-inner){border-color:#269B65;background:#269B65}
 :global(.ai-modal-wrap .ant-checkbox-checked .ant-checkbox-inner){background:#269B65;border-color:#269B65}
 :global(.ai-modal-wrap .ant-slider-track){background:#65B985}

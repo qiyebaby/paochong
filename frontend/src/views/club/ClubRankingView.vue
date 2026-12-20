@@ -43,5 +43,5 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
 <style scoped>
 .club-select{width:200px}
 .ranking-panel{padding:16px 20px;border-radius:12px}
-.studio-button.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+.studio-button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent,#fff)}
 </style>

@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
 import { useThemeStore } from './theme';
-import { blendColor, contrastingColor, foreground, isHexColor } from '../styles/colors';
+import { blendColor, contrastingColor, foreground, isHexColor, onAccent } from '../styles/colors';
 
 type Mode = 'light' | 'dark';
 export type AppearanceColor = 'primary' | 'routeColor' | 'background' | 'surface';
@@ -39,7 +39,7 @@ export const useAppearanceStore = defineStore('appearance', () => {
   const primaryInk = computed(() => contrastingColor(settings.value.primary, surface.value));
   const primarySoft = computed(() => blendColor(settings.value.primary, surface.value, .11));
   const selectedInk = computed(() => contrastingColor(settings.value.primary, primarySoft.value));
-  const buttonText = computed(() => foreground(settings.value.primary));
+  const buttonText = computed(() => onAccent(settings.value.primary));
   const paceInk = computed(() => contrastingColor('#476e5a', surface.value));
   const routeInk = computed(() => contrastingColor(settings.value.routeColor, surface.value, 3));
 
@@ -51,7 +51,7 @@ export const useAppearanceStore = defineStore('appearance', () => {
       '--soft': blendColor(text.value, surface.value, .025),
       '--text': text.value, '--muted': muted.value, '--placeholder': placeholder.value,
       '--border': border.value, '--blue': primaryInk.value, '--accent': settings.value.primary,
-      '--blue-text': selectedInk.value, '--blue-soft': primarySoft.value,
+      '--blue-text': selectedInk.value, '--blue-soft': primarySoft.value, '--on-accent': buttonText.value,
       '--pace': paceInk.value, '--route': routeInk.value, '--route-width': String(settings.value.routeWidth),
       '--page-text': pageText,
       '--page-muted': contrastingColor(blendColor(pageText, background.value, .72), background.value),

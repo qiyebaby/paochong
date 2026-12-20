@@ -114,7 +114,7 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(()=>{sto
 @media(max-width:760px){.week-goal{width:100%}}
 .trend-switch{display:flex;gap:6px;align-items:center}
 .trend-switch button{border:1px solid var(--border);background:var(--surface);color:var(--muted);border-radius:7px;padding:4px 12px;cursor:pointer;font-size:12px}
-.trend-switch button.active{background:var(--blue);border-color:var(--blue);color:#fff}
+.trend-switch button.active{background:var(--accent);border-color:var(--accent);color:var(--on-accent,#fff)}
 .trend-switch a{margin-left:6px}
 .workbench-record{align-items:stretch}
 .record-thumb{width:96px;flex-shrink:0;--route-preview-height:64px}
