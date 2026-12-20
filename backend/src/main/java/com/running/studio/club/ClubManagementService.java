@@ -43,7 +43,9 @@ public class ClubManagementService {
             @Pattern(regexp = "PUBLIC|APPROVAL|INVITE", message = "加入方式不支持") String joinType,
             @Size(max = 1000, message = "跑团公告不能超过1000字") String announcement) {}
     public record Eligibility(boolean eligible, BigDecimal recentDistanceM, BigDecimal requiredDistanceM,
-                              int windowDays, long ownedClubCount, int maxOwnedClubs, String reason) {}
+                              int windowDays, long ownedClubCount, int maxOwnedClubs, String reason,
+                              boolean hasCreatePermission, boolean autoGrantEnabled,
+                              BigDecimal monthlySyncedDistanceM, BigDecimal autoGrantRequiredDistanceM) {}
     public record ClubCard(String id, String clubCode, String name, String logo, String description, String region,
                            String clubType, String joinType, String announcement, String ownerNickname, String ownerAvatar,
                            long memberCount, BigDecimal weekDistanceM, BigDecimal monthDistanceM, BigDecimal last30DistanceM,
@@ -61,10 +63,23 @@ public class ClubManagementService {
 
     public ClubManagementService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
-    private void requireUser(Long user) {
-        var rows = jdbc.queryForList("SELECT role,enabled FROM sys_user WHERE id=?", user);
+    private record UserFlags(boolean ai, boolean permissionsCustom) {}
+
+    private UserFlags requireUser(Long user) {
+        var rows = jdbc.queryForList(
+                "SELECT role,enabled,COALESCE(is_ai,FALSE) AS is_ai,COALESCE(permissions_custom,FALSE) AS permissions_custom FROM sys_user WHERE id=?", user);
         if (rows.isEmpty() || !Boolean.TRUE.equals(rows.get(0).get("enabled")) || !"USER".equals(rows.get(0).get("role")))
             throw new ApiException(403, "当前账号不能使用跑团中心");
+        return new UserFlags(Boolean.TRUE.equals(rows.get(0).get("is_ai")),
+                Boolean.TRUE.equals(rows.get(0).get("permissions_custom")));
+    }
+
+    /** 创建跑团独立权限 club:create：按用户独立权限或角色默认权限判定，默认不授予普通用户。 */
+    private boolean hasCreatePermission(Long user, boolean permissionsCustom) {
+        long granted = permissionsCustom
+                ? count("SELECT COUNT(*) FROM sys_user_permission WHERE user_id=? AND permission_code='club:create'", user)
+                : count("SELECT COUNT(*) FROM sys_role_permission WHERE role_code='USER' AND permission_code='club:create'");
+        return granted > 0;
     }
 
     private String setting(String key) {
@@ -89,26 +104,50 @@ public class ClubManagementService {
         } catch (Exception ignored) { return fallback; }
     }
 
-    /** 创建资格：近 N 天跑量门槛与最多创建数均可配置，后端实时校验。 */
+    /** 手表同步来源；手动导入（FIT/TCX/GPX，MANUAL/FIT_FILE/LOCAL_IMPORT）不计入创建资格。 */
+    private static final String WATCH_PROVIDERS = "('COROS','GARMIN','HUAWEI','XIAOMI')";
+
+    private BigDecimal syncedDistance(Long user, Timestamp from) {
+        BigDecimal value = jdbc.queryForObject("""
+                SELECT COALESCE(SUM(distance_m),0) FROM running_activity
+                WHERE user_id=? AND deleted=FALSE AND sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
+                  AND provider_code IN %s AND start_time>=?
+                """.formatted(WATCH_PROVIDERS), BigDecimal.class, user, from);
+        return value == null ? BigDecimal.ZERO : value;
+    }
+
+    /**
+     * 创建资格：须有独立权限 club:create（管理员按角色/用户分配，默认不授予），
+     * 或开启月跑量自动授予（club.create.auto-grant.*，默认关）且本月手表同步跑量达标；
+     * 近 N 天跑量门槛只算手表同步、排除手动导入；AI 用户不受权限与跑量限制。
+     */
     public Eligibility eligibility(Long user) {
-        requireUser(user);
+        UserFlags flags = requireUser(user);
         int days = intSetting("club.create.window-days", 30, 1, 365);
         BigDecimal requiredKm = decimalSetting("club.create.min-distance-km", "100");
         int maxOwned = intSetting("club.create.max-owned", 1, 0, 100);
-        BigDecimal recent = jdbc.queryForObject("""
-                SELECT COALESCE(SUM(distance_m),0) FROM running_activity
-                WHERE user_id=? AND deleted=FALSE AND sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
-                  AND start_time>=?
-                """, BigDecimal.class, user, Timestamp.from(Instant.now().minus(Duration.ofDays(days))));
-        if (recent == null) recent = BigDecimal.ZERO;
+        boolean autoGrantEnabled = "true".equalsIgnoreCase(String.valueOf(setting("club.create.auto-grant.enabled")).trim());
+        BigDecimal autoGrantKm = decimalSetting("club.create.auto-grant.min-monthly-km", "100");
+        BigDecimal recent = syncedDistance(user, Timestamp.from(Instant.now().minus(Duration.ofDays(days))));
+        BigDecimal monthly = syncedDistance(user, monthStart());
         BigDecimal requiredM = requiredKm.multiply(BigDecimal.valueOf(1000));
+        BigDecimal autoGrantM = autoGrantKm.multiply(BigDecimal.valueOf(1000));
+        boolean permission = flags.ai() || hasCreatePermission(user, flags.permissionsCustom())
+                || (autoGrantEnabled && monthly.compareTo(autoGrantM) >= 0);
         long owned = count("SELECT COUNT(*) FROM running_club WHERE owner_user_id=? AND status='ACTIVE' AND deleted=FALSE", user);
         String reason = null;
         if (owned >= maxOwned) reason = "每个用户最多创建 " + maxOwned + " 个跑团，你已创建 " + owned + " 个";
-        else if (recent.compareTo(requiredM) < 0)
-            reason = "近 " + days + " 天跑量需达到 " + requiredKm.stripTrailingZeros().toPlainString()
-                    + " km，当前 " + recent.divide(BigDecimal.valueOf(1000), 1, RoundingMode.HALF_UP).toPlainString() + " km";
-        return new Eligibility(reason == null, recent, requiredM, days, owned, maxOwned, reason);
+        else if (!permission)
+            reason = "暂无创建跑团权限，请联系管理员开通"
+                    + (autoGrantEnabled
+                            ? "；或本月手表同步跑量达到 " + autoGrantKm.stripTrailingZeros().toPlainString() + " km 后自动获得（当前 "
+                                    + monthly.divide(BigDecimal.valueOf(1000), 1, RoundingMode.HALF_UP).toPlainString() + " km）"
+                            : "");
+        else if (!flags.ai() && recent.compareTo(requiredM) < 0)
+            reason = "近 " + days + " 天手表同步跑量需达到 " + requiredKm.stripTrailingZeros().toPlainString()
+                    + " km（手动导入不计入），当前 " + recent.divide(BigDecimal.valueOf(1000), 1, RoundingMode.HALF_UP).toPlainString() + " km";
+        return new Eligibility(reason == null, recent, requiredM, days, owned, maxOwned, reason,
+                permission, autoGrantEnabled, monthly, autoGrantM);
     }
 
     private long count(String sql, Object... args) {

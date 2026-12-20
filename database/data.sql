@@ -37,3 +37,8 @@ UPDATE sys_setting SET setting_value='11',updated_at=CURRENT_TIMESTAMP WHERE set
 INSERT INTO sys_setting (id, setting_key, setting_value) SELECT COALESCE(MAX(id),0)+1,'ai-user.enabled','false' FROM sys_setting HAVING NOT EXISTS(SELECT 1 FROM sys_setting WHERE setting_key='ai-user.enabled');
 INSERT INTO sys_role_permission(role_code,permission_code) SELECT 'ADMIN','ai-user:manage' WHERE NOT EXISTS(SELECT 1 FROM sys_role_permission WHERE role_code='ADMIN' AND permission_code='ai-user:manage') AND (SELECT setting_value FROM sys_setting WHERE setting_key='schema.version')IN ('1','2','3','4','5','6','7','8','9','10','11');
 UPDATE sys_setting SET setting_value='12',updated_at=CURRENT_TIMESTAMP WHERE setting_key='schema.version' AND setting_value='11';
+-- 创建跑团独立权限 club:create 只进权限目录，默认不授予普通用户，由管理员在后台按角色/用户分配。
+-- 月跑量自动授予配置位（默认关闭）：开启后本月手表同步跑量达标即动态获得创建资格。
+INSERT INTO sys_setting (id, setting_key, setting_value) SELECT COALESCE(MAX(id),0)+1,'club.create.auto-grant.enabled','false' FROM sys_setting HAVING NOT EXISTS(SELECT 1 FROM sys_setting WHERE setting_key='club.create.auto-grant.enabled');
+INSERT INTO sys_setting (id, setting_key, setting_value) SELECT COALESCE(MAX(id),0)+1,'club.create.auto-grant.min-monthly-km','100' FROM sys_setting HAVING NOT EXISTS(SELECT 1 FROM sys_setting WHERE setting_key='club.create.auto-grant.min-monthly-km');
+UPDATE sys_setting SET setting_value='13',updated_at=CURRENT_TIMESTAMP WHERE setting_key='schema.version' AND setting_value='12';
