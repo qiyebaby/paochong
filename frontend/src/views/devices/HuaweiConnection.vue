@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,onMounted,ref,watch} from 'vue';
-import {Alert,Button,Input,QRCode,message} from 'ant-design-vue';
+import {Alert,Button,Input,QRCode,Radio,message} from 'ant-design-vue';
 import {send,get,errorMessage} from '../../api/client';
 import type {DeviceConfig} from '../../types/device';
 import SyncScopeSelect from './SyncScopeSelect.vue';
@@ -10,6 +10,31 @@ const emit=defineEmits<{(e:'updated'):void}>();
 const status=ref<{authorizationStatus:string;accountLabel:string;hasCredentials:boolean}>();
 const authUrl=ref('');const answer=ref('');const busy=ref(false);const connecting=ref(false);const syncing=ref(false);
 const result=ref<{ok:boolean;message:string}>();watch(result,value=>{if(value){if(value.ok)message.success(value.message);else message.warning(value.message);result.value=undefined;}});
+const mode=ref<'cloud'|'trainingcamp'>('cloud');
+const tcStatus=ref<{hasCredentials:boolean;loginUrl:string}>();
+const tcHeaders=ref('');const tcConnecting=ref(false);const tcSyncing=ref(false);
+function openTrainingCamp(){window.open('https://health.cloud.huawei.com/TrainingCamp','_blank');}
+async function loadTcStatus(){try{tcStatus.value=await get('/devices/'+props.device.id+'/huawei/trainingcamp/status');}catch{/* 旧后端无此接口时保持未连接 */}}
+async function tcConnect(){
+  if(tcConnecting.value||!tcHeaders.value.trim())return;
+  tcConnecting.value=true;
+  try{
+    const data=await send<{message:string}>('POST','/devices/'+props.device.id+'/huawei/trainingcamp/connect',{headers:tcHeaders.value.trim()});
+    tcHeaders.value='';result.value={ok:true,message:data.message};
+    await loadTcStatus();emit('updated');
+  }catch(cause){result.value={ok:false,message:errorMessage(cause)};}
+  finally{tcConnecting.value=false;}
+}
+async function tcSync(){
+  if(tcSyncing.value)return;
+  tcSyncing.value=true;
+  try{
+    const data=await send<{message:string}>('POST','/devices/'+props.device.id+'/huawei/trainingcamp/sync',syncScopePayload(syncScopeKey.value),{timeout:300000});
+    result.value={ok:true,message:data.message};
+    await loadTcStatus();emit('updated');
+  }catch(cause){result.value={ok:false,message:errorMessage(cause)};}
+  finally{tcSyncing.value=false;}
+}
 const syncScopeKey=ref(DEFAULT_SYNC_SCOPE);const scopeLabel=computed(()=>syncScopeLabel(syncScopeKey.value));
 async function loadStatus(){
   try{status.value=await get('/devices/'+props.device.id+'/huawei/status');}
@@ -50,11 +75,41 @@ async function sync(){
   }catch(cause){result.value={ok:false,message:errorMessage(cause)};await loadStatus();}
   finally{syncing.value=false;}
 }
-onMounted(loadStatus);
+onMounted(()=>{loadStatus();loadTcStatus();});
 </script>
 <template>
   <div class="huawei-panel">
     <h2>{{device.displayName}} · 华为连接 / 同步</h2>
+    <div class="huawei-controls">
+      <span class="form-note">拉取方式：</span>
+      <Radio.Group v-model:value="mode">
+        <Radio value="cloud">华为云同步（现有）</Radio>
+        <Radio value="trainingcamp">训练营网页（新，含GPS）</Radio>
+      </Radio.Group>
+    </div>
+    <template v-if="mode==='trainingcamp'">
+      <Alert type="warning" show-icon class="page-alert"
+        message="实验功能（非官方）：用华为训练营网页端接口读取你自己账号的运动记录，含 GPS 轨迹、心率、步频、海拔。登录凭证加密保存在本机，与现有云同步凭证互不影响；两种方式拉到的同一条记录会自动去重合并。凭证失效时重新登录粘贴即可。" />
+      <p class="form-note" v-if="tcStatus?.hasCredentials">训练营已连接，可以同步运动记录了。</p>
+      <ol class="steps">
+        <li>点击下方按钮，在新标签打开华为训练营并登录你的华为账号，进入运动记录页面确认能看到记录。</li>
+        <li>在该页面按 F12 打开开发者工具，切到「网络/Network」，刷新页面，找到名为 activityRecord:query 的请求。</li>
+        <li>点开该请求，在「请求标头/Request Headers」里复制整段（至少含 Authorization 和 x-client-id 两行），粘贴到下面输入框。</li>
+        <li>点「完成连接」——系统会先验证凭证有效再加密保存。不要把这段内容发给任何人。</li>
+      </ol>
+      <div class="huawei-controls">
+        <Button @click="openTrainingCamp">打开华为训练营登录</Button>
+      </div>
+      <Input.TextArea v-model:value="tcHeaders" :rows="4" placeholder="粘贴 activityRecord:query 的请求标头（Authorization: Bearer ... 与 x-client-id: ...）"/>
+      <div class="huawei-controls">
+        <Button type="primary" :loading="tcConnecting" :disabled="!tcHeaders.trim()" @click="tcConnect">完成连接</Button>
+        <SyncScopeSelect v-model="syncScopeKey" :disabled="tcSyncing"/>
+        <Button type="primary" :loading="tcSyncing" :disabled="!tcStatus?.hasCredentials||!device.enabled" @click="tcSync">同步运动记录</Button>
+        <span v-if="!device.enabled" class="form-note">华为不是当前数据来源，启用后才能同步</span>
+      </div>
+      <p class="form-note">同步会拉取{{scopeLabel}}运动记录并去重入库（默认最近 90 天），含 GPS 轨迹、心率、步频、海拔与分圈。</p>
+    </template>
+    <template v-else>
     <Alert type="warning" show-icon class="page-alert"
       message="实验功能（非官方）：华为未向个人网页应用开放官方 API，这里借用华为运动健康 App 的授权方式读取你自己账号的运动记录。协议可能被华为变更而失效，失效时重新授权或改用文件导入。账号密码不会经过跑虫，登录凭证加密保存在本机。" />
     <p class="form-note" v-if="status?.hasCredentials">
@@ -85,6 +140,7 @@ onMounted(loadStatus);
       <span v-if="!device.enabled" class="form-note">华为不是当前数据来源，启用后才能同步</span>
     </div>
     <p class="form-note">同步会拉取{{scopeLabel}}运动记录并去重入库（默认最近 90 天，可在上方下拉选择范围）。先同步距离、时长、心率、步频、卡路里等概要数据，轨迹与详情采样暂未接入。</p>
+    </template>
   </div>
 </template>
 <style scoped>
