@@ -38,7 +38,9 @@ async function loadOverview(){
   loading.value=true;
   try{
     profile.value=await profileApi.get();
-    if(hasClub.value)me.value=await clubApi.me();
+    if(hasClub.value){const loaded=await clubApi.me();
+      const days=loaded.sharing?.shareHistoryDays;
+      me.value={...loaded,sharing:{...loaded.sharing,shareHistoryDays:[0,3,7,30,90,180,365].includes(days)?days:30}};}
     avatarFailed.value=false;error.value='';
   }catch(cause){error.value=errorMessage(cause);}
   finally{loading.value=false;}
@@ -127,7 +129,7 @@ const savingSharing=ref(false);
 async function applySharing(key:SharingSwitchKey,value:boolean){
   if(!me.value||savingSharing.value)return;
   const previous=me.value.sharing;
-  const next={...previous,[key]:value};
+  const next={...previous,[key]:value,shareHistoryDays:previous.shareHistoryDays??30};
   me.value={...me.value,sharing:next};savingSharing.value=true;
   try{const saved=await clubApi.updateSharing(next);if(me.value)me.value={...me.value,sharing:saved};message.success('共享设置已保存');}
   catch(cause){if(me.value)me.value={...me.value,sharing:previous};error.value=errorMessage(cause);}

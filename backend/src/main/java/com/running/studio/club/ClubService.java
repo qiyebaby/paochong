@@ -144,7 +144,7 @@ public class ClubService {
     public Sharing sharing(Long user) {
         requireUser(user);
         try {
-            jdbc.update("INSERT INTO running_data_sharing(user_id) SELECT ? WHERE NOT EXISTS(SELECT 1 FROM running_data_sharing WHERE user_id=?)", user, user);
+            jdbc.update("INSERT INTO running_data_sharing(user_id,share_activity,share_detail,share_heart_rate,share_running_dynamics,share_gps,share_history,share_history_days) SELECT ?,TRUE,FALSE,FALSE,FALSE,FALSE,TRUE,30 WHERE NOT EXISTS(SELECT 1 FROM running_data_sharing WHERE user_id=?)", user, user);
         } catch (DuplicateKeyException ignored) { /* 并发建行 */ }
         return jdbc.queryForObject("SELECT share_activity,share_detail,share_heart_rate,share_running_dynamics,share_gps,share_history,COALESCE(share_history_days,30) FROM running_data_sharing WHERE user_id=?",
                 (row, index) -> new Sharing(row.getBoolean(1), row.getBoolean(2), row.getBoolean(3), row.getBoolean(4), row.getBoolean(5), row.getBoolean(6), row.getInt(7)), user);
@@ -153,9 +153,9 @@ public class ClubService {
     @Transactional
     public Sharing updateSharing(Long user, Sharing input) {
         Sharing current = sharing(user);
-        // 旧客户端只传布尔位：true=全部历史，false=默认30天；新客户端传天数并校验取值。
+        // 旧客户端不传天数时保持当前范围（新用户默认30天），不能因布尔位 shareHistory=true 翻成全部历史。
         int days = input.shareHistoryDays() == null
-                ? (Boolean.TRUE.equals(input.shareHistory()) ? 0 : 30) : input.shareHistoryDays();
+                ? (current.shareHistoryDays() == null ? 30 : current.shareHistoryDays()) : input.shareHistoryDays();
         if (!HISTORY_DAY_OPTIONS.contains(days))
             throw new ApiException(400, "历史共享范围只能选择 3天、7天、30天、90天、半年、1年或全部");
         jdbc.update("UPDATE running_data_sharing SET share_activity=?,share_detail=?,share_heart_rate=?,share_running_dynamics=?,share_gps=?,share_history=TRUE,share_history_days=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?",

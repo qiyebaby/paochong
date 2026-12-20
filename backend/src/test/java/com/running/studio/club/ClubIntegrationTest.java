@@ -152,6 +152,8 @@ class ClubIntegrationTest {
         assertEquals(30,defaults.shareHistoryDays()); // 历史共享默认最近30天
         assertFalse(defaults.shareGps());
         assertFalse(defaults.shareHeartRate());
+        // 旧客户端只传布尔位不传天数：保持默认30天，不能翻成全部历史
+        assertEquals(30,club.updateSharing(1L,new ClubService.Sharing(true,false,false,false,false,true)).shareHistoryDays());
         var updated=club.updateSharing(1L,new ClubService.Sharing(true,true,true,false,true,true,90));
         assertTrue(updated.shareGps());assertEquals(90,updated.shareHistoryDays());
         assertThrows(com.running.studio.common.ApiException.class,

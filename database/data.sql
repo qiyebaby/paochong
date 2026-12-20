@@ -43,6 +43,8 @@ INSERT INTO sys_setting (id, setting_key, setting_value) SELECT COALESCE(MAX(id)
 INSERT INTO sys_setting (id, setting_key, setting_value) SELECT COALESCE(MAX(id),0)+1,'club.create.auto-grant.min-monthly-km','100' FROM sys_setting HAVING NOT EXISTS(SELECT 1 FROM sys_setting WHERE setting_key='club.create.auto-grant.min-monthly-km');
 UPDATE sys_setting SET setting_value='13',updated_at=CURRENT_TIMESTAMP WHERE setting_key='schema.version' AND setting_value='12';
 UPDATE sys_setting SET setting_value='14',updated_at=CURRENT_TIMESTAMP WHERE setting_key='schema.version' AND setting_value='13';
--- 历史共享范围：默认最近30天(0=全部)；存量AI用户共享全部历史。
-UPDATE running_data_sharing SET share_history_days=0 WHERE user_id IN (SELECT id FROM sys_user WHERE is_ai=TRUE) AND (SELECT setting_value FROM sys_setting WHERE setting_key='schema.version') IN ('1','2','3','4','5','6','7','8','9','10','11','12','13','14');
+-- 历史共享范围：新用户默认最近30天(0=全部)，真实用户与AI用户一致。
 UPDATE sys_setting SET setting_value='15',updated_at=CURRENT_TIMESTAMP WHERE setting_key='schema.version' AND setting_value='14';
+-- 旧版AI用户建号时被写成共享全部(0)，与新用户默认30天不一致，一次性纠正为30天；真实用户自选的全部不受影响。
+UPDATE running_data_sharing SET share_history_days=30 WHERE share_history_days=0 AND user_id IN (SELECT id FROM sys_user WHERE is_ai=TRUE) AND (SELECT setting_value FROM sys_setting WHERE setting_key='schema.version')='15';
+UPDATE sys_setting SET setting_value='16',updated_at=CURRENT_TIMESTAMP WHERE setting_key='schema.version' AND setting_value='15';
