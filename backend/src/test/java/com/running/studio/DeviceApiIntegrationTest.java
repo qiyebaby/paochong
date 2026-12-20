@@ -86,6 +86,17 @@ class DeviceApiIntegrationTest {
         var session=setup();String id=create(session,"COROS").get("id").asText();var other=new StudioUser();other.setId(2L);other.setUsername("other");other.setNickname("isolated other");other.setPasswordHash(encoder.encode(PASSWORD));users.insert(other);devices.create(2L,new DeviceDtos.Create("GARMIN","other fixture",null,null,true));var otherSession=login("other");
         mvc.perform(get("/api/devices").session(otherSession)).andExpect(jsonPath("$.data.total").value(1));mvc.perform(get("/api/devices/"+id).session(otherSession)).andExpect(status().isNotFound());write(delete("/api/devices/"+id+"?version=0"),otherSession,null,404);write(post("/api/devices/"+id+"/sync-check"),otherSession,null,404);mvc.perform(get("/api/device-sync-logs").session(otherSession)).andExpect(jsonPath("$.data.total").value(0));
     }
+    @Test void autoSyncTriggerSkipsWithoutCurrentAuthorizedSource()throws Exception{
+        var session=setup();
+        var none=data(write(post("/api/devices/auto-sync"),session,null,200));
+        assertFalse(none.get("triggered").asBoolean());assertEquals("SKIPPED",none.get("state").asText());
+        create(session,"COROS");
+        var unauthorized=data(write(post("/api/devices/auto-sync"),session,null,200));
+        assertFalse(unauthorized.get("triggered").asBoolean());assertEquals("SKIPPED",unauthorized.get("state").asText());
+        assertEquals("COROS",unauthorized.get("providerCode").asText());
+        mvc.perform(get("/api/devices/auto-sync").session(session)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.state").value("SKIPPED"));
+    }
     @Test void authorizationMetadataNeverLeaksCiphertext()throws Exception{
         var session=setup();String id=create(session,"COROS").get("id").asText();var stored=authorization.selectOne(new QueryWrapper<DeviceAuthorization>().eq("device_config_id",Long.valueOf(id)));stored.setAccessTokenCiphertext("isolated-test-envelope");authorization.updateById(stored);
         var result=mvc.perform(get("/api/devices/"+id+"/authorization").session(session)).andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("NOT_AUTHORIZED")).andExpect(jsonPath("$.data.hasCredentials").value(true)).andReturn();assertFalse(result.getResponse().getContentAsString().contains("isolated-test-envelope"));assertFalse(result.getResponse().getContentAsString().contains("accessTokenCiphertext"));

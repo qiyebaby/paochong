@@ -8,3 +8,4 @@ export interface Authorization { status:string;accountLabel:string|null;hasCrede
 export interface SyncCheck { allowed:boolean;code:string;reasons:string[];logId:string;operationKind:string;checkedAt:string }
 export interface SyncLog { id:string;deviceConfigId:string;deviceName:string;providerCode:string;operationKind:string;status:string;startedAt:string;endedAt:string|null;totalCount:number|null;successCount:number|null;failureCount:number|null;errorCode:string;errorMessage:string;deviceDeleted:boolean }
 export interface LogPage { records:SyncLog[];total:number;page:number;pageSize:number }
+export interface AutoSyncResult { triggered:boolean;state:'SYNCING'|'FRESH'|'SUCCEEDED'|'FAILED'|'PAUSED'|'SKIPPED';providerCode:string|null;providerName:string|null;displayName:string|null;lastSyncAt:string|null;message:string }

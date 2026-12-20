@@ -11,11 +11,13 @@ import { deviceApi } from '../../api/devices';
 import { errorMessage } from '../../api/client';
 import { useTabsStore } from '../../stores/tabs';
 import { useAuthStore } from '../../stores/auth';
+import { useAutoSyncStore } from '../../stores/auto-sync';
+import AutoSyncStatus from '../../components/AutoSyncStatus.vue';
 import { useAppearanceStore } from '../../stores/appearance';
 import type { Activity, ActivityPage } from '../../types/activity';
 import {readCompactView,saveCompactView} from './view-preference';
 import {activityTabTitle} from './tab-title';
-const router = useRouter(); const tabs = useTabsStore(); const auth = useAuthStore(); const appearance = useAppearanceStore();
+const router = useRouter(); const tabs = useTabsStore(); const auth = useAuthStore(); const appearance = useAppearanceStore(); const autoSync = useAutoSyncStore();
 const data = ref<ActivityPage>(); const loading = ref(false); const inFlight = ref(false); const error = ref('');toastOnError(error); const page = ref(1); const size = ref(10); const compact = ref(readCompactView()); const updatedAt = ref('');
 watch(compact,saveCompactView,{immediate:true});
 const recordsScroll = ref<HTMLElement>();
@@ -24,7 +26,8 @@ const period = ref<Period>('ALL');
 const periods: { value: Period; label: string }[] = [{ value: '7D', label: '最近7天' }, { value: '30D', label: '最近30天' }, { value: 'MONTH', label: '本月' }, { value: 'YEAR', label: '今年' }, { value: 'ALL', label: '全部' }, { value: 'CUSTOM', label: '自定义' }];
 const form = reactive({ keyword: '', range: null as [string, string] | null, sportType: undefined as string | undefined, provider: undefined as string | undefined, minDistance: undefined as number | undefined, maxDistance: undefined as number | undefined });
 const applied = ref<Record<string, unknown>>({ sort: 'DATE', direction: 'DESC' });
-let request = 0; let active = false; let timer: ReturnType<typeof setInterval> | undefined;
+let request = 0; let active = false;
+watch(() => autoSync.finishedCount, () => { if (active) void load(true); }); let timer: ReturnType<typeof setInterval> | undefined;
 const sports = [{ value: 'OUTDOOR_RUN', label: '户外跑' }, { value: 'INDOOR_RUN', label: '室内跑' }, { value: 'TRAIL_RUN', label: '越野跑' }, { value: 'CYCLING', label: '骑行' }, { value: 'SWIMMING', label: '游泳' }, { value: 'WALKING', label: '步行' }, { value: 'STRENGTH', label: '力量训练' }, { value: 'OTHER', label: '其他运动' }];
 const sourceNames: Record<string,string> = { COROS:'高驰', GARMIN:'佳明', HUAWEI:'华为运动健康', XIAOMI:'小米运动健康', FIT_FILE:'手动录入', LOCAL_IMPORT:'文件导入' };
 const configuredSources = ref<{value:string;label:string}[]>([]);
@@ -54,8 +57,8 @@ function updateRange(value: unknown) { form.range = Array.isArray(value) && type
 async function open(record:Activity){const path='/activities/'+record.id;try{const failure=await router.push(path);await nextTick();if(!failure&&router.currentRoute.value.path===path)tabs.rename(path,activityTabTitle(record.sportType,record.startTime));}catch{error.value='详情页面打开失败，请重试';}}
 function paginate(next: number, nextSize: number) { page.value = nextSize !== size.value ? 1 : next; size.value = nextSize; void load(); }
 function sortRecords(value: string) { const [sort, direction] = value.split(':'); if (!sorts.some(item => item.value === value)) return; applied.value = { ...applied.value, sort, direction }; page.value = 1; void load(); }
-function backgroundRefresh() { if (active && document.visibilityState === 'visible' && !inFlight.value) void load(true); }
-function start() { if (active) return; active = true; void load(!!data.value); timer = setInterval(backgroundRefresh, 15000); window.addEventListener('focus', backgroundRefresh); document.addEventListener('visibilitychange', backgroundRefresh); }
+function backgroundRefresh() { if (active && document.visibilityState === 'visible' && !inFlight.value) { void autoSync.ensure(); void load(true); } }
+function start() { if (active) return; active = true; void autoSync.ensure(); void load(!!data.value); timer = setInterval(backgroundRefresh, 15000); window.addEventListener('focus', backgroundRefresh); document.addEventListener('visibilitychange', backgroundRefresh); }
 function stop() { active = false; ++request; inFlight.value = false; loading.value = false; if (timer) clearInterval(timer); timer = undefined; window.removeEventListener('focus', backgroundRefresh); document.removeEventListener('visibilitychange', backgroundRefresh); }
 onMounted(()=>{ void loadSources(); start(); }); onActivated(()=>{ void loadSources(); start(); }); onDeactivated(stop); onBeforeUnmount(stop);
 </script>
@@ -97,7 +100,7 @@ onMounted(()=>{ void loadSources(); start(); }); onActivated(()=>{ void loadSour
         <section class="records-results" aria-label="运动记录列表">
             <div class="records-list-toolbar">
                 <div><strong>{{ hasFilters ? '筛选结果' : '全部运动' }}</strong><span aria-live="polite">{{ data?.total ?? 0 }}
-                        条记录</span><span class="records-updated" v-if="updatedAt">{{ error ? '上次成功更新' : '更新于' }}
+                        条记录</span><AutoSyncStatus/><span class="records-updated" v-if="updatedAt">{{ error ? '上次成功更新' : '更新于' }}
                         {{ updatedAt }}</span></div>
                 <div class="records-list-options"><Button size="small" :aria-pressed="compact"
                         @click="compact = !compact">{{ compact ? '舒适视图' : '紧凑视图' }}</Button><Select :value="sortValue"

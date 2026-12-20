@@ -45,6 +45,22 @@ public class CorosSyncService {
         if(first.isAfter(last)||first.isBefore(EARLIEST_DATE)||last.isAfter(LocalDate.now(zone)))throw new ApiException(400,"同步日期须从1970年起且不能在未来");
         var data=plan(state,first,last,mode,List.of());data.put("scopeLimit",scopeLimit);data.put("requestKey",key);data.put("requestStart",start);data.put("requestEnd",end);repository.save(state,data,"QUEUED",Instant.now());return view(user,device);
     }
+    public record IncrementalResult(boolean triggered,String state,Instant lastSyncAt,String message){}
+    private Instant dataInstant(ObjectNode data,String key){String value=data.path(key).asText(null);if(value==null||value.isBlank())return null;try{return Instant.parse(value);}catch(Exception ignored){return null;}}
+    /** 进入页面时调用：超过阈值未同步则把增量同步提前排队，不打断正在进行的同步，也不覆盖用户暂停。 */
+    public IncrementalResult requestIncrementalIfStale(Long user,Long device,java.time.Duration staleAfter){
+        var state=state(user,device);var data=state.data();
+        Instant last=dataInstant(data,"lastSuccessAt");Instant finished=dataInstant(data,"lastFinishedAt");
+        if(finished!=null&&(last==null||finished.isAfter(last)))last=finished;
+        if(data.path("pauseManual").asBoolean(false)||!state.autoEnabled())
+            return new IncrementalResult(false,"PAUSED",last,"自动同步已暂停");
+        if(state.status().equals("RUNNING")||state.status().equals("QUEUED"))
+            return new IncrementalResult(false,"SYNCING",last,"正在同步最新运动记录");
+        if(last!=null&&last.isAfter(Instant.now().minus(staleAfter)))
+            return new IncrementalResult(false,"FRESH",last,"运动记录已是最新");
+        repository.save(state,data.deepCopy(),"QUEUED",Instant.now());
+        return new IncrementalResult(true,"SYNCING",last,"正在同步最新运动记录");
+    }
     public void authorized(Long user,Long device){var state=state(user,device);if(state.autoEnabled()){var data=plan(state,historyStart(state.historyDays()),LocalDate.now(zone),"HISTORY",List.of());data.put("historyAttempted",false);data.put("historyComplete",false);repository.save(state,data,"QUEUED",Instant.now());}}
     private List<String> dates(JsonNode node){List<String> result=new ArrayList<>();if(node.isArray())node.forEach(value->result.add(value.asText()));return result;}
     private ObjectNode plan(CorosSyncRepository.State state,LocalDate start,LocalDate end,String mode,List<String> retry){
