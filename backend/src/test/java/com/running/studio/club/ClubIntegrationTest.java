@@ -43,6 +43,9 @@ class ClubIntegrationTest {
         jdbc.update("INSERT INTO sys_user(id,username,nickname) SELECT 3,'club-third','夜跑者' WHERE NOT EXISTS(SELECT 1 FROM sys_user WHERE id=3)");
         jdbc.update("UPDATE sys_user SET nickname='夜跑者',password_hash=?,enabled=TRUE,role='USER',permissions_custom=FALSE WHERE id=3",passwords.encode("club-password"));
         jdbc.update("DELETE FROM sys_user_permission WHERE user_id IN (1,2,3)");
+        jdbc.update("UPDATE sys_user SET is_ai=FALSE WHERE id IN (1,2,3)");
+        // 旧用例默认有创建权限；权限细分用例会自行移除验证默认不授予。
+        jdbc.update("INSERT INTO sys_role_permission(role_code,permission_code) SELECT 'USER','club:create' WHERE NOT EXISTS(SELECT 1 FROM sys_role_permission WHERE role_code='USER' AND permission_code='club:create')");
         jdbc.update("DELETE FROM sys_setting WHERE setting_key LIKE 'club.create.%'");
     }
 
@@ -90,8 +93,12 @@ class ClubIntegrationTest {
     }
 
     void insertActivity(long id,long user,String sport,Instant start,double distanceM){
-        jdbc.update("INSERT INTO running_activity(id,user_id,provider_code,external_activity_id,sport_type,activity_name,start_time,distance_m,created_at,updated_at) VALUES(?,?,'LOCAL_IMPORT',?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
-                id,user,"club-test-"+id,sport,"测试运动",java.sql.Timestamp.from(start),distanceM);
+        insertActivity(id,user,"COROS",sport,start,distanceM);
+    }
+
+    void insertActivity(long id,long user,String provider,String sport,Instant start,double distanceM){
+        jdbc.update("INSERT INTO running_activity(id,user_id,provider_code,external_activity_id,sport_type,activity_name,start_time,distance_m,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                id,user,provider,"club-test-"+id,sport,"测试运动",java.sql.Timestamp.from(start),distanceM);
     }
 
     @Test void sharingDefaultsHideGpsAndUpdatePersists(){
@@ -129,6 +136,47 @@ class ClubIntegrationTest {
         assertFalse(second.eligible());
         assertTrue(second.reason().contains("最多创建 1 个"),second.reason());
         assertThrows(com.running.studio.common.ApiException.class,()->clubs.create(1L,input("第二个跑团")));
+    }
+
+    @Test void createPermissionManualExclusionAiAndAutoGrant(){
+        Instant now=Instant.now();
+        // 无 club:create 权限：即使手表同步跑量达标也不能创建（默认不授予）。
+        jdbc.update("DELETE FROM sys_role_permission WHERE role_code='USER' AND permission_code='club:create'");
+        insertActivity(211,1,"COROS","OUTDOOR_RUN",now.plusSeconds(60),120000);
+        var noPermission=clubs.eligibility(1L);
+        assertFalse(noPermission.hasCreatePermission());
+        assertFalse(noPermission.eligible());
+        assertTrue(noPermission.reason().contains("创建跑团权限"),noPermission.reason());
+        assertThrows(com.running.studio.common.ApiException.class,()->clubs.create(1L,input("无权限跑团")));
+        // 有权限但跑量全是手动导入：不计入资格；补手表同步后达标可建。
+        jdbc.update("UPDATE sys_user SET permissions_custom=TRUE WHERE id=2");
+        for(String permission:List.of("running:access","club:access","club:create"))
+            jdbc.update("INSERT INTO sys_user_permission(user_id,permission_code) VALUES(2,?)",permission);
+        insertActivity(212,2,"MANUAL","OUTDOOR_RUN",now.minusSeconds(3600),150000);
+        insertActivity(213,2,"FIT_FILE","OUTDOOR_RUN",now.minusSeconds(7200),100000);
+        var manualOnly=clubs.eligibility(2L);
+        assertTrue(manualOnly.hasCreatePermission());
+        assertEquals(0,BigDecimal.ZERO.compareTo(manualOnly.recentDistanceM()));
+        assertFalse(manualOnly.eligible());
+        assertTrue(manualOnly.reason().contains("手动导入不计入"),manualOnly.reason());
+        insertActivity(214,2,"GARMIN","OUTDOOR_RUN",now.minusSeconds(1800),120000);
+        assertTrue(clubs.eligibility(2L).eligible());
+        assertEquals("OWNER",clubs.create(2L,input("手表达标跑团")).myRole());
+        // AI 用户不受权限与跑量限制可自建。
+        jdbc.update("UPDATE sys_user SET is_ai=TRUE WHERE id=3");
+        var ai=clubs.eligibility(3L);
+        assertTrue(ai.hasCreatePermission());
+        assertTrue(ai.eligible());
+        assertEquals("OWNER",clubs.create(3L,input("AI自建跑团")).myRole());
+        // 月跑量自动授予配置位：开启且本月手表同步达标即动态获得，调高门槛后失效。
+        jdbc.update("INSERT INTO sys_setting(id,setting_key,setting_value) SELECT COALESCE(MAX(id),0)+1,'club.create.auto-grant.enabled','true' FROM sys_setting");
+        jdbc.update("INSERT INTO sys_setting(id,setting_key,setting_value) SELECT COALESCE(MAX(id),0)+1,'club.create.auto-grant.min-monthly-km','100' FROM sys_setting");
+        var auto=clubs.eligibility(1L);
+        assertTrue(auto.autoGrantEnabled());
+        assertTrue(auto.hasCreatePermission());
+        assertTrue(auto.eligible());
+        jdbc.update("UPDATE sys_setting SET setting_value='999' WHERE setting_key='club.create.auto-grant.min-monthly-km'");
+        assertFalse(clubs.eligibility(1L).hasCreatePermission());
     }
 
     @Test void browseMineDetailAndOwnerOnlyUpdate(){

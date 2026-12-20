@@ -81,13 +81,16 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
      <div class="hero-stat"><StudioIcon name="users"/><div><span>跑团成员总数</span><strong>{{num(stats?.memberCount??0)}} <small>人</small></strong></div></div>
     </div>
    </div>
-   <button type="button" class="create-button" @click="create">＋ 创建跑团</button>
+   <button type="button" class="create-button" :disabled="!!eligibility&&!eligibility.hasCreatePermission"
+    :title="eligibility&&!eligibility.hasCreatePermission?(eligibility.reason??'暂无创建跑团权限'):''" @click="create">＋ 创建跑团</button>
   </section>
 
   <section v-if="eligibility&&!eligibility.eligible&&eligibility.ownedClubCount<eligibility.maxOwnedClubs" class="eligibility">
    <div><strong>创建跑团条件</strong><span>{{eligibility.reason}}</span></div>
-   <div class="progress"><i :style="{width:progress+'%'}"/></div>
-   <span class="progress-text">近{{eligibility.windowDays}}天 {{km(eligibility.recentDistanceM)}} / {{km(eligibility.requiredDistanceM)}} km</span>
+   <template v-if="eligibility.hasCreatePermission">
+    <div class="progress"><i :style="{width:progress+'%'}"/></div>
+    <span class="progress-text">近{{eligibility.windowDays}}天手表同步 {{km(eligibility.recentDistanceM)}} / {{km(eligibility.requiredDistanceM)}} km</span>
+   </template>
   </section>
 
   <section class="filters">
@@ -179,7 +182,8 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
 .hero-stat strong{font-size:24px;color:var(--eco-text)}.hero-stat small{font-size:13px;font-weight:500;color:var(--eco-muted)}
 .create-button{flex-shrink:0;padding:13px 30px;border:0;border-radius:999px;background:var(--eco);color:#fff;
  font-size:16px;font-weight:600;cursor:pointer;box-shadow:0 8px 20px rgb(38 155 101 / 35%)}
-.create-button:hover{background:var(--eco-deep)}
+.create-button:hover:not(:disabled){background:var(--eco-deep)}
+.create-button:disabled{background:var(--eco-soft);color:var(--eco-muted);box-shadow:none;cursor:not-allowed}
 .eligibility{display:flex;align-items:center;gap:18px;padding:14px 20px;border-radius:14px;background:var(--plaza-card);border:1px solid var(--plaza-border)}
 .eligibility div:first-child{display:flex;flex-direction:column}.eligibility span{font-size:12px;color:var(--eco-muted)}
 .progress{flex:1;height:8px;border-radius:999px;background:var(--eco-soft);overflow:hidden}

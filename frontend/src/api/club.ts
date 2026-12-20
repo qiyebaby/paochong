@@ -22,6 +22,8 @@ export const clubApi={
 export interface ClubEligibility {
   eligible:boolean;recentDistanceM:number;requiredDistanceM:number;windowDays:number;
   ownedClubCount:number;maxOwnedClubs:number;reason:string|null;
+  hasCreatePermission:boolean;autoGrantEnabled:boolean;
+  monthlySyncedDistanceM:number;autoGrantRequiredDistanceM:number;
 }
 export interface ClubCard {
   id:string;clubCode:string;name:string;logo:string|null;description:string|null;region:string|null;
