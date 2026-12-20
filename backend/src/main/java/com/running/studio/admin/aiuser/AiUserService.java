@@ -466,17 +466,19 @@ public class AiUserService {
         if ("恢复跑".equals(kindName)) pace += 28 + random.nextInt(25);
         else if (random.nextInt(100) < 10) { pace -= 18 + random.nextInt(22); kindName = "节奏跑"; }
         pace = Math.max(195, Math.min(660, pace));
-        int duration = (int) Math.round(distKm * pace);
         LocalDateTime localStart = startTime(userId, cfg, date, weekend);
         Instant start = localStart.atZone(ZONE).toInstant();
-        int avgHr = Math.min(188, Math.max(112, 208 - pace / 4 + (int) Math.round(random.nextGaussian() * 4)
-                + ("节奏跑".equals(kindName) ? 7 : 0) - ("恢复跑".equals(kindName) ? 9 : 0)));
-        int maxHr = avgHr + 7 + random.nextInt(15);
-        int cadence = Math.max(158, Math.min(192, 196 - pace / 14 + random.nextInt(7) - 3));
-        double ascentPerKm = switch (venue.type()) { case "TRACK" -> 0.4; case "GREENWAY" -> 2.2; default -> 4.5; };
-        double ascent = Math.round(distKm * ascentPerKm * (0.6 + random.nextDouble() * 0.9) * 10) / 10.0;
-        double calories = Math.round(distKm * (56 + random.nextInt(15)));
-        double vo2 = Math.round((38 + (450 - pace) / 18.0 + random.nextDouble() * 2) * 10) / 10.0;
+        // 先生成逐公里分段与逐采样生理曲线，再由采样反推平均/最大心率、步频、爬升等汇总，
+        // 保证列表、详情、分圈、采样四处数值互相一致，而不是各算各的。
+        Physiology phys = physiology(userId, cfg, venue, distKm, pace, kindName);
+        int duration = phys.durationS();
+        int avgHr = phys.avgHr(), maxHr = phys.maxHr(), cadence = phys.avgCadence();
+        double ascent = phys.ascentM();
+        double massKg = 54 + habit(userId, 67) % 30 + (habit(userId, 71) % 10) / 10.0;
+        double calories = Math.round(distKm * massKg * 1.02);
+        double vo2 = Math.round((switch (cfg.level()) {
+            case "BEGINNER" -> 34; case "ADVANCED" -> 50; case "LONG" -> 46; default -> 42;
+        } + (420 - pace) / 28.0 + (habit(userId, 73) % 30) / 10.0 - 1.5) * 10) / 10.0;
         long actId = IdWorker.getId();
         int hour = localStart.getHour();
         String timeName = hour < 9 ? "晨跑" : hour >= 18 ? "夜跑" : "户外跑";
@@ -490,9 +492,150 @@ public class AiUserService {
                 total_ascent,calories,vo2max,training_load_value,route_status,version,deleted,created_at,updated_at)
                 VALUES(?,?,'FIT_FILE',?,'OUTDOOR_RUN',?,?,?,?,?,?,?,?,?,?,?,?,'AVAILABLE',0,FALSE,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)""",
                 actId, userId, "ai-" + UUID.randomUUID(), name, Timestamp(start), distKm * 1000, duration, duration,
-                avgHr, maxHr, cadence, ascent, calories, vo2, Math.round(distKm * (avgHr - 90) / 4.0));
-        persistRoute(userId, actId, venue, start, distKm, duration, pace, avgHr, cadence);
+                avgHr, maxHr, cadence, ascent, calories, vo2,
+                Math.round(duration / 60.0 * Math.max(0.6, (avgHr - 95) / 55.0)));
+        persistRoute(userId, actId, venue, start, distKm, phys);
         log(userId, "ACTIVITY", date + " " + name + " " + distKm + " km");
+    }
+
+    /** 一次跑步的完整生理曲线：逐公里分段 + 50 米采样，汇总全部由采样反推。 */
+    record Physiology(int durationS, int avgHr, int maxHr, int avgCadence, double ascentM, double descentM,
+                      double avgStrideM, double avgPowerW, double avgStanceMs, double avgVerticalCm,
+                      List<double[]> splits, List<double[]> points) {}
+    // splits 每项 {距离米, 配速秒/公里}；points 每项 {累计距离米, 累计秒, 瞬时配速, 心率, 步频, 海拔, 功率, 触地毫秒}
+
+    /**
+     * 真实跑者曲线模型：
+     * - 分圈配速：自相关随机游走（相邻公里相关、不是独立抖动），波动幅度按水平
+     *   （新手 ±20 秒级、进阶 ±7 秒级）；首公里热身偏慢、长距离后程掉速、
+     *   末段偶尔冲刺或崩掉，偶尔一公里明显快/慢（补水、拍照、跟跑）。
+     * - 心率：按训练类型定目标区间（占最大心率比例，新手同配速心率更高），
+     *   开跑从低位指数爬升、随瞬时配速与坡度起伏、长距离后程心率漂移，
+     *   不再出现 6 分配速平均心率 112 的离谱值。
+     * - 步频随速度与水平变化，步幅 = 速度/步频严格自洽；触地时间随速度缩短、
+     *   疲劳变长；功率由体重×速度推导；海拔为平滑起伏，爬升由海拔差累计。
+     */
+    private Physiology physiology(long userId, Config cfg, Venue venue, double distKm, int targetPace, String kindName) {
+        String level = cfg.level();
+        double sigma = switch (level) { case "BEGINNER" -> 19; case "ADVANCED" -> 7.5; case "LONG" -> 10; default -> 13; };
+        double warmup = switch (level) { case "BEGINNER" -> 20; case "ADVANCED" -> 8; default -> 13; };
+        // ---- 逐公里分段 ----
+        List<Double> segDist = new ArrayList<>();
+        double remain = distKm;
+        while (remain > 1.001) { segDist.add(1.0); remain -= 1; }
+        if (remain > 0.03) segDist.add(remain); else if (!segDist.isEmpty()) segDist.set(segDist.size() - 1, segDist.get(segDist.size() - 1) + remain);
+        int n = segDist.size();
+        double[] segPace = new double[n];
+        double noise = 0, rho = 0.55;
+        boolean kick = random.nextInt(100) < 42, fade = !kick && random.nextInt(100) < 30;
+        for (int k = 0; k < n; k++) {
+            double frac = n == 1 ? 0.5 : (double) k / (n - 1);
+            noise = rho * noise + random.nextGaussian() * sigma * Math.sqrt(1 - rho * rho);
+            double v = targetPace + noise;
+            v += warmup * Math.exp(-k * 1.1);                                   // 热身首公里偏慢，逐渐进入状态
+            if (distKm >= 8 && frac > 0.55)                                     // 长距离后程掉速，新手掉得更多
+                v += (frac - 0.55) * (level.equals("BEGINNER") ? 46 : level.equals("ADVANCED") ? 16 : 28)
+                        * Math.min(1.6, distKm / 14.0);
+            if (k == n - 1 && distKm >= 3) v += kick ? -(6 + random.nextInt(16)) : fade ? 8 + random.nextInt(20) : 0;
+            if (k > 0 && k < n - 1) {                                           // 偶尔一公里明显异常
+                int roll = random.nextInt(100);
+                if (roll < 6) v -= 14 + random.nextInt(20);                     // 跟上快集团/下坡顺风
+                else if (roll < 12) v += 16 + random.nextInt(28);               // 补水、系鞋带、等红灯
+            }
+            segPace[k] = Math.max(185, Math.min(720, v));
+        }
+        // 平移使加权平均配速 = 目标配速（保留波动形状，总时长与距离自洽）
+        double wAvg = 0; for (int k = 0; k < n; k++) wAvg += segPace[k] * segDist.get(k);
+        double shift = targetPace - wAvg / distKm;
+        List<double[]> splits = new ArrayList<>();
+        for (int k = 0; k < n; k++) splits.add(new double[]{segDist.get(k) * 1000, segPace[k] + shift});
+        // ---- 心率目标：训练类型定区间，新手同强度心率更高，年龄越大最大心率越低 ----
+        int age = switch (cfg.ageRange()) { case "18-20" -> 19; case "30-40" -> 35; case "40-50" -> 45; case "50+" -> 55; default -> 26; };
+        int hrMax = 220 - age + (habit(userId, 79) % 11) - 5;
+        double zone = switch (kindName) {
+            case "恢复跑" -> 0.70 + random.nextDouble() * 0.04;
+            case "节奏跑" -> 0.855 + random.nextDouble() * 0.045;
+            case "长距离" -> 0.76 + random.nextDouble() * 0.05;
+            default -> 0.755 + random.nextDouble() * 0.05;
+        } + (level.equals("BEGINNER") ? 0.028 : level.equals("ADVANCED") ? -0.018 : 0)
+          + (habit(userId, 83) % 21 - 10) / 1000.0;                             // 个体心率差异
+        double hrTarget = hrMax * zone;
+        double resting = 52 + habit(userId, 89) % 16;
+        double driftTotal = distKm >= 8 ? Math.min(11, (distKm - 6) * 0.55) * (0.7 + random.nextDouble() * 0.6) : distKm * 0.25;
+        // ---- 海拔：平滑起伏，跑道几乎平、公园有坡，环线回到起点附近 ----
+        double baseAlt = 8 + habit(userId, 97) % 90;
+        double amp = switch (venue.type()) { case "TRACK" -> 0.5; case "GREENWAY" -> 1.3; default -> 2.4 + habit(userId, 101) % 4 * 0.6; };
+        double wave1 = 0.9 + habit(userId, 103) % 40 / 20.0, wave2 = 2.3 + habit(userId, 107) % 50 / 16.0;
+        double ph1 = habit(userId, 109) % 628 / 100.0, ph2 = habit(userId, 113) % 628 / 100.0;
+        // ---- 50 米采样积分 ----
+        double massKg = 54 + habit(userId, 67) % 30 + (habit(userId, 71) % 10) / 10.0;
+        double cadBase = switch (level) { case "BEGINNER" -> 170; case "ADVANCED" -> 180; case "LONG" -> 176; default -> 175; }
+                + (habit(userId, 127) % 9) - 4;
+        List<double[]> points = new ArrayList<>();
+        double totalM = distKm * 1000, stepM = 50;
+        double time = 0, hr = resting + 38 + random.nextInt(10), hrNoise = 0, cadNoise = 0, prevAlt = altAt(0, distKm, baseAlt, amp, wave1, wave2, ph1, ph2);
+        double ascent = 0, descent = 0;
+        int seg = 0; double segEnd = splits.get(0)[0];
+        for (double d = 0; ; d += stepM) {
+            double cur = Math.min(d, totalM);
+            while (seg < n - 1 && cur >= segEnd) { seg++; segEnd += splits.get(seg)[0]; }
+            double frac = totalM == 0 ? 1 : cur / totalM;
+            double alt = altAt(frac, distKm, baseAlt, amp, wave1, wave2, ph1, ph2);
+            double grad = cur == 0 ? 0 : (alt - prevAlt) / stepM;              // 坡度（小数）
+            if (cur > 0) { if (alt > prevAlt) ascent += alt - prevAlt; else descent += prevAlt - alt; }
+            // 瞬时配速 = 分段配速 + 段内平滑起伏 + 坡度影响（上坡慢、下坡快）
+            double instPace = splits.get(seg)[1]
+                    + Math.sin(cur / 260.0 + ph1) * sigma * 0.32
+                    + Math.sin(cur / 83.0 + ph2) * sigma * 0.16
+                    + grad * 900;
+            instPace = Math.max(175, Math.min(780, instPace));
+            double speed = 1000.0 / instPace;                                   // 米/秒
+            // 心率：一阶滞后追随目标（配速越快/坡越陡目标越高）+ 后程漂移 + 平滑噪声
+            double hrGoal = hrTarget + (targetPace - instPace) * 0.20 + grad * 260 + driftTotal * Math.pow(frac, 1.6);
+            double dt = cur == 0 ? 0 : stepM / 1000.0 * instPace;
+            if (cur > 0) {
+                hr += (hrGoal - hr) * (1 - Math.exp(-dt / 75.0));               // 约 75 秒时间常数爬升
+                hrNoise = 0.7 * hrNoise + random.nextGaussian() * 1.1;
+                time += dt;
+            }
+            double hrOut = Math.max(resting + 25, Math.min(hrMax - 2, hr + hrNoise));
+            cadNoise = 0.65 * cadNoise + random.nextGaussian() * 1.6;
+            double cadence = cadBase + (speed - 2.9) * 4.5 - frac * (level.equals("BEGINNER") ? 4 : 2) + cadNoise;
+            cadence = Math.max(152, Math.min(198, cadence));
+            double stance = 302 - speed * 24 + (level.equals("BEGINNER") ? 16 : level.equals("ADVANCED") ? -12 : 0)
+                    + frac * 9 + random.nextGaussian() * 4;
+            stance = Math.max(185, Math.min(340, stance));
+            double power = massKg * speed * (1.04 + grad * 6) * (level.equals("ADVANCED") ? 0.97 : 1.0)
+                    + random.nextGaussian() * 4;
+            points.add(new double[]{cur, time, instPace, hrOut, cadence, alt, Math.max(60, power), stance});
+            prevAlt = alt;
+            if (cur >= totalM) break;
+        }
+        // ---- 汇总全部由采样时间加权反推 ----
+        double wTime = 0, hrSum = 0, cadSum = 0, powSum = 0, stanceSum = 0; int maxHr = 0;
+        for (int i = 1; i < points.size(); i++) {
+            double dt = points.get(i)[1] - points.get(i - 1)[1];
+            double[] pt = points.get(i);
+            wTime += dt; hrSum += pt[3] * dt; cadSum += pt[4] * dt; powSum += pt[6] * dt; stanceSum += pt[7] * dt;
+            maxHr = Math.max(maxHr, (int) Math.round(pt[3]));
+        }
+        int avgHr = (int) Math.round(hrSum / wTime);
+        int avgCad = (int) Math.round(cadSum / wTime);
+        double avgSpeedMMin = totalM / (time / 60.0);
+        double avgStride = avgSpeedMMin / avgCad;                               // 步幅与配速/步频严格自洽
+        double avgVertical = Math.max(5.5, Math.min(12.5, 11.2 - (1000.0 / targetPace - 2.2) * 1.5
+                + (level.equals("BEGINNER") ? 0.9 : level.equals("ADVANCED") ? -0.8 : 0)));
+        return new Physiology((int) Math.round(time), avgHr, Math.max(maxHr, avgHr + 3), avgCad,
+                Math.round(ascent * 10) / 10.0, Math.round(descent * 10) / 10.0,
+                Math.round(avgStride * 100) / 100.0, Math.round(powSum / wTime),
+                Math.round(stanceSum / wTime), Math.round(avgVertical * 10) / 10.0, splits, points);
+    }
+
+    private double altAt(double frac, double distKm, double base, double amp,
+                         double wave1, double wave2, double ph1, double ph2) {
+        double cycles = Math.max(1, distKm / 3.6);
+        return base + amp * Math.sin(frac * cycles * wave1 * Math.PI + ph1)
+                + amp * 0.45 * Math.sin(frac * cycles * wave2 * Math.PI + ph2);
     }
 
     /** 出发时间：多数在常用时段的习惯时刻附近，偶尔换时段；周末晨跑常睡个懒觉。 */
@@ -541,43 +684,59 @@ public class AiUserService {
     /** 在公园/绿道/跑道锚点周边生成合理轨迹 + 30 秒采样 + 公里分圈。
      *  公园与小区为小环线多圈、跑道为 400 米椭圆多圈、绿道为沿线往返，
      *  轨迹平滑且总长按 haversine 缩放与声明距离一致（误差 <1%）。 */
-    private void persistRoute(long userId, long actId, Venue venue, Instant start, double distKm,
-                              int duration, int pace, int avgHr, int cadence) {
+    private void persistRoute(long userId, long actId, Venue venue, Instant start, double distKm, Physiology phys) {
         List<double[]> offsets = routeOffsets(userId, venue, distKm * 1000);
         List<FitRouteParser.Point> segment = toPoints(venue.lat(), venue.lng(), offsets, 1.0);
         double measured = polylineM(segment);
         if (measured > 0) segment = toPoints(venue.lat(), venue.lng(), offsets, distKm * 1000 / measured);
-        int points = segment.size() - 1;
+        int segPts = segment.size() - 1;
         List<FitRouteParser.Sample> samples = new ArrayList<>();
-        int steps = Math.max(10, duration / 30);
-        for (int i = 0; i <= steps; i++) {
-            double frac = (double) i / steps;
-            FitRouteParser.Point p = segment.get(Math.min(points, (int) Math.round(frac * points)));
-            int hr = (int) Math.round(avgHr - 14 * Math.exp(-frac * 6) + (random.nextDouble() - 0.5) * 5);
-            samples.add(new FitRouteParser.Sample(start.plusSeconds((long) (frac * duration)), frac * distKm * 1000,
-                    pace * (1 + (random.nextDouble() - 0.5) * 0.08), hr, cadence + random.nextInt(5) - 2,
-                    20 + 14 * Math.sin(frac * Math.PI * 4), p.latitude(), p.longitude(),
-                    (int) Math.round(240 - pace / 3.0 + random.nextInt(21) - 10), 240.0 + random.nextInt(31)));
+        for (double[] pt : phys.points()) {
+            FitRouteParser.Point p = segment.get(Math.min(segPts, (int) Math.round(pt[0] / (distKm * 1000) * segPts)));
+            samples.add(new FitRouteParser.Sample(start.plusSeconds(Math.round(pt[1])), pt[0], pt[2],
+                    (int) Math.round(pt[3]), (int) Math.round(pt[4]), Math.round(pt[5] * 10) / 10.0,
+                    p.latitude(), p.longitude(), (int) Math.round(pt[6]), (double) Math.round(pt[7])));
         }
-        double hrMean = samples.stream().mapToInt(FitRouteParser.Sample::heartRate).average().orElse(avgHr);
-        int hrShift = (int) Math.round(avgHr - hrMean);
-        if (hrShift != 0) samples = samples.stream().map(sm -> new FitRouteParser.Sample(sm.timestamp(), sm.distanceM(),
-                sm.paceSeconds(), sm.heartRate() + hrShift, sm.cadence(), sm.altitudeM(), sm.latitude(),
-                sm.longitude(), sm.powerW(), sm.stanceTimeMs())).toList();
+        // 分圈由采样聚合：配速取分段值（与总时长一致），心率/步频/功率/爬升取圈内采样
         List<FitRouteParser.Lap> laps = new ArrayList<>();
-        int wholeKm = (int) Math.floor(distKm);
-        for (int k = 0; k < wholeKm; k++) {
-            int lapPace = pace + random.nextInt(21) - 10;
-            laps.add(new FitRouteParser.Lap(k + 1, start.plusSeconds((long) k * pace),
-                    start.plusSeconds((long) k * pace + lapPace), 1000.0, (double) lapPace, 0,
-                    avgHr + random.nextInt(7) - 3, avgHr + 10, cadence, 210.0, 6.0, 5.0));
+        double lapStartM = 0, lapStartT = 0;
+        for (int k = 0; k < phys.splits().size(); k++) {
+            double lapDist = phys.splits().get(k)[0], lapPace = phys.splits().get(k)[1];
+            double lapEndM = lapStartM + lapDist, lapSeconds = lapDist / 1000.0 * lapPace;
+            double hrS = 0, cadS = 0, powS = 0, asc = 0, desc = 0, w = 0; int hrMaxLap = 0;
+            for (int i = 1; i < phys.points().size(); i++) {
+                double[] a = phys.points().get(i - 1), b = phys.points().get(i);
+                if (b[0] <= lapStartM || a[0] >= lapEndM) continue;
+                double dt = b[1] - a[1];
+                hrS += b[3] * dt; cadS += b[4] * dt; powS += b[6] * dt; w += dt;
+                hrMaxLap = Math.max(hrMaxLap, (int) Math.round(b[3]));
+                if (b[5] > a[5]) asc += b[5] - a[5]; else desc += a[5] - b[5];
+            }
+            laps.add(new FitRouteParser.Lap(k + 1, start.plusSeconds(Math.round(lapStartT)),
+                    start.plusSeconds(Math.round(lapStartT + lapSeconds)), lapDist, lapSeconds, 0,
+                    w > 0 ? (int) Math.round(hrS / w) : phys.avgHr(), Math.max(hrMaxLap, phys.avgHr()),
+                    w > 0 ? (int) Math.round(cadS / w) : phys.avgCadence(),
+                    w > 0 ? Math.round(powS / w) : phys.avgPowerW(),
+                    Math.round(asc * 10) / 10.0, Math.round(desc * 10) / 10.0));
+            lapStartM = lapEndM; lapStartT += lapSeconds;
         }
         Map<String, Double> summary = new LinkedHashMap<>();
-        summary.put("distanceM", distKm * 1000); summary.put("durationS", (double) duration);
-        summary.put("movingDurationS", (double) duration); summary.put("averageHeartRate", (double) avgHr);
-        summary.put("averageCadence", (double) cadence);
+        summary.put("distanceM", distKm * 1000); summary.put("durationS", (double) phys.durationS());
+        summary.put("movingDurationS", (double) phys.durationS());
+        summary.put("averageHeartRate", (double) phys.avgHr()); summary.put("maxHeartRate", (double) phys.maxHr());
+        summary.put("averageCadence", (double) phys.avgCadence());
+        summary.put("averageStrideLengthM", phys.avgStrideM());
+        summary.put("averagePowerW", phys.avgPowerW());
+        summary.put("averageGroundContactTimeMs", phys.avgStanceMs());
+        summary.put("averageVerticalOscillationCm", phys.avgVerticalCm());
+        summary.put("averageVerticalRatio", Math.round(phys.avgVerticalCm() / (phys.avgStrideM() * 100) * 1000) / 10.0);
+        summary.put("totalAscentM", phys.ascentM()); summary.put("totalDescentM", phys.descentM());
+        summary.put("bestKilometerPaceSeconds", phys.splits().stream().mapToDouble(x -> x[1]).min().orElse(0));
+        summary.put("movingAveragePaceSeconds", phys.durationS() / distKm);
+        summary.put("adjustedPaceSeconds", Math.round((phys.durationS() / distKm
+                - Math.min(18, phys.ascentM() / distKm * 1.1)) * 10) / 10.0);
         var route = new FitRouteParser.Route(List.of(segment), segment.size(), start,
-                start.plusSeconds(duration), samples, laps, summary);
+                start.plusSeconds(phys.durationS()), samples, laps, summary);
         routes.persistImported(userId, actId, gpx(samples).getBytes(StandardCharsets.UTF_8), "gpx", route);
     }
 
