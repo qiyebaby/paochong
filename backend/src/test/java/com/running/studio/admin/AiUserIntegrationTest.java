@@ -31,6 +31,7 @@ class AiUserIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired AiUserService ai;
     @Autowired ObjectMapper json;
+    @Autowired ActivityRouteService routeService;
 
     @BeforeEach void clean() {
         for (String table : List.of("ai_impersonation_token", "ai_user_log", "ai_user_config", "running_activity_route",
@@ -150,5 +151,51 @@ class AiUserIntegrationTest {
                 assertTrue(step < 160, "轨迹步距异常 " + step);
             }
         }
+    }
+
+    @Test void realisticPaceHeartRateAndDynamics() throws Exception {
+        ai.batch(12, "RANDOM", null, Map.of("BEGINNER", 4, "NORMAL", 4, "ADVANCED", 2, "LONG", 2), "RANDOM", true, 10, 10);
+        var acts = jdbc.queryForList("""
+                SELECT a.id,a.user_id,a.distance_m,a.duration_s,a.average_heart_rate,a.max_heart_rate,a.average_cadence,r.payload_json
+                FROM running_activity a JOIN running_activity_route r ON r.activity_id=a.id
+                WHERE a.distance_m>=5000 ORDER BY a.distance_m DESC LIMIT 60""");
+        assertFalse(acts.isEmpty());
+        int checked = 0; double totalLapStd = 0;
+        for (var act : acts) {
+            // payload_json 是轨迹 View；采样/分圈在 samples 缓存里，经 route service 读取
+            checked++;
+            int avgHr = ((Number) act.get("average_heart_rate")).intValue();
+            int maxHr = ((Number) act.get("max_heart_rate")).intValue();
+            double pace = ((Number) act.get("duration_s")).doubleValue() / (((Number) act.get("distance_m")).doubleValue() / 1000);
+            assertTrue(avgHr >= 128 && avgHr <= 182, "平均心率离谱 " + avgHr + " pace=" + pace);
+            assertTrue(maxHr > avgHr && maxHr <= 198, "最大心率异常 " + maxHr);
+            int cad = ((Number) act.get("average_cadence")).intValue();
+            assertTrue(cad >= 155 && cad <= 195, "步频异常 " + cad);
+            var samples = routeService.samples(((Number) act.get("user_id")).longValue(), ((Number) act.get("id")).longValue());
+            var laps = samples.laps();
+            assertTrue(laps.size() >= 5);
+            double mean = laps.stream().mapToDouble(l -> l.seconds() / (l.distanceM() / 1000)).average().orElse(0);
+            double std = Math.sqrt(laps.stream().mapToDouble(l -> Math.pow(l.seconds() / (l.distanceM() / 1000) - mean, 2)).average().orElse(0));
+            totalLapStd += std;
+            assertTrue(std > 3.5, "分圈配速太稳定 std=" + std);
+            // 心率开跑爬升：前 2 分钟均值明显低于后半程
+            var pts = samples.samples();
+            double early = pts.stream().limit(5).mapToInt(x -> x.heartRate()).average().orElse(0);
+            double late = pts.subList(pts.size() / 2, pts.size()).stream().mapToInt(x -> x.heartRate()).average().orElse(0);
+            assertTrue(late > early + 8, "心率未爬升 early=" + early + " late=" + late);
+            double sampleAvg = pts.stream().mapToInt(x -> x.heartRate()).average().orElse(0);
+            assertTrue(Math.abs(sampleAvg - avgHr) < 6, "采样均值与平均心率不一致 " + sampleAvg + " vs " + avgHr);
+            // 步幅 = 速度/步频自洽，触地/功率/垂直振幅齐全且合理
+            double stride = samples.summary().get("averageStrideLengthM");
+            double expectStride = (1000.0 / pace * 60) / cad;
+            assertTrue(Math.abs(stride - expectStride) < 0.06, "步幅不自洽 " + stride + " vs " + expectStride);
+            assertTrue(samples.summary().get("averageGroundContactTimeMs") >= 190
+                    && samples.summary().get("averageGroundContactTimeMs") <= 330);
+            assertTrue(samples.summary().get("averagePowerW") >= 110 && samples.summary().get("averagePowerW") <= 430);
+            assertTrue(samples.summary().get("averageVerticalOscillationCm") >= 5
+                    && samples.summary().get("averageVerticalOscillationCm") <= 13);
+        }
+        assertTrue(checked >= 20, "样本太少 " + checked);
+        assertTrue(totalLapStd / checked > 7, "平均分圈波动太小 " + totalLapStd / checked);
     }
 }
