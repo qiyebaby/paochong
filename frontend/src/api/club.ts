@@ -140,3 +140,29 @@ export const clubStatsApi={
   compare:(id:string,input:ClubCompareInput)=>send<ClubCompareResult>(
     'POST','/club/clubs/'+encodeURIComponent(id)+'/compare',input),
 };
+
+export interface RunnerFriend {
+  userId:string;nickname:string;avatar:string|null;runnerCode:string;
+  signature:string|null;city:string|null;last30DistanceM:number;totalDistanceM:number;
+  clubCount:number;relation:'SELF'|'FRIEND'|'PENDING_OUT'|'PENDING_IN'|'NONE';
+  requestId:string|null;since:string|null;
+}
+export interface RunnerFriendPage {records:RunnerFriend[];total:number;page:number;pageSize:number;}
+export interface FriendHomepage {
+  userId:string;nickname:string;avatar:string|null;runnerCode:string;signature:string|null;
+  city:string|null;shared:boolean;relation:string;last30DistanceM:number|null;
+  totalDistanceM:number|null;runCount:number;clubCount:number;
+  recent:{activityId:string;name:string;startTime:string;distanceM:number|null;durationS:number|null}[];
+}
+export const friendApi={
+  list:(keyword='',page=1,pageSize=10)=>get<RunnerFriendPage>('/club/friends?keyword='+encodeURIComponent(keyword)+'&page='+page+'&pageSize='+pageSize),
+  search:(keyword:string)=>get<RunnerFriend[]>('/club/friends/search?keyword='+encodeURIComponent(keyword)),
+  incoming:()=>get<RunnerFriend[]>('/club/friends/requests/incoming'),
+  incomingCount:()=>get<number>('/club/friends/requests/incoming/count'),
+  request:(userId:string)=>send<JoinResult>('POST','/club/friends/'+encodeURIComponent(userId)+'/request',{}),
+  accept:(id:string)=>send<JoinResult>('POST','/club/friends/requests/'+encodeURIComponent(id)+'/accept',{}),
+  reject:(id:string)=>send<JoinResult>('POST','/club/friends/requests/'+encodeURIComponent(id)+'/reject',{}),
+  cancel:(userId:string)=>send<JoinResult>('DELETE','/club/friends/'+encodeURIComponent(userId)+'/request'),
+  remove:(userId:string)=>send<JoinResult>('DELETE','/club/friends/'+encodeURIComponent(userId)),
+  homepage:(userId:string)=>get<FriendHomepage>('/club/friends/'+encodeURIComponent(userId)+'/homepage'),
+};

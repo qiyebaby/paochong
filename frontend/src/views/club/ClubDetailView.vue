@@ -114,7 +114,7 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
       <button v-if="isMember&&!isManager" type="button" class="hero-btn" @click="copyCode">分享跑团编码</button>
       <button v-if="!isMember&&club.joinStatus==='NONE'&&club.joinType!=='INVITE'" type="button" class="hero-btn primary" :disabled="acting" @click="join">{{club.joinType==='PUBLIC'?'直接加入':'申请加入'}}</button>
       <button v-if="!isMember&&club.joinStatus==='PENDING'" type="button" class="hero-btn" :disabled="acting" @click="act(()=>clubMemberApi.cancelApplication(club!.id))">撤回申请</button>
-      <button v-if="!isMember&&club.joinStatus==='INVITED'" type="button" class="hero-btn primary" @click="router.push('/club/mine?tab=notifications')">处理邀请</button>
+      <button v-if="!isMember&&club.joinStatus==='INVITED'" type="button" class="hero-btn primary" @click="router.push('/profile?tab=notifications')">处理邀请</button>
       <span v-if="!isMember&&club.joinStatus==='NONE'&&club.joinType==='INVITE'" class="role-tag muted">仅邀请加入</span>
      </div>
     </div>

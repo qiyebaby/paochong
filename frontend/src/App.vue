@@ -27,7 +27,7 @@ const signedIn = computed(() => auth.status?.authenticated && !['/login','/regis
 const antConfig = computed(() => ({ algorithm: appearance.theme === 'dark' ? antTheme.darkAlgorithm : antTheme.defaultAlgorithm, token: { colorPrimary: visual.settings.primary, colorTextLightSolid:visual.buttonText, colorBgContainer:visual.surface, colorBgElevated:visual.surface, colorBgLayout:visual.background, colorText:visual.text, colorTextSecondary:visual.muted, colorTextPlaceholder:visual.placeholder, colorBorder:visual.border, borderRadius:visual.settings.radius, fontSize:15,fontSizeSM:13,fontFamily: 'Segoe UI, Microsoft YaHei UI, Microsoft YaHei, sans-serif' } }));
 const permissionScope=computed(()=>auth.status?.user?.permissions?.join('|')??'');
 const clubPending=ref(0);
-async function refreshClubPending(){if(!auth.can('club:access')||auth.status?.user?.role==='ADMIN'){clubPending.value=0;return;}try{const {clubMemberApi}=await import('./api/club');clubPending.value=(await clubMemberApi.notifications()).pendingCount;}catch{clubPending.value=0;}}
+async function refreshClubPending(){if(!auth.can('club:access')||auth.status?.user?.role==='ADMIN'){clubPending.value=0;return;}try{const {clubMemberApi}=await import('./api/club');const {friendApi}=await import('./api/club');clubPending.value=(await clubMemberApi.notifications()).pendingCount+(await friendApi.incomingCount().catch(()=>0));}catch{clubPending.value=0;}}
 watch(()=>route.path,()=>{void refreshClubPending();},{immediate:true});
 let clubPendingTimer:ReturnType<typeof setInterval>|undefined;
 function registerCurrentTab(){if(auth.status?.authenticated&&route.meta.requiresAuth&&canVisit(auth.status,route.path))tabs.open(route.path,String(route.meta.title??'页面'));}
@@ -57,8 +57,9 @@ onMounted(()=>{try{if(location.hash.includes('impersonate='))history.replaceStat
     <RouterLink v-if="!isAdmin&&auth.can('device:manage')" to="/devices" class="nav-link"><StudioIcon name="server" />设备管理</RouterLink>
     <div v-if="!isAdmin&&auth.can('club:access')" class="nav-section">跑团中心</div>
     <RouterLink v-if="!isAdmin&&auth.can('club:access')" to="/club/plaza" class="nav-link"><StudioIcon name="users" />跑团广场</RouterLink>
-    <RouterLink v-if="!isAdmin&&auth.can('club:access')" to="/club/mine" class="nav-link"><StudioIcon name="trophy" />我的跑团<span v-if="clubPending" class="nav-badge">{{clubPending>99?'99+':clubPending}}</span></RouterLink>
+    <RouterLink v-if="!isAdmin&&auth.can('club:access')" to="/club/mine" class="nav-link"><StudioIcon name="trophy" />我的跑团</RouterLink>
     <RouterLink v-if="!isAdmin&&auth.can('ranking:access')" to="/ranking" class="nav-link"><StudioIcon name="trophy" />全站排行榜</RouterLink>
+    <RouterLink v-if="!isAdmin&&auth.can('running:access')" to="/profile" class="nav-link"><StudioIcon name="users" />个人中心<span v-if="clubPending" class="nav-badge">{{clubPending>99?'99+':clubPending}}</span></RouterLink>
     <div class="sidebar-note runner-note"><StudioIcon name="run" /><p>{{isAdmin?'让每一位跑者安心出发':'小小跑虫，坚持向前。'}}</p></div>
    </aside>
    <div class="workspace">

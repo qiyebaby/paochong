@@ -4,19 +4,20 @@ import {Button,Dropdown,Menu,Modal} from 'ant-design-vue';
 import {toastOnError} from '../error-toast';
 import {profileApi,type UserProfile} from '../api/profile';
 import {useAuthStore} from '../stores/auth';
+import {useRouter} from 'vue-router';
 import {errorMessage} from '../api/client';
 import defaultAvatar from '../assets/images/logo-mark.webp';
 const ProfileSettings=defineAsyncComponent(()=>import('./ProfileSettings.vue'));
 const emit=defineEmits<{(event:'logout'):void}>();
-const auth=useAuthStore();const profile=ref<UserProfile>();const open=ref(false);const prompt=ref(false);const loading=ref(false);const error=ref('');toastOnError(error);const avatarFailed=ref(false);
+const auth=useAuthStore();const router=useRouter();const profile=ref<UserProfile>();const open=ref(false);const prompt=ref(false);const loading=ref(false);const error=ref('');toastOnError(error);const avatarFailed=ref(false);
 const dropdownOpen=ref(false);
 const nickname=computed(()=>profile.value?.nickname??(auth.status?.user?.nickname&&auth.status.user.nickname!==auth.status.user.username?auth.status.user.nickname:'跑虫'));
 const avatar=computed(()=>!avatarFailed.value&&profile.value?.avatar?profile.value.avatar:defaultAvatar);
 let alive=true;let generation=0;let reminder:ReturnType<typeof setTimeout>|undefined;let refresh:ReturnType<typeof setInterval>|undefined;
 async function load(){const id=++generation;loading.value=true;try{const value=await profileApi.get();if(id===generation){profile.value=value;auth.profileGender(value.userId,value.gender);error.value='';}}catch(cause){if(id===generation)error.value=errorMessage(cause);}finally{if(id===generation)loading.value=false;}}
-async function claim(){await load();if(!alive||profile.value?.userId!==auth.status?.user?.id||open.value||!profile.value?.missingFields.length||auth.status?.user?.role!=='USER')return;const owner=auth.status.user.id;try{const result=await profileApi.reminder();if(alive&&auth.status?.user?.id===owner&&result.show){prompt.value=true;open.value=true;}}catch{/* A reminder failure must never interrupt navigation. */}}
+async function claim(){await load();if(!alive||profile.value?.userId!==auth.status?.user?.id||open.value||!profile.value?.missingFields.length||auth.status?.user?.role!=='USER')return;const owner=auth.status.user.id;try{const result=await profileApi.reminder();if(alive&&auth.status?.user?.id===owner&&result.show){void router.push('/profile');}}catch{/* A reminder failure must never interrupt navigation. */}}
 async function edit(){if(reminder)clearTimeout(reminder);prompt.value=false;open.value=true;await load();if(profile.value?.missingFields.length)void profileApi.reminder().catch(()=>undefined);}
-function menuClick(item:{key:string|number}){dropdownOpen.value=false;if(item.key==='profile')void edit();else if(item.key==='logout')emit('logout');}
+function menuClick(item:{key:string|number}){dropdownOpen.value=false;if(item.key==='profile'){if(auth.status?.user?.role==='ADMIN')void edit();else void router.push('/profile');}else if(item.key==='logout')emit('logout');}
 function close(){open.value=false;prompt.value=false;}
 async function saved(value:UserProfile){profile.value=value;auth.profileGender(value.userId,value.gender);close();await auth.refresh();}
 watch(()=>auth.status?.user?.id,()=>{generation++;profile.value=undefined;close();if(reminder)clearTimeout(reminder);if(auth.status?.authenticated){void load();reminder=setTimeout(()=>{reminder=undefined;void claim();},1800);}},{immediate:true});
@@ -25,7 +26,7 @@ watch(open,value=>{if(refresh)clearInterval(refresh);refresh=undefined;if(value)
 onBeforeUnmount(()=>{alive=false;generation++;if(reminder)clearTimeout(reminder);if(refresh)clearInterval(refresh);});
 </script>
 <template>
- <Dropdown v-model:open="dropdownOpen" :trigger="['click']" placement="bottomRight"><button class="profile-account-trigger" type="button" :aria-label="'账户菜单：'+nickname" aria-haspopup="menu" :aria-expanded="dropdownOpen"><img :src="avatar" alt="" referrerpolicy="no-referrer" @error="avatarFailed=true"/><span>{{nickname}}</span><svg class="profile-menu-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button><template #overlay><Menu class="profile-account-menu" @click="menuClick"><Menu.Item key="identity" disabled>{{nickname}} · {{auth.status?.user?.role==='ADMIN'?'管理端':'用户端'}}</Menu.Item><Menu.Divider/><Menu.Item key="profile">个人信息</Menu.Item><Menu.Item key="logout" danger>退出登录</Menu.Item></Menu></template></Dropdown>
+ <Dropdown v-model:open="dropdownOpen" :trigger="['click']" placement="bottomRight"><button class="profile-account-trigger" type="button" :aria-label="'账户菜单：'+nickname" aria-haspopup="menu" :aria-expanded="dropdownOpen"><img :src="avatar" alt="" referrerpolicy="no-referrer" @error="avatarFailed=true"/><span>{{nickname}}</span><svg class="profile-menu-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button><template #overlay><Menu class="profile-account-menu" @click="menuClick"><Menu.Item key="identity" disabled>{{nickname}} · {{auth.status?.user?.role==='ADMIN'?'管理端':'用户端'}}</Menu.Item><Menu.Divider/><Menu.Item key="profile">{{auth.status?.user?.role==='ADMIN'?'个人信息':'个人中心'}}</Menu.Item><Menu.Item key="logout" danger>退出登录</Menu.Item></Menu></template></Dropdown>
  <ProfileSettings v-if="open&&profile" :profile="profile" :prompt="prompt" @close="close" @saved="saved"/>
  <Modal v-else-if="open" :open="true" title="个人信息设置" :footer="null" @cancel="close"><p>{{loading?'正在读取个人信息…':'个人信息读取失败，请重新读取'}}</p><Button :loading="loading" @click="load">重新读取</Button></Modal>
 </template>

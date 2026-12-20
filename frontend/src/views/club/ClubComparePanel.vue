@@ -156,7 +156,7 @@ onBeforeUnmount(()=>{observer?.disconnect();chart?.dispose();});
 <style scoped>
 .toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px}
 .member-select{min-width:320px;max-width:480px;flex:1}
-.studio-button.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+.studio-button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent,#fff)}
 .hint{color:var(--muted);font-size:12px;margin:0 0 16px}
 .single-pickers{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:16px}
 .single-pickers label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--muted)}

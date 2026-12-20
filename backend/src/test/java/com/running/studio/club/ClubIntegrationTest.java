@@ -32,10 +32,10 @@ import org.springframework.test.web.servlet.MockMvc;
 class ClubIntegrationTest {
     static final Path DIRECTORY=TestDatabase.directory();
     @DynamicPropertySource static void properties(DynamicPropertyRegistry values){values.add("studio.data-directory",()->DIRECTORY.toString().replace('\\','/'));values.add("spring.datasource.password",()->"isolated-club-tests");}
-    @Autowired JdbcTemplate jdbc;@Autowired ObjectMapper json;@Autowired ClubService club;@Autowired ClubManagementService clubs;@Autowired ClubMemberService members;@Autowired ClubActivityService clubActivities;@Autowired ClubStatsService stats;@Autowired LocalAccountService accounts;@Autowired MockMvc mvc;@Autowired PasswordEncoder passwords;
+    @Autowired JdbcTemplate jdbc;@Autowired ObjectMapper json;@Autowired ClubService club;@Autowired ClubManagementService clubs;@Autowired ClubMemberService members;@Autowired ClubActivityService clubActivities;@Autowired ClubStatsService stats;@Autowired RunnerFriendService friends;@Autowired LocalAccountService accounts;@Autowired MockMvc mvc;@Autowired PasswordEncoder passwords;
 
     @BeforeEach void clean(){
-        for(String table:List.of("running_club_operation_log","running_club_invitation","running_club_application","running_club_member","running_club","running_activity_visibility","running_activity_route","running_data_sharing","running_activity","user_profile"))
+        for(String table:List.of("running_runner_friend","running_club_operation_log","running_club_invitation","running_club_application","running_club_member","running_club","running_activity_visibility","running_activity_route","running_data_sharing","running_activity","user_profile"))
             jdbc.update("DELETE FROM "+table);
         jdbc.update("INSERT INTO sys_user(id,username,nickname) SELECT 2,'club-other','晨跑者' WHERE NOT EXISTS(SELECT 1 FROM sys_user WHERE id=2)");
         jdbc.update("UPDATE sys_user SET nickname='跑虫',password_hash=?,enabled=TRUE,role='USER',permissions_custom=FALSE WHERE id=1",passwords.encode("club-password"));
@@ -99,6 +99,42 @@ class ClubIntegrationTest {
     void insertActivity(long id,long user,String provider,String sport,Instant start,double distanceM){
         jdbc.update("INSERT INTO running_activity(id,user_id,provider_code,external_activity_id,sport_type,activity_name,start_time,distance_m,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
                 id,user,provider,"club-test-"+id,sport,"测试运动",java.sql.Timestamp.from(start),distanceM);
+    }
+
+    @Test void runnerFriendRequestAcceptRejectRemoveAndHomepage(){
+        club.ensureRunnerCode(1L);club.ensureRunnerCode(2L);club.ensureRunnerCode(3L);
+        insertActivity(201,2,"OUTDOOR_RUN",Instant.now().minusSeconds(86400),12000);
+        // 申请 -> 对方收到 -> 重复申请拦截 -> 接受 -> 双方列表可见
+        assertEquals("PENDING",friends.request(1L,2L).status());
+        assertEquals(1,friends.incomingCount(2L));
+        assertEquals("PENDING_IN",friends.incoming(2L).get(0).relation());
+        assertEquals("PENDING_OUT",friends.search(1L,"晨跑").get(0).relation());
+        assertThrows(Exception.class,()->friends.request(1L,2L));
+        long requestId=Long.parseLong(friends.incoming(2L).get(0).requestId());
+        assertEquals("ACCEPTED",friends.respond(2L,requestId,true).status());
+        assertEquals(1,friends.list(1L,"",1,10).total());
+        assertEquals(1,friends.list(2L,"跑虫",1,10).total());
+        assertEquals(0,friends.list(1L,"不存在",1,10).total());
+        assertEquals("FRIEND",friends.search(1L,"晨跑").get(0).relation());
+        // 主页遵循共享：默认共享可见跑量与最近记录，关闭后不可见
+        var home=friends.homepage(1L,2L);
+        assertTrue(home.shared());assertEquals(1,home.runCount());assertEquals(1,home.recent().size());
+        club.updateSharing(2L,new ClubService.Sharing(false,true,false,false,false,true));
+        var hidden=friends.homepage(1L,2L);
+        assertFalse(hidden.shared());assertNull(hidden.totalDistanceM());assertTrue(hidden.recent().isEmpty());
+        club.updateSharing(2L,new ClubService.Sharing(true,true,false,false,false,true));
+        // 删除后可重新申请；拒绝后也可重新申请；撤回生效
+        assertEquals("NONE",friends.remove(1L,2L).status());
+        assertEquals(0,friends.list(1L,"",1,10).total());
+        friends.request(1L,2L);
+        long again=Long.parseLong(friends.incoming(2L).get(0).requestId());
+        assertEquals("REJECTED",friends.respond(2L,again,false).status());
+        assertEquals("PENDING",friends.request(2L,1L).status());
+        assertEquals("NONE",friends.cancel(2L,1L).status());
+        // 互申请直接成为跑友；不能加自己
+        friends.request(1L,3L);
+        assertEquals("ACCEPTED",friends.request(3L,1L).status());
+        assertThrows(Exception.class,()->friends.request(1L,1L));
     }
 
     @Test void sharingDefaultsHideGpsAndUpdatePersists(){

@@ -5,6 +5,7 @@ import com.running.studio.security.CurrentUser;
 import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -23,8 +24,9 @@ public class ClubController {
     private final ClubMemberService members;
     private final ClubActivityService activities;
     private final ClubStatsService stats;
+    private final RunnerFriendService friends;
 
-    public ClubController(ClubService club, ClubManagementService clubs, ClubMemberService members, ClubActivityService activities, ClubStatsService stats) { this.club = club; this.clubs = clubs; this.members = members; this.activities = activities; this.stats = stats; }
+    public ClubController(ClubService club, ClubManagementService clubs, ClubMemberService members, ClubActivityService activities, ClubStatsService stats, RunnerFriendService friends) { this.club = club; this.clubs = clubs; this.members = members; this.activities = activities; this.stats = stats; this.friends = friends; }
 
     @GetMapping("/me")
     public ApiResponse<ClubService.Me> me(Authentication auth) {
@@ -205,6 +207,59 @@ public class ClubController {
     @GetMapping("/sharing")
     public ApiResponse<ClubService.Sharing> sharing(Authentication auth) {
         return ApiResponse.success(club.sharing(CurrentUser.id(auth)));
+    }
+
+    @GetMapping("/friends")
+    public ApiResponse<RunnerFriendService.FriendPage> friendList(Authentication auth,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int pageSize) {
+        return ApiResponse.success(friends.list(CurrentUser.id(auth), keyword, page, pageSize));
+    }
+
+    @GetMapping("/friends/search")
+    public ApiResponse<List<RunnerFriendService.Friend>> friendSearch(Authentication auth, @RequestParam String keyword) {
+        return ApiResponse.success(friends.search(CurrentUser.id(auth), keyword));
+    }
+
+    @GetMapping("/friends/requests/incoming")
+    public ApiResponse<List<RunnerFriendService.Friend>> friendIncoming(Authentication auth) {
+        return ApiResponse.success(friends.incoming(CurrentUser.id(auth)));
+    }
+
+    @GetMapping("/friends/requests/incoming/count")
+    public ApiResponse<Long> friendIncomingCount(Authentication auth) {
+        return ApiResponse.success(friends.incomingCount(CurrentUser.id(auth)));
+    }
+
+    @PostMapping("/friends/{userId}/request")
+    public ApiResponse<RunnerFriendService.FriendResult> friendRequest(Authentication auth, @PathVariable long userId) {
+        return ApiResponse.success(friends.request(CurrentUser.id(auth), userId));
+    }
+
+    @PostMapping("/friends/requests/{id}/accept")
+    public ApiResponse<RunnerFriendService.FriendResult> friendAccept(Authentication auth, @PathVariable long id) {
+        return ApiResponse.success(friends.respond(CurrentUser.id(auth), id, true));
+    }
+
+    @PostMapping("/friends/requests/{id}/reject")
+    public ApiResponse<RunnerFriendService.FriendResult> friendReject(Authentication auth, @PathVariable long id) {
+        return ApiResponse.success(friends.respond(CurrentUser.id(auth), id, false));
+    }
+
+    @DeleteMapping("/friends/{userId}/request")
+    public ApiResponse<RunnerFriendService.FriendResult> friendCancel(Authentication auth, @PathVariable long userId) {
+        return ApiResponse.success(friends.cancel(CurrentUser.id(auth), userId));
+    }
+
+    @DeleteMapping("/friends/{userId}")
+    public ApiResponse<RunnerFriendService.FriendResult> friendRemove(Authentication auth, @PathVariable long userId) {
+        return ApiResponse.success(friends.remove(CurrentUser.id(auth), userId));
+    }
+
+    @GetMapping("/friends/{userId}/homepage")
+    public ApiResponse<RunnerFriendService.Homepage> friendHomepage(Authentication auth, @PathVariable long userId) {
+        return ApiResponse.success(friends.homepage(CurrentUser.id(auth), userId));
     }
 
     @PutMapping("/sharing")

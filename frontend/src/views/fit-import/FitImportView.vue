@@ -287,7 +287,7 @@ onMounted(loadRecords);
 .fit-preview,.fit-records{padding:16px 20px}
 .fit-stats b{font-size:15px;color:var(--text)}
 .fit-stats b.ok{color:#16a34a}.fit-stats b.dup{color:#d97706}.fit-stats b.bad{color:#dc2626}
-.fit-pick,.fit-confirm,.fit-url-btn{border:1px solid var(--blue);background:var(--blue);color:#fff;font-weight:600;border-radius:8px;box-shadow:0 2px 8px color-mix(in srgb,var(--blue) 25%,transparent)}
+.fit-pick,.fit-confirm,.fit-url-btn{border:1px solid var(--accent);background:var(--accent);color:var(--on-accent,#fff);font-weight:600;border-radius:8px;box-shadow:0 2px 8px color-mix(in srgb,var(--blue) 25%,transparent)}
 .fit-pick:hover,.fit-confirm:hover,.fit-url-btn:hover{background:color-mix(in srgb,var(--blue) 88%,#000);border-color:color-mix(in srgb,var(--blue) 88%,#000);color:#fff}
 .fit-pick:disabled,.fit-confirm:disabled,.fit-url-btn:disabled{background:var(--soft);border-color:var(--border);color:var(--muted);box-shadow:none}
 .fit-loading{display:flex;align-items:center;gap:16px;padding:22px 20px;margin-bottom:12px}

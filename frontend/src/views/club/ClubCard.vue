@@ -50,5 +50,5 @@ function open(){void router.push('/club/'+props.club.id);}
 .club-stats span{display:block;font-size:11px;color:var(--muted);margin-bottom:3px}.club-stats strong{font-size:17px;color:var(--blue-text)}.club-stats small{font-size:11px;color:var(--muted);font-weight:500}
 .club-foot{display:flex;align-items:center;gap:12px}.owner{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}.owner svg{width:15px;height:15px}
 .joined-at{font-size:12px;color:var(--muted)}.club-foot .studio-button{margin-left:auto}
-.studio-button.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+.studio-button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent,#fff)}
 </style>

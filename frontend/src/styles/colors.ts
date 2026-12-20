@@ -46,3 +46,8 @@ export function contrastingColor(color: string, background: string, minimum = 4.
   }
   return target;
 }
+
+/** 主按钮文字色：饱和主题色（蓝/绿等）统一白字更专业；只有极浅色（黄/粉彩）才用深字保证可读。 */
+export function onAccent(background: string): string {
+  return luminance(background) > .45 ? '#1f2937' : '#ffffff';
+}
