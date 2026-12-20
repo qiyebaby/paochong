@@ -464,13 +464,17 @@ public class AiUserService {
         int pace = basePace + (int) Math.round(random.nextGaussian() * 13)
                 + (int) Math.round((distKm - typical) * 4);
         if ("恢复跑".equals(kindName)) pace += 28 + random.nextInt(25);
+        else if (distKm >= 9 && weekend && random.nextInt(100) < 4) { pace -= 24 + random.nextInt(26); kindName = "比赛跑"; }
+        else if (distKm >= 5 && distKm <= 15 && !"BEGINNER".equals(cfg.level()) && random.nextInt(100) < 8) {
+            pace -= 6 + random.nextInt(14); kindName = "间歇跑";
+        }
         else if (random.nextInt(100) < 10) { pace -= 18 + random.nextInt(22); kindName = "节奏跑"; }
         pace = Math.max(195, Math.min(660, pace));
         LocalDateTime localStart = startTime(userId, cfg, date, weekend);
         Instant start = localStart.atZone(ZONE).toInstant();
         // 先生成逐公里分段与逐采样生理曲线，再由采样反推平均/最大心率、步频、爬升等汇总，
         // 保证列表、详情、分圈、采样四处数值互相一致，而不是各算各的。
-        Physiology phys = physiology(userId, cfg, venue, distKm, pace, kindName);
+        Physiology phys = physiology(userId, cfg, venue, distKm, pace, kindName, date, localStart);
         int duration = phys.durationS();
         int avgHr = phys.avgHr(), maxHr = phys.maxHr(), cadence = phys.avgCadence();
         double ascent = phys.ascentM();
@@ -502,130 +506,102 @@ public class AiUserService {
     record Physiology(int durationS, int avgHr, int maxHr, int avgCadence, double ascentM, double descentM,
                       double avgStrideM, double avgPowerW, double avgStanceMs, double avgVerticalCm,
                       List<double[]> splits, List<double[]> points) {}
-    // splits 每项 {距离米, 配速秒/公里}；points 每项 {累计距离米, 累计秒, 瞬时配速, 心率, 步频, 海拔, 功率, 触地毫秒}
+    // splits 每项 {距离米, 配速秒/公里, 平均心率, 最大心率}；points 每项 {累计距离米, 累计秒, 瞬时配速, 心率, 步频, 海拔, 功率, 触地毫秒}
 
     /**
-     * 真实跑者曲线模型：
-     * - 分圈配速：自相关随机游走（相邻公里相关、不是独立抖动），波动幅度按水平
-     *   （新手 ±20 秒级、进阶 ±7 秒级）；首公里热身偏慢、长距离后程掉速、
-     *   末段偶尔冲刺或崩掉，偶尔一公里明显快/慢（补水、拍照、跟跑）。
-     * - 心率：按训练类型定目标区间（占最大心率比例，新手同配速心率更高），
-     *   开跑从低位指数爬升、随瞬时配速与坡度起伏、长距离后程心率漂移，
-     *   不再出现 6 分配速平均心率 112 的离谱值。
-     * - 步频随速度与水平变化，步幅 = 速度/步频严格自洽；触地时间随速度缩短、
-     *   疲劳变长；功率由体重×速度推导；海拔为平滑起伏，爬升由海拔差累计。
+     * 生理曲线：配速与心率由 {@link AiHeartRateModel} 生成（五级画像、六种训练类型、
+     * 心率储备法、一阶滞后、漂移/环境/连续噪声、先采样后分圈、种子可复现）；
+     * 本方法只补步频/触地/功率/海拔等跑姿量，汇总全部由采样反推。
+     * 现有四档配置映射为五级画像：普通按个人配速/距离习惯分初级/中级，
+     * 长距离按配速分进阶/高级，不改数据库结构与管理端选项。
      */
-    private Physiology physiology(long userId, Config cfg, Venue venue, double distKm, int targetPace, String kindName) {
+    private Physiology physiology(long userId, Config cfg, Venue venue, double distKm, int targetPace,
+                                  String kindName, LocalDate date, LocalDateTime localStart) {
         String level = cfg.level();
-        double sigma = switch (level) { case "BEGINNER" -> 19; case "ADVANCED" -> 7.5; case "LONG" -> 10; default -> 13; };
-        double warmup = switch (level) { case "BEGINNER" -> 20; case "ADVANCED" -> 8; default -> 13; };
-        // ---- 逐公里分段 ----
-        List<Double> segDist = new ArrayList<>();
-        double remain = distKm;
-        while (remain > 1.001) { segDist.add(1.0); remain -= 1; }
-        if (remain > 0.03) segDist.add(remain); else if (!segDist.isEmpty()) segDist.set(segDist.size() - 1, segDist.get(segDist.size() - 1) + remain);
-        int n = segDist.size();
-        double[] segPace = new double[n];
-        double noise = 0, rho = 0.55;
-        boolean kick = random.nextInt(100) < 42, fade = !kick && random.nextInt(100) < 30;
-        for (int k = 0; k < n; k++) {
-            double frac = n == 1 ? 0.5 : (double) k / (n - 1);
-            noise = rho * noise + random.nextGaussian() * sigma * Math.sqrt(1 - rho * rho);
-            double v = targetPace + noise;
-            v += warmup * Math.exp(-k * 1.1);                                   // 热身首公里偏慢，逐渐进入状态
-            if (distKm >= 8 && frac > 0.55)                                     // 长距离后程掉速，新手掉得更多
-                v += (frac - 0.55) * (level.equals("BEGINNER") ? 46 : level.equals("ADVANCED") ? 16 : 28)
-                        * Math.min(1.6, distKm / 14.0);
-            if (k == n - 1 && distKm >= 3) v += kick ? -(6 + random.nextInt(16)) : fade ? 8 + random.nextInt(20) : 0;
-            if (k > 0 && k < n - 1) {                                           // 偶尔一公里明显异常
-                int roll = random.nextInt(100);
-                if (roll < 6) v -= 14 + random.nextInt(20);                     // 跟上快集团/下坡顺风
-                else if (roll < 12) v += 16 + random.nextInt(28);               // 补水、系鞋带、等红灯
-            }
-            segPace[k] = Math.max(185, Math.min(720, v));
-        }
-        // 平移使加权平均配速 = 目标配速（保留波动形状，总时长与距离自洽）
-        double wAvg = 0; for (int k = 0; k < n; k++) wAvg += segPace[k] * segDist.get(k);
-        double shift = targetPace - wAvg / distKm;
-        List<double[]> splits = new ArrayList<>();
-        for (int k = 0; k < n; k++) splits.add(new double[]{segDist.get(k) * 1000, segPace[k] + shift});
-        // ---- 心率目标：训练类型定区间，新手同强度心率更高，年龄越大最大心率越低 ----
+        AiHeartRateModel.Level profileLevel = switch (level) {
+            case "BEGINNER" -> AiHeartRateModel.Level.NOVICE;
+            case "ADVANCED" -> AiHeartRateModel.Level.ADVANCED;
+            case "LONG" -> cfg.paceMinS() <= 330 ? AiHeartRateModel.Level.ELITE : AiHeartRateModel.Level.ADVANCED;
+            default -> (cfg.paceMaxS() <= 420 || cfg.distMaxKm().doubleValue() >= 12)
+                    ? AiHeartRateModel.Level.INTERMEDIATE : AiHeartRateModel.Level.ELEMENTARY;
+        };
+        AiHeartRateModel.Training training = switch (kindName) {
+            case "恢复跑" -> AiHeartRateModel.Training.RECOVERY;
+            case "节奏跑" -> AiHeartRateModel.Training.TEMPO;
+            case "间歇跑" -> AiHeartRateModel.Training.INTERVAL;
+            case "长距离" -> AiHeartRateModel.Training.LONG;
+            case "比赛跑" -> AiHeartRateModel.Training.RACE;
+            default -> AiHeartRateModel.Training.EASY;
+        };
         int age = switch (cfg.ageRange()) { case "18-20" -> 19; case "30-40" -> 35; case "40-50" -> 45; case "50+" -> 55; default -> 26; };
         int hrMax = 220 - age + (habit(userId, 79) % 11) - 5;
-        double zone = switch (kindName) {
-            case "恢复跑" -> 0.70 + random.nextDouble() * 0.04;
-            case "节奏跑" -> 0.855 + random.nextDouble() * 0.045;
-            case "长距离" -> 0.76 + random.nextDouble() * 0.05;
-            default -> 0.755 + random.nextDouble() * 0.05;
-        } + (level.equals("BEGINNER") ? 0.028 : level.equals("ADVANCED") ? -0.018 : 0)
-          + (habit(userId, 83) % 21 - 10) / 1000.0;                             // 个体心率差异
-        double hrTarget = hrMax * zone;
-        double resting = 52 + habit(userId, 89) % 16;
-        double driftTotal = distKm >= 8 ? Math.min(11, (distKm - 6) * 0.55) * (0.7 + random.nextDouble() * 0.6) : distKm * 0.25;
-        // ---- 海拔：平滑起伏，跑道几乎平、公园有坡，环线回到起点附近 ----
+        int resting = 52 + habit(userId, 89) % 16
+                - switch (profileLevel) { case ADVANCED -> 4; case ELITE -> 7; case NOVICE -> -3; default -> 0; };
+        int threshold = (int) Math.round(resting + (0.82 + profileLevel.ordinal() * 0.015) * (hrMax - resting));
+        // 环境随季节/城市/日期变化：夏季更热更湿，补水充足程度因人因次而异
+        double seasonTemp = switch (date.getMonthValue()) {
+            case 12, 1, 2 -> 6; case 3, 4, 11 -> 15; case 5, 10 -> 22; case 6, 9 -> 27; default -> 31;
+        };
+        double temp = seasonTemp + (habit(userId, 131) % 70) / 10.0 - 3.5
+                + ("哈尔滨".equals(cfg.city()) || "沈阳".equals(cfg.city()) ? -6 : "广州".equals(cfg.city()) || "深圳".equals(cfg.city()) ? 3 : 0);
+        double humidity = 45 + habit(userId, 137) % 45;
+        double hydration = 0.45 + (habit(userId, 139) % 55) / 100.0;
+        long seed = userId * 1_000_003L ^ date.toEpochDay() * 97_409L
+                ^ (long) localStart.getHour() * 3600 + localStart.getMinute() * 60L
+                ^ Double.doubleToLongBits(distKm) ^ (long) targetPace << 17 ^ training.ordinal() << 29;
+        AiHeartRateModel.Result model = AiHeartRateModel.generate(new AiHeartRateModel.Input(
+                new AiHeartRateModel.Profile(profileLevel, hrMax, resting, threshold, age),
+                training, distKm, targetPace,
+                new AiHeartRateModel.Environment(temp, humidity, hydration), seed));
+        // 分圈直接取模型按累计距离边界从采样算出的结果（含平均/最大心率）
+        List<double[]> splits = new ArrayList<>();
+        for (AiHeartRateModel.Lap lap : model.laps())
+            splits.add(new double[]{lap.distanceM(), lap.paceS(), lap.avgHeartRate(), lap.maxHeartRate()});
+        // ---- 海拔与跑姿：在模型采样点上补齐 ----
         double baseAlt = 8 + habit(userId, 97) % 90;
         double amp = switch (venue.type()) { case "TRACK" -> 0.5; case "GREENWAY" -> 1.3; default -> 2.4 + habit(userId, 101) % 4 * 0.6; };
         double wave1 = 0.9 + habit(userId, 103) % 40 / 20.0, wave2 = 2.3 + habit(userId, 107) % 50 / 16.0;
         double ph1 = habit(userId, 109) % 628 / 100.0, ph2 = habit(userId, 113) % 628 / 100.0;
-        // ---- 50 米采样积分 ----
         double massKg = 54 + habit(userId, 67) % 30 + (habit(userId, 71) % 10) / 10.0;
-        double cadBase = switch (level) { case "BEGINNER" -> 170; case "ADVANCED" -> 180; case "LONG" -> 176; default -> 175; }
-                + (habit(userId, 127) % 9) - 4;
+        double cadBase = switch (profileLevel) {
+            case NOVICE -> 170; case ELEMENTARY -> 173; case INTERMEDIATE -> 176; case ADVANCED -> 180; case ELITE -> 183;
+        } + (habit(userId, 127) % 9) - 4;
+        Random poseRnd = new Random(seed ^ 0x5DEECE66DL);
         List<double[]> points = new ArrayList<>();
-        double totalM = distKm * 1000, stepM = 50;
-        double time = 0, hr = resting + 38 + random.nextInt(10), hrNoise = 0, cadNoise = 0, prevAlt = altAt(0, distKm, baseAlt, amp, wave1, wave2, ph1, ph2);
-        double ascent = 0, descent = 0;
-        int seg = 0; double segEnd = splits.get(0)[0];
-        for (double d = 0; ; d += stepM) {
-            double cur = Math.min(d, totalM);
-            while (seg < n - 1 && cur >= segEnd) { seg++; segEnd += splits.get(seg)[0]; }
-            double frac = totalM == 0 ? 1 : cur / totalM;
+        double totalM = distKm * 1000, ascent = 0, descent = 0, cadNoise = 0;
+        double prevAlt = altAt(0, distKm, baseAlt, amp, wave1, wave2, ph1, ph2), prevDist = 0;
+        for (AiHeartRateModel.Sample smp : model.samples()) {
+            double frac = totalM == 0 ? 1 : smp.distanceM() / totalM;
             double alt = altAt(frac, distKm, baseAlt, amp, wave1, wave2, ph1, ph2);
-            double grad = cur == 0 ? 0 : (alt - prevAlt) / stepM;              // 坡度（小数）
-            if (cur > 0) { if (alt > prevAlt) ascent += alt - prevAlt; else descent += prevAlt - alt; }
-            // 瞬时配速 = 分段配速 + 段内平滑起伏 + 坡度影响（上坡慢、下坡快）
-            double instPace = splits.get(seg)[1]
-                    + Math.sin(cur / 260.0 + ph1) * sigma * 0.32
-                    + Math.sin(cur / 83.0 + ph2) * sigma * 0.16
-                    + grad * 900;
-            instPace = Math.max(175, Math.min(780, instPace));
-            double speed = 1000.0 / instPace;                                   // 米/秒
-            // 心率：一阶滞后追随目标（配速越快/坡越陡目标越高）+ 后程漂移 + 平滑噪声
-            double hrGoal = hrTarget + (targetPace - instPace) * 0.20 + grad * 260 + driftTotal * Math.pow(frac, 1.6);
-            double dt = cur == 0 ? 0 : stepM / 1000.0 * instPace;
-            if (cur > 0) {
-                hr += (hrGoal - hr) * (1 - Math.exp(-dt / 75.0));               // 约 75 秒时间常数爬升
-                hrNoise = 0.7 * hrNoise + random.nextGaussian() * 1.1;
-                time += dt;
-            }
-            double hrOut = Math.max(resting + 25, Math.min(hrMax - 2, hr + hrNoise));
-            cadNoise = 0.65 * cadNoise + random.nextGaussian() * 1.6;
-            double cadence = cadBase + (speed - 2.9) * 4.5 - frac * (level.equals("BEGINNER") ? 4 : 2) + cadNoise;
-            cadence = Math.max(152, Math.min(198, cadence));
-            double stance = 302 - speed * 24 + (level.equals("BEGINNER") ? 16 : level.equals("ADVANCED") ? -12 : 0)
-                    + frac * 9 + random.nextGaussian() * 4;
-            stance = Math.max(185, Math.min(340, stance));
-            double power = massKg * speed * (1.04 + grad * 6) * (level.equals("ADVANCED") ? 0.97 : 1.0)
-                    + random.nextGaussian() * 4;
-            points.add(new double[]{cur, time, instPace, hrOut, cadence, alt, Math.max(60, power), stance});
-            prevAlt = alt;
-            if (cur >= totalM) break;
+            double segM = Math.max(1, smp.distanceM() - prevDist);
+            double grad = smp.distanceM() == 0 ? 0 : (alt - prevAlt) / segM;
+            if (smp.distanceM() > 0) { if (alt > prevAlt) ascent += alt - prevAlt; else descent += prevAlt - alt; }
+            double speed = 1000.0 / smp.paceS();
+            cadNoise = 0.65 * cadNoise + poseRnd.nextGaussian() * 1.6;
+            double cadence = Math.max(152, Math.min(198,
+                    cadBase + (speed - 2.9) * 4.5 - frac * (profileLevel == AiHeartRateModel.Level.NOVICE ? 4 : 2) + cadNoise));
+            double stance = Math.max(185, Math.min(340, 302 - speed * 24
+                    + switch (profileLevel) { case NOVICE -> 16; case ADVANCED -> -12; case ELITE -> -18; default -> 0; }
+                    + frac * 9 + poseRnd.nextGaussian() * 4));
+            double power = Math.max(60, massKg * speed * (1.04 + grad * 6)
+                    * (profileLevel.ordinal() >= 3 ? 0.97 : 1.0) + poseRnd.nextGaussian() * 4);
+            points.add(new double[]{smp.distanceM(), smp.timeS(), smp.paceS(), smp.heartRate(),
+                    cadence, alt, power, stance});
+            prevAlt = alt; prevDist = smp.distanceM();
         }
-        // ---- 汇总全部由采样时间加权反推 ----
-        double wTime = 0, hrSum = 0, cadSum = 0, powSum = 0, stanceSum = 0; int maxHr = 0;
+        double wTime = 0, cadSum = 0, powSum = 0, stanceSum = 0;
         for (int i = 1; i < points.size(); i++) {
             double dt = points.get(i)[1] - points.get(i - 1)[1];
-            double[] pt = points.get(i);
-            wTime += dt; hrSum += pt[3] * dt; cadSum += pt[4] * dt; powSum += pt[6] * dt; stanceSum += pt[7] * dt;
-            maxHr = Math.max(maxHr, (int) Math.round(pt[3]));
+            wTime += dt; cadSum += points.get(i)[4] * dt;
+            powSum += points.get(i)[6] * dt; stanceSum += points.get(i)[7] * dt;
         }
-        int avgHr = (int) Math.round(hrSum / wTime);
+        int avgHr = (int) Math.round(model.avgHeartRate());
         int avgCad = (int) Math.round(cadSum / wTime);
-        double avgSpeedMMin = totalM / (time / 60.0);
-        double avgStride = avgSpeedMMin / avgCad;                               // 步幅与配速/步频严格自洽
+        double avgStride = (totalM / (model.durationS() / 60.0)) / avgCad;
         double avgVertical = Math.max(5.5, Math.min(12.5, 11.2 - (1000.0 / targetPace - 2.2) * 1.5
-                + (level.equals("BEGINNER") ? 0.9 : level.equals("ADVANCED") ? -0.8 : 0)));
-        return new Physiology((int) Math.round(time), avgHr, Math.max(maxHr, avgHr + 3), avgCad,
+                + switch (profileLevel) { case NOVICE -> 0.9; case ADVANCED -> -0.8; case ELITE -> -1.1; default -> 0; }));
+        return new Physiology((int) Math.round(model.durationS()), avgHr,
+                Math.max((int) Math.round(model.maxHeartRate()), avgHr + 3), avgCad,
                 Math.round(ascent * 10) / 10.0, Math.round(descent * 10) / 10.0,
                 Math.round(avgStride * 100) / 100.0, Math.round(powSum / wTime),
                 Math.round(stanceSum / wTime), Math.round(avgVertical * 10) / 10.0, splits, points);
@@ -714,7 +690,10 @@ public class AiUserService {
             }
             laps.add(new FitRouteParser.Lap(k + 1, start.plusSeconds(Math.round(lapStartT)),
                     start.plusSeconds(Math.round(lapStartT + lapSeconds)), lapDist, lapSeconds, 0,
-                    w > 0 ? (int) Math.round(hrS / w) : phys.avgHr(), Math.max(hrMaxLap, phys.avgHr()),
+                    phys.splits().get(k).length > 2 ? (int) Math.round(phys.splits().get(k)[2])
+                            : w > 0 ? (int) Math.round(hrS / w) : phys.avgHr(),
+                    phys.splits().get(k).length > 3 ? (int) Math.round(phys.splits().get(k)[3])
+                            : Math.max(hrMaxLap, phys.avgHr()),
                     w > 0 ? (int) Math.round(cadS / w) : phys.avgCadence(),
                     w > 0 ? Math.round(powS / w) : phys.avgPowerW(),
                     Math.round(asc * 10) / 10.0, Math.round(desc * 10) / 10.0));
