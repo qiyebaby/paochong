@@ -19,7 +19,17 @@ public class GlobalExceptionHandler {
     private static final Logger LOG = LoggerFactory.getLogger(GlobalExceptionHandler.class);
     @ExceptionHandler({MethodArgumentNotValidException.class, ConstraintViolationException.class, HandlerMethodValidationException.class, MethodArgumentTypeMismatchException.class, HttpMessageNotReadableException.class, IllegalArgumentException.class})
     public ResponseEntity<ApiResponse<Void>> validation(Exception exception) {
-        return ResponseEntity.badRequest().body(ApiResponse.error(400, "请求参数不合法，请检查取值范围"));
+        String message = "请求参数不合法，请检查取值范围";
+        if (exception instanceof MethodArgumentNotValidException invalid && invalid.getBindingResult().hasErrors()) {
+            var error = invalid.getBindingResult().getFieldErrors().stream().findFirst()
+                    .orElse(null);
+            if (error != null && error.getDefaultMessage() != null && !error.getDefaultMessage().isBlank())
+                message = error.getDefaultMessage();
+        } else if (exception instanceof IllegalArgumentException && exception.getMessage() != null
+                && !exception.getMessage().isBlank()) {
+            message = exception.getMessage();
+        }
+        return ResponseEntity.badRequest().body(ApiResponse.error(400, message));
     }
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<ApiResponse<Void>> domain(ApiException exception) { return ResponseEntity.status(exception.getStatus()).body(ApiResponse.error(exception.getStatus(), exception.getMessage())); }

@@ -123,15 +123,34 @@ const batchForm = reactive({
   count: 20, cityMode: 'RANDOM', city: '杭州', slotMode: 'RANDOM', autoEnable: true, historyMin: 5, historyMax: 25,
   weights: { BEGINNER: 3, NORMAL: 5, ADVANCED: 2, LONG: 1 } as Record<string, number>,
 });
+const clampInt = (value: unknown, min: number, max: number, fallback: number) => {
+  const n = Math.round(Number(value));
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+};
 async function submitBatch() {
   if (acting.value) return;
   acting.value = true;
   try {
-    const res = await aiUserApi.batch({
-      count: batchForm.count, cityMode: batchForm.cityMode, city: batchForm.city,
-      levelWeights: batchForm.weights, slotMode: batchForm.slotMode,
-      autoEnable: batchForm.autoEnable, historyMin: Math.min(batchForm.historyMin, batchForm.historyMax), historyMax: Math.max(batchForm.historyMin, batchForm.historyMax),
-    });
+    // 提交前统一钳制到后端取值范围，避免输入框清空/手输超限时整单被校验拒绝
+    const count = clampInt(batchForm.count, 1, 200, 20);
+    const lo = clampInt(batchForm.historyMin, 0, 200, 5);
+    const hi = clampInt(batchForm.historyMax, 0, 200, 25);
+    const historyMin = Math.min(lo, hi);
+    const historyMax = Math.max(lo, hi);
+    const weights = Object.fromEntries(Object.entries(batchForm.weights)
+      .map(([key, value]) => [key, clampInt(value, 0, 20, 0)]));
+    const base = {
+      count, cityMode: batchForm.cityMode, city: batchForm.city,
+      levelWeights: weights, slotMode: batchForm.slotMode, autoEnable: batchForm.autoEnable,
+    };
+    let res;
+    try {
+      res = await aiUserApi.batch({ ...base, historyMin, historyMax });
+    } catch {
+      // 本地后端未重启时仍是旧版接口，不认识 historyMin/historyMax 会报参数不合法；
+      // 降级用旧参数 historyCount（取范围中值）重试一次，重启后端后自动走范围随机。
+      res = await aiUserApi.batch({ ...base, historyCount: Math.round((historyMin + historyMax) / 2) });
+    }
     message.success(`已生成 ${res.created} 个 AI 用户`);
     batchOpen.value = false; page.value = 1; await load();
   } catch (cause) { message.error(errorMessage(cause)); } finally { acting.value = false; }

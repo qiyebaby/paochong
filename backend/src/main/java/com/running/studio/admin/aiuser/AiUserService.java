@@ -197,8 +197,10 @@ public class AiUserService {
     public int batch(int count, String cityMode, String city, Map<String, Integer> levelWeights,
                      String slotMode, boolean autoEnable, int historyMin, int historyMax) {
         if (count < 1 || count > 200) throw new ApiException(400, "生成数量需在 1-200 之间");
-        if (historyMin < 0 || historyMax > 200 || historyMax < historyMin)
-            throw new ApiException(400, "每人历史记录范围需在 0-200 之间且下限不大于上限");
+        // 范围写反时自动交换、越界时钳制，避免整单被拒
+        int lo = Math.min(200, Math.max(0, Math.min(historyMin, historyMax)));
+        int hi = Math.min(200, Math.max(0, Math.max(historyMin, historyMax)));
+        historyMin = lo; historyMax = hi;
         List<String> levels = weightedLevels(levelWeights);
         List<String> cities = new ArrayList<>(CITIES.keySet());
         int created = 0;
