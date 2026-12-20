@@ -156,7 +156,7 @@ public class ClubMemberService {
                   AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
                   AND (m.user_id=? OR (COALESCE(s.share_activity,TRUE)=TRUE
                     AND NOT EXISTS(SELECT 1 FROM running_activity_visibility vis WHERE vis.activity_id=a.id AND vis.hidden=TRUE)
-                    AND (COALESCE(s.share_history,TRUE)=TRUE OR a.start_time>=m.joined_at)))
+                    AND (COALESCE(s.share_history_days,30)=0 OR a.start_time>=DATEADD('DAY',-COALESCE(s.share_history_days,30),CURRENT_TIMESTAMP))))
                 WHERE m.club_id=? AND m.status='ACTIVE'
                   AND (?='' OR u.nickname LIKE ? ESCAPE '\\' OR UPPER(COALESCE(p.runner_code,''))=UPPER(?))
                 GROUP BY m.user_id,u.nickname,p.avatar,p.runner_code,m.role,m.joined_at

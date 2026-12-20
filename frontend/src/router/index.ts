@@ -18,6 +18,7 @@ export const router = createRouter({
     { path: '/club/ranking', component: ()=>import('../views/club/ClubRankingView.vue'), meta: { title: '跑团排行榜',requiresAuth:true } },
     { path: '/club/mine', component: ()=>import('../views/club/MyClubCenterView.vue'), meta: { title: '我的跑团',requiresAuth:true } },
     { path: '/profile', component: ()=>import('../views/profile/PersonalCenterView.vue'), meta: { title: '个人中心',requiresAuth:true } },
+    { path: '/profile/friend/:id', component: ()=>import('../views/profile/FriendHomeView.vue'), props:true, meta: { title: '跑友主页',requiresAuth:true } },
     { path: '/club/notifications', redirect: {path:'/profile',query:{tab:'notifications'}} },
     { path: '/club/my-runner', redirect: {path:'/profile',query:{tab:'friends'}} },
     { path: '/club/:id', component: ()=>import('../views/club/ClubDetailView.vue'), props:true, meta: { title: '跑团详情',requiresAuth:true } },

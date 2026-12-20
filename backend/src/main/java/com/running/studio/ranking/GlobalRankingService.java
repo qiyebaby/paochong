@@ -220,7 +220,7 @@ public class GlobalRankingService {
                   COALESCE(s.share_detail,FALSE) AS share_detail,
                   COALESCE(s.share_heart_rate,FALSE) AS share_hr,
                   COALESCE(s.share_running_dynamics,FALSE) AS share_dyn,
-                  COALESCE(s.share_gps,FALSE) AS share_gps
+                  COALESCE(s.share_gps,FALSE) AS share_gps,COALESCE(s.share_history_days,30) AS share_history_days
                 FROM sys_user u
                 LEFT JOIN user_profile p ON p.user_id=u.id
                 LEFT JOIN running_data_sharing s ON s.user_id=u.id
@@ -241,6 +241,9 @@ public class GlobalRankingService {
         List<ProfileActivity> activities = List.of();
         if (share) {
             Instant since = Instant.now().minusSeconds(30L * 24 * 3600);
+            int historyDays = ((Number) r.get("share_history_days")).intValue();
+            Timestamp historyCutoff = !self && historyDays > 0
+                    ? Timestamp.from(Instant.now().minusSeconds(historyDays * 24L * 3600)) : Timestamp.from(Instant.EPOCH);
             var sums = jdbc.queryForList("""
                     SELECT COALESCE(SUM(CASE WHEN a.start_time>=? THEN a.distance_m END),0) AS last30,
                            COALESCE(SUM(a.distance_m),0) AS total,COUNT(*) AS cnt
@@ -248,8 +251,8 @@ public class GlobalRankingService {
                     LEFT JOIN running_activity_visibility v ON v.activity_id=a.id
                     WHERE a.user_id=? AND a.deleted=FALSE
                       AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
-                      AND (? OR COALESCE(v.hidden,FALSE)=FALSE)
-                    """, Timestamp.from(since), target, self);
+                      AND (? OR COALESCE(v.hidden,FALSE)=FALSE) AND a.start_time>=?
+                    """, Timestamp.from(since), target, self, historyCutoff);
             last30 = (BigDecimal) sums.get(0).get("last30");
             total = (BigDecimal) sums.get(0).get("total");
             count = ((Number) sums.get(0).get("cnt")).longValue();
@@ -262,7 +265,7 @@ public class GlobalRankingService {
                     LEFT JOIN running_activity_visibility v ON v.activity_id=a.id
                     WHERE a.user_id=? AND a.deleted=FALSE
                       AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
-                      AND (? OR COALESCE(v.hidden,FALSE)=FALSE)
+                      AND (? OR COALESCE(v.hidden,FALSE)=FALSE) AND a.start_time>=?
                     ORDER BY a.start_time DESC,a.id DESC LIMIT 20
                     """, (row, i) -> new ProfileActivity(String.valueOf(row.getLong("id")),
                             row.getString("activity_name"), row.getString("sport_type"),
@@ -270,7 +273,7 @@ public class GlobalRankingService {
                             (Integer) row.getObject("duration_s"),
                             hr ? (Integer) row.getObject("average_heart_rate") : null,
                             dyn ? (Integer) row.getObject("average_cadence") : null,
-                            row.getBoolean("hidden"), detail), target, self);
+                            row.getBoolean("hidden"), detail), target, self, historyCutoff);
         }
         return new RunnerProfile(String.valueOf(target), (String) r.get("nickname"), (String) r.get("avatar"),
                 (String) r.get("runner_code"), (String) r.get("signature"), self,
@@ -296,6 +299,10 @@ public class GlobalRankingService {
         var r = rows.get(0);
         if (!self && Boolean.TRUE.equals(r.get("hidden")))
             throw new ApiException(403, "该跑友未共享这条运动记录");
+        int historyDays = ((Number) profile.get("share_history_days")).intValue();
+        if (!self && historyDays > 0 && ((Timestamp) r.get("start_time")).toInstant()
+                .isBefore(Instant.now().minusSeconds(historyDays * 24L * 3600)))
+            throw new ApiException(403, "该记录不在该跑友的历史共享范围内");
         boolean hr = self || Boolean.TRUE.equals(profile.get("share_hr"));
         boolean dyn = self || Boolean.TRUE.equals(profile.get("share_dyn"));
         boolean gps = self || Boolean.TRUE.equals(profile.get("share_gps"));

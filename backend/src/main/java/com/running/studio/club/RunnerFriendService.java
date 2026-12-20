@@ -25,12 +25,14 @@ public class RunnerFriendService {
                          long clubCount, String relation, String requestId, String since) {}
     public record FriendPage(List<Friend> records, long total, int page, int pageSize) {}
     public record FriendResult(String status, String message) {}
-    public record RecentActivity(String activityId, String name, String startTime,
-                                 BigDecimal distanceM, Integer durationS) {}
+    public record RecentActivity(String activityId, String name, String sportType, String startTime,
+                                 BigDecimal distanceM, Integer durationS, Integer averageHeartRate,
+                                 Integer averageCadence) {}
     public record Homepage(String userId, String nickname, String avatar, String runnerCode,
-                           String signature, String city, boolean shared, String relation,
+                           String signature, String city, boolean shared, boolean detailShared, String relation,
                            BigDecimal last30DistanceM, BigDecimal totalDistanceM, long runCount,
-                           long clubCount, List<RecentActivity> recent) {}
+                           long clubCount, int historyDays, List<RecentActivity> recent,
+                           long recentTotal, int page, int pageSize) {}
 
     private final JdbcTemplate jdbc;
     private final ClubService club;
@@ -59,13 +61,15 @@ public class RunnerFriendService {
                  LEFT JOIN running_data_sharing s ON s.user_id=a.user_id
                  WHERE a.user_id=u.id AND a.deleted=FALSE
                    AND (a.user_id=? OR (COALESCE(s.share_activity,TRUE)=TRUE
-                     AND NOT EXISTS(SELECT 1 FROM running_activity_visibility vis WHERE vis.activity_id=a.id AND vis.hidden=TRUE)))
+                     AND NOT EXISTS(SELECT 1 FROM running_activity_visibility vis WHERE vis.activity_id=a.id AND vis.hidden=TRUE)
+                     AND (COALESCE(s.share_history_days,30)=0 OR a.start_time>=DATEADD('DAY',-COALESCE(s.share_history_days,30),CURRENT_TIMESTAMP))))
                    AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN') AND a.start_time>=?) AS last30,
               (SELECT COALESCE(SUM(a.distance_m),0) FROM running_activity a
                  LEFT JOIN running_data_sharing s ON s.user_id=a.user_id
                  WHERE a.user_id=u.id AND a.deleted=FALSE
                    AND (a.user_id=? OR (COALESCE(s.share_activity,TRUE)=TRUE
-                     AND NOT EXISTS(SELECT 1 FROM running_activity_visibility vis WHERE vis.activity_id=a.id AND vis.hidden=TRUE)))
+                     AND NOT EXISTS(SELECT 1 FROM running_activity_visibility vis WHERE vis.activity_id=a.id AND vis.hidden=TRUE)
+                     AND (COALESCE(s.share_history_days,30)=0 OR a.start_time>=DATEADD('DAY',-COALESCE(s.share_history_days,30),CURRENT_TIMESTAMP))))
                    AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')) AS total,
               (SELECT COUNT(*) FROM running_club_member m WHERE m.user_id=u.id AND m.status='ACTIVE') AS clubs,
               f.id AS friend_id,f.requester_id,f.status AS friend_status,f.updated_at AS friend_since
@@ -218,8 +222,10 @@ public class RunnerFriendService {
         return new FriendResult("NONE", "已删除跑友");
     }
 
-    /** 跑友主页：公开资料 + 共享范围内的跑量与最近记录。 */
-    public Homepage homepage(Long user, Long target) {
+    /** 跑友主页：公开资料 + 共享范围内的跑量与运动记录（分页，历史范围过滤）。 */
+    public Homepage homepage(Long user, Long target) { return homepage(user, target, 1, 10); }
+
+    public Homepage homepage(Long user, Long target, int page, int pageSize) {
         requireUser(user);
         requireTargetExists(target);
         var cards = jdbc.query(friendSelect() + " AND u.id=?", (row, index) -> map(user, row),
@@ -227,33 +233,43 @@ public class RunnerFriendService {
         if (cards.isEmpty()) throw new ApiException(404, "跑友不存在");
         Friend card = cards.get(0);
         boolean self = target.equals(user);
-        Boolean shared = jdbc.queryForObject(
-                "SELECT COALESCE((SELECT share_activity FROM running_data_sharing WHERE user_id=?),TRUE)", Boolean.class, target);
-        boolean visible = self || Boolean.TRUE.equals(shared);
+        var sharing = jdbc.queryForList(
+                "SELECT share_activity,share_detail,share_heart_rate,share_running_dynamics,COALESCE(share_history_days,30) AS days FROM running_data_sharing WHERE user_id=?", target);
+        boolean shareActivity = sharing.isEmpty() || Boolean.TRUE.equals(sharing.get(0).get("share_activity"));
+        boolean shareDetail = !sharing.isEmpty() && Boolean.TRUE.equals(sharing.get(0).get("share_detail"));
+        boolean shareHr = !sharing.isEmpty() && Boolean.TRUE.equals(sharing.get(0).get("share_heart_rate"));
+        boolean shareDyn = !sharing.isEmpty() && Boolean.TRUE.equals(sharing.get(0).get("share_running_dynamics"));
+        int historyDays = sharing.isEmpty() ? 30 : ((Number) sharing.get(0).get("days")).intValue();
+        boolean visible = self || shareActivity;
+        int size = Math.min(Math.max(pageSize, 1), 50);
+        int current = Math.max(page, 1);
         long runCount = 0;
         List<RecentActivity> recent = List.of();
         if (visible) {
-            Long count = jdbc.queryForObject("""
-                    SELECT COUNT(*) FROM running_activity a WHERE a.user_id=? AND a.deleted=FALSE
-                      AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
-                      AND (? OR NOT EXISTS(SELECT 1 FROM running_activity_visibility vis WHERE vis.activity_id=a.id AND vis.hidden=TRUE))
-                    """, Long.class, target, self);
-            runCount = count == null ? 0 : count;
-            recent = jdbc.query("""
-                    SELECT a.id,a.activity_name,a.start_time,a.distance_m,a.duration_s
+            Timestamp cutoff = historyDays > 0 && !self
+                    ? Timestamp.from(Instant.now().minus(Duration.ofDays(historyDays))) : Timestamp.from(Instant.EPOCH);
+            String where = """
                     FROM running_activity a WHERE a.user_id=? AND a.deleted=FALSE
-                      AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
+                      AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN') AND a.start_time>=?
                       AND (? OR NOT EXISTS(SELECT 1 FROM running_activity_visibility vis WHERE vis.activity_id=a.id AND vis.hidden=TRUE))
-                    ORDER BY a.start_time DESC LIMIT 10
-                    """, (row, index) -> new RecentActivity(String.valueOf(row.getLong("id")),
-                    row.getString("activity_name"),
+                    """;
+            Long count = jdbc.queryForObject("SELECT COUNT(*) " + where, Long.class, target, cutoff, self);
+            runCount = count == null ? 0 : count;
+            recent = jdbc.query("SELECT a.id,a.activity_name,a.sport_type,a.start_time,a.distance_m,a.duration_s,"
+                    + "a.average_heart_rate,a.average_cadence " + where
+                    + " ORDER BY a.start_time DESC,a.id DESC LIMIT ? OFFSET ?",
+                    (row, index) -> new RecentActivity(String.valueOf(row.getLong("id")),
+                    row.getString("activity_name"), row.getString("sport_type"),
                     row.getTimestamp("start_time") == null ? null : row.getTimestamp("start_time").toInstant().toString(),
-                    row.getBigDecimal("distance_m"), (Integer) row.getObject("duration_s")), target, self);
+                    row.getBigDecimal("distance_m"), (Integer) row.getObject("duration_s"),
+                    self || shareHr ? (Integer) row.getObject("average_heart_rate") : null,
+                    self || shareDyn ? (Integer) row.getObject("average_cadence") : null),
+                    target, cutoff, self, size, (current - 1) * size);
         }
         return new Homepage(card.userId(), card.nickname(), card.avatar(), card.runnerCode(), card.signature(),
-                card.city(), visible, card.relation(),
+                card.city(), visible, self || shareDetail, card.relation(),
                 visible ? card.last30DistanceM() : null, visible ? card.totalDistanceM() : null,
-                runCount, card.clubCount(), recent);
+                runCount, card.clubCount(), historyDays, recent, runCount, current, size);
     }
 
     private void requireTargetExists(Long target) {

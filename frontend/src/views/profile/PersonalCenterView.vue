@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import {computed,onActivated,onBeforeUnmount,onDeactivated,onMounted,ref,watch} from 'vue';
 import {useRoute,useRouter} from 'vue-router';
-import {Button,Empty,Input,message,Modal,Pagination,Spin,Switch,Tabs} from 'ant-design-vue';
-import {clubApi,friendApi,type FriendHomepage,type MyRunner,type RunnerFriend,type SharingSettings} from '../../api/club';
+import {Button,Empty,Input,message,Modal,Pagination,Select,Spin,Switch,Tabs} from 'ant-design-vue';
+import {clubApi,friendApi,type MyRunner,type RunnerFriend,type SharingSettings} from '../../api/club';
 import {profileApi,type UserProfile} from '../../api/profile';
 import {errorMessage} from '../../api/client';
 import {toastOnError} from '../../error-toast';
@@ -93,20 +93,8 @@ function removeFriend(friend:RunnerFriend){
   });
 }
 
-// ---- 查看主页 ----
-const homepage=ref<FriendHomepage>();const homepageOpen=ref(false);const homepageLoading=ref(false);
-async function openHomepage(friend:RunnerFriend){
-  homepageOpen.value=true;homepageLoading.value=true;homepage.value=undefined;
-  try{homepage.value=await friendApi.homepage(friend.userId);}
-  catch(cause){error.value=errorMessage(cause);homepageOpen.value=false;}
-  finally{homepageLoading.value=false;}
-}
-function paceText(distanceM:number|null,durationS:number|null){
-  if(!distanceM||!durationS)return '—';
-  const pace=durationS/(distanceM/1000);
-  return Math.floor(pace/60)+"'"+String(Math.round(pace%60)).padStart(2,'0')+'"';
-}
-function dateText(value:string){return new Date(value).toLocaleDateString('zh-CN',{month:'numeric',day:'numeric'});}
+// ---- 查看主页：独立页面，记录分页 ----
+function openHomepage(friend:RunnerFriend){void router.push('/profile/friend/'+friend.userId);}
 
 // ---- 添加跑友 ----
 const addKeyword=ref('');const searching=ref(false);const searched=ref(false);
@@ -127,16 +115,16 @@ async function searchRunners(){
 async function refreshAdd(){await Promise.all([loadIncoming(),searched.value?searchRunners():Promise.resolve()]);}
 
 // ---- 数据共享 ----
-const sharingItems:{key:keyof SharingSettings;label:string;hint:string}[]=[
+type SharingSwitchKey='shareActivity'|'shareDetail'|'shareHeartRate'|'shareRunningDynamics'|'shareGps';
+const sharingItems:{key:SharingSwitchKey;label:string;hint:string}[]=[
   {key:'shareActivity',label:'共享基础运动记录',hint:'距离、时长、配速等基础数据，跑友与跑团成员可见'},
   {key:'shareDetail',label:'共享详细运动指标',hint:'分圈、步频等详细指标'},
   {key:'shareHeartRate',label:'共享心率',hint:'平均与最大心率、心率区间'},
   {key:'shareRunningDynamics',label:'共享功率与跑步动态',hint:'功率、垂直振幅、触地时间等'},
   {key:'shareGps',label:'共享 GPS 路线',hint:'精确轨迹路线，默认关闭，开启前请确认'},
-  {key:'shareHistory',label:'共享历史运动记录',hint:'加入跑团之前的历史记录'},
 ];
 const savingSharing=ref(false);
-async function applySharing(key:keyof SharingSettings,value:boolean){
+async function applySharing(key:SharingSwitchKey,value:boolean){
   if(!me.value||savingSharing.value)return;
   const previous=me.value.sharing;
   const next={...previous,[key]:value};
@@ -145,7 +133,7 @@ async function applySharing(key:keyof SharingSettings,value:boolean){
   catch(cause){if(me.value)me.value={...me.value,sharing:previous};error.value=errorMessage(cause);}
   finally{savingSharing.value=false;}
 }
-function toggleSharing(key:keyof SharingSettings,value:boolean){
+function toggleSharing(key:SharingSwitchKey,value:boolean){
   if(key==='shareGps'&&value){
     Modal.confirm({
       title:'开启 GPS 路线共享？',
@@ -158,6 +146,16 @@ function toggleSharing(key:keyof SharingSettings,value:boolean){
   void applySharing(key,value);
 }
 
+const historyOptions=[{value:3,label:'最近 3 天'},{value:7,label:'最近 7 天'},{value:30,label:'最近 30 天（默认）'},
+ {value:90,label:'最近 90 天'},{value:180,label:'最近半年'},{value:365,label:'最近 1 年'},{value:0,label:'全部历史'}];
+async function applyHistoryDays(value:unknown){
+  if(!me.value||savingSharing.value||typeof value!=='number')return;
+  const previous=me.value.sharing;const next={...previous,shareHistoryDays:value};
+  me.value={...me.value,sharing:next};savingSharing.value=true;
+  try{const saved=await clubApi.updateSharing(next);if(me.value)me.value={...me.value,sharing:saved};message.success('历史共享范围已保存');}
+  catch(cause){if(me.value)me.value={...me.value,sharing:previous};error.value=errorMessage(cause);}
+  finally{savingSharing.value=false;}
+}
 let active=false;
 function start(){
   if(active)return;active=true;
@@ -306,6 +304,11 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
         <Switch :checked="me.sharing[item.key]" :disabled="savingSharing"
          @change="(value)=>toggleSharing(item.key,value===true)"/>
        </li>
+       <li>
+        <div><strong>共享历史运动记录</strong><span>跑友与跑团成员只能看到该范围内的记录，范围外不展示</span></div>
+        <Select class="history-select" :value="me.sharing.shareHistoryDays??30" :options="historyOptions"
+         :disabled="savingSharing" @change="applyHistoryDays"/>
+       </li>
       </ul>
      </template>
      <Empty v-else description="当前账号未开通跑团权限，暂不能设置数据共享"/>
@@ -318,38 +321,6 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
    </Tabs.TabPane>
   </Tabs>
 
-  <Modal v-model:open="homepageOpen" :footer="null" :width="520" title="跑友主页">
-   <Spin :spinning="homepageLoading">
-    <template v-if="homepage">
-     <div class="home-head">
-      <img :src="homepage.avatar||defaultAvatar" alt="" referrerpolicy="no-referrer"/>
-      <div>
-       <strong>{{homepage.nickname}}</strong>
-       <span class="code-chip">{{homepage.runnerCode}}</span>
-       <p>{{homepage.city||''}}{{homepage.city&&homepage.signature?' | ':''}}{{homepage.signature||''}}</p>
-      </div>
-     </div>
-     <template v-if="homepage.shared">
-      <div class="home-stats">
-       <div><span>近30天跑量</span><strong>{{km(homepage.last30DistanceM)}} 公里</strong></div>
-       <div><span>累计跑量</span><strong>{{km(homepage.totalDistanceM)}} 公里</strong></div>
-       <div><span>跑步次数</span><strong>{{homepage.runCount}} 次</strong></div>
-       <div><span>所属跑团</span><strong>{{homepage.clubCount}} 个</strong></div>
-      </div>
-      <h4 class="section-title">最近跑步</h4>
-      <ul v-if="homepage.recent.length" class="recent-list">
-       <li v-for="item in homepage.recent" :key="item.activityId">
-        <span>{{dateText(item.startTime)}} · {{item.name||'户外跑'}}</span>
-        <strong>{{km(item.distanceM)}} km</strong>
-        <span>配速 {{paceText(item.distanceM,item.durationS)}}/km</span>
-       </li>
-      </ul>
-      <Empty v-else description="暂无公开的跑步记录"/>
-     </template>
-     <Empty v-else description="对方未共享基础运动记录"/>
-    </template>
-   </Spin>
-  </Modal>
  </div>
 </template>
 <style scoped>
@@ -397,17 +368,7 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
 .sharing-list li:last-child{border-bottom:0}
 .sharing-list strong{display:block;font-size:14px}
 .sharing-list span{font-size:12px;color:var(--muted)}
-.home-head{display:flex;gap:16px;align-items:center;margin-bottom:18px}
-.home-head img{width:64px;height:64px;border-radius:50%;object-fit:cover;background:var(--eco-soft)}
-.home-head strong{font-size:18px;margin-right:8px}
-.home-head p{margin:4px 0 0;color:var(--muted);font-size:13px}
-.home-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:18px}
-.home-stats>div{display:flex;flex-direction:column;gap:3px;padding:12px;border-radius:10px;background:var(--eco-soft)}
-.home-stats span{font-size:12px;color:var(--muted)}
-.home-stats strong{font-size:15px}
-.recent-list{list-style:none;margin:0;padding:0}
-.recent-list li{display:flex;gap:14px;align-items:center;padding:10px 2px;border-bottom:1px solid var(--border);font-size:13px}
-.recent-list li span:first-child{flex:1;color:var(--muted)}
+.history-select{width:180px;flex-shrink:0}
 :global([data-theme='dark'] .personal-center){--eco-soft:#17301F}
 :global([data-theme='dark'] .personal-center .overview-card){background:linear-gradient(100deg,#12291A 0%,#16281C 55%,#141414 100%);border-color:#245C3A;color:#E6F2E9}
 :global([data-theme='dark'] .personal-center .overview-stats>div){border-left-color:#245C3A}
@@ -415,6 +376,6 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
 :global([data-theme='dark'] .personal-center .runner-code){color:#9DB8A6}
 :global([data-theme='dark'] .personal-center .code-chip){background:#17301F;color:#65B985}
 :global([data-theme='dark'] .personal-center .sharing-note){background:#17301F;color:#9BD8B4}
-@media(max-width:1000px){.overview-stats{margin-left:0}.overview-stats>div{padding:2px 20px}.home-stats{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:1000px){.overview-stats{margin-left:0}.overview-stats>div{padding:2px 20px}}
 @media(max-width:640px){.overview-card{padding:18px}.overview-stats>div{padding:2px 14px}.friend-stat{min-width:100px}}
 </style>

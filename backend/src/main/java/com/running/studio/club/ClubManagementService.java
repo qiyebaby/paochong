@@ -276,7 +276,7 @@ public class ClubManagementService {
                   AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
                   AND COALESCE(sharing.share_activity,TRUE)=TRUE
                   AND NOT EXISTS(SELECT 1 FROM running_activity_visibility vis WHERE vis.activity_id=a.id AND vis.hidden=TRUE)
-                  AND (COALESCE(sharing.share_history,TRUE)=TRUE OR a.start_time>=member.joined_at)
+                  AND (COALESCE(sharing.share_history_days,30)=0 OR a.start_time>=DATEADD('DAY',-COALESCE(sharing.share_history_days,30),CURRENT_TIMESTAMP))
                 """;
     }
 
@@ -393,7 +393,7 @@ public class ClubManagementService {
                       AND ua.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
                       AND COALESCE(ush.share_activity,TRUE)=TRUE
                       AND NOT EXISTS(SELECT 1 FROM running_activity_visibility uvis WHERE uvis.activity_id=ua.id AND uvis.hidden=TRUE)
-                      AND (COALESCE(ush.share_history,TRUE)=TRUE OR ua.start_time>=um.joined_at)
+                      AND (COALESCE(ush.share_history_days,30)=0 OR ua.start_time>=DATEADD('DAY',-COALESCE(ush.share_history_days,30),CURRENT_TIMESTAMP))
                       AND ua.start_time>COALESCE(rs.last_read_at,mine.joined_at)
                     """, Long.parseLong(card.id()), Long.parseLong(card.id()), user,
                     Long.parseLong(card.id()), user, user);

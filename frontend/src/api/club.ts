@@ -2,7 +2,7 @@ import {get,send} from './client';
 
 export interface SharingSettings {
   shareActivity:boolean;shareDetail:boolean;shareHeartRate:boolean;
-  shareRunningDynamics:boolean;shareGps:boolean;shareHistory:boolean;
+  shareRunningDynamics:boolean;shareGps:boolean;shareHistory:boolean;shareHistoryDays:number;
 }
 export interface MyRunner {
   userId:string;nickname:string;avatar:string|null;runnerCode:string;
@@ -150,9 +150,11 @@ export interface RunnerFriend {
 export interface RunnerFriendPage {records:RunnerFriend[];total:number;page:number;pageSize:number;}
 export interface FriendHomepage {
   userId:string;nickname:string;avatar:string|null;runnerCode:string;signature:string|null;
-  city:string|null;shared:boolean;relation:string;last30DistanceM:number|null;
-  totalDistanceM:number|null;runCount:number;clubCount:number;
-  recent:{activityId:string;name:string;startTime:string;distanceM:number|null;durationS:number|null}[];
+  city:string|null;shared:boolean;detailShared:boolean;relation:string;last30DistanceM:number|null;
+  totalDistanceM:number|null;runCount:number;clubCount:number;historyDays:number;
+  recent:{activityId:string;name:string;sportType:string;startTime:string;distanceM:number|null;
+    durationS:number|null;averageHeartRate:number|null;averageCadence:number|null}[];
+  recentTotal:number;page:number;pageSize:number;
 }
 export const friendApi={
   list:(keyword='',page=1,pageSize=10)=>get<RunnerFriendPage>('/club/friends?keyword='+encodeURIComponent(keyword)+'&page='+page+'&pageSize='+pageSize),
@@ -164,5 +166,5 @@ export const friendApi={
   reject:(id:string)=>send<JoinResult>('POST','/club/friends/requests/'+encodeURIComponent(id)+'/reject',{}),
   cancel:(userId:string)=>send<JoinResult>('DELETE','/club/friends/'+encodeURIComponent(userId)+'/request'),
   remove:(userId:string)=>send<JoinResult>('DELETE','/club/friends/'+encodeURIComponent(userId)),
-  homepage:(userId:string)=>get<FriendHomepage>('/club/friends/'+encodeURIComponent(userId)+'/homepage'),
+  homepage:(userId:string,page=1,pageSize=10)=>get<FriendHomepage>('/club/friends/'+encodeURIComponent(userId)+'/homepage?page='+page+'&pageSize='+pageSize),
 };

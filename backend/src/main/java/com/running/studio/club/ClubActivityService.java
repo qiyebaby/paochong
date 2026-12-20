@@ -6,6 +6,7 @@ import com.running.studio.common.ApiException;
 import jakarta.validation.constraints.NotNull;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -16,7 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * 跑团中心 Batch 005：运动数据共享生效。
  * 访问规则（后端强制）：查看者必须是跑团 ACTIVE 成员；记录所有者必须是同团 ACTIVE 成员；
- * 所有者 share_activity 开启（无设置行按默认开）；share_history 关闭时只共享加入跑团之后的记录；
+ * 所有者 share_activity 开启（无设置行按默认开）；历史共享范围 share_history_days 之外的记录他人不可见(0=全部)；
  * 单次隐藏的记录不对他人展示；心率/跑步动态/GPS 按对应开关脱敏，GPS 默认隐藏；
  * 详情需 share_detail 开启（本人除外）。退出/被移除后成员身份失效，立即失去访问权。
  */
@@ -74,7 +75,7 @@ public class ClubActivityService {
                 WHERE a.deleted=FALSE AND a.sport_type IN %s
                   AND (a.user_id=? OR COALESCE(s.share_activity,TRUE)=TRUE)
                   AND (a.user_id=? OR COALESCE(v.hidden,FALSE)=FALSE)
-                  AND (a.user_id=? OR COALESCE(s.share_history,TRUE)=TRUE OR a.start_time>=m.joined_at)
+                  AND (a.user_id=? OR (COALESCE(s.share_history_days,30)=0 OR a.start_time>=DATEADD('DAY',-COALESCE(s.share_history_days,30),CURRENT_TIMESTAMP)))
                 """.formatted(RUN_TYPES);
         Long total = jdbc.queryForObject("SELECT COUNT(*) " + where, Long.class, clubId, user, user, user);
         List<FeedItem> records = jdbc.query("""
@@ -106,7 +107,7 @@ public class ClubActivityService {
                   a.total_ascent,a.calories,a.vo2max,
                   COALESCE(s.share_activity,TRUE) AS share_activity,COALESCE(s.share_detail,FALSE) AS share_detail,
                   COALESCE(s.share_heart_rate,FALSE) AS share_hr,COALESCE(s.share_running_dynamics,FALSE) AS share_dyn,
-                  COALESCE(s.share_gps,FALSE) AS share_gps,COALESCE(s.share_history,TRUE) AS share_history,
+                  COALESCE(s.share_gps,FALSE) AS share_gps,COALESCE(s.share_history_days,30) AS share_history_days,
                   COALESCE(v.hidden,FALSE) AS hidden,m.joined_at
                 FROM running_activity a
                 JOIN running_club_member m ON m.club_id=? AND m.user_id=a.user_id AND m.status='ACTIVE'
@@ -122,8 +123,9 @@ public class ClubActivityService {
         if (!self) {
             if (!Boolean.TRUE.equals(r.get("share_activity")) || Boolean.TRUE.equals(r.get("hidden")))
                 throw new ApiException(403, "该成员未共享这条运动记录");
-            if (!Boolean.TRUE.equals(r.get("share_history")) && ((Timestamp) r.get("start_time")).before((Timestamp) r.get("joined_at")))
-                throw new ApiException(403, "该成员只共享加入跑团之后的运动记录");
+            int historyDays = ((Number) r.get("share_history_days")).intValue();
+            if (historyDays > 0 && ((Timestamp) r.get("start_time")).toInstant().isBefore(Instant.now().minus(Duration.ofDays(historyDays))))
+                throw new ApiException(403, "该记录不在该成员的历史共享范围内");
             if (!Boolean.TRUE.equals(r.get("share_detail")))
                 throw new ApiException(403, "该成员未开放运动详情查看");
         }

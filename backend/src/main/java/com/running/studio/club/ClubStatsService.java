@@ -6,6 +6,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.DayOfWeek;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -23,7 +24,7 @@ import org.springframework.stereotype.Service;
 /**
  * 跑团中心 Batch 006：排行榜与数据对比。
  * 统计只用成员授权共享的有效跑步记录（与 Batch 005 动态同一口径）：
- * 他人记录需 share_activity 开、未单次隐藏、share_history 关闭时只算加入后记录；
+ * 他人记录需 share_activity 开、未单次隐藏、只算历史共享范围内的记录；
  * 心率需 share_heart_rate，步频/功率需 share_running_dynamics，VO2max 需 share_detail；
  * 未共享或无真实数据一律返回 null，前端显示「暂无数据」，不推测补齐。
  * 自然周（周一）/自然月按 Asia/Shanghai 计算。
@@ -49,7 +50,7 @@ public class ClubStatsService {
 
     private record Member(long userId, String nickname, String avatar, String runnerCode, String role,
                           Timestamp joinedAt, boolean shareActivity, boolean shareDetail, boolean shareHr,
-                          boolean shareDyn, boolean shareHistory) {}
+                          boolean shareDyn, int shareHistoryDays) {}
     private record Act(long id, long userId, String name, Instant start, BigDecimal distanceM, Integer durationS,
                        Integer heartRate, Integer cadence, BigDecimal vo2max, boolean hidden,
                        BigDecimal powerW) {}
@@ -95,7 +96,7 @@ public class ClubStatsService {
                 SELECT m.user_id,u.nickname,p.avatar,p.runner_code,m.role,m.joined_at,
                   COALESCE(s.share_activity,TRUE) AS share_activity,COALESCE(s.share_detail,FALSE) AS share_detail,
                   COALESCE(s.share_heart_rate,FALSE) AS share_hr,COALESCE(s.share_running_dynamics,FALSE) AS share_dyn,
-                  COALESCE(s.share_history,TRUE) AS share_history
+                  COALESCE(s.share_history_days,30) AS share_history_days
                 FROM running_club_member m
                 JOIN sys_user u ON u.id=m.user_id AND u.enabled=TRUE
                 LEFT JOIN user_profile p ON p.user_id=m.user_id
@@ -105,7 +106,7 @@ public class ClubStatsService {
                 """, (r, i) -> new Member(r.getLong("user_id"), r.getString("nickname"), r.getString("avatar"),
                 r.getString("runner_code"), r.getString("role"), r.getTimestamp("joined_at"),
                 r.getBoolean("share_activity"), r.getBoolean("share_detail"), r.getBoolean("share_hr"),
-                r.getBoolean("share_dyn"), r.getBoolean("share_history")), clubId);
+                r.getBoolean("share_dyn"), r.getInt("share_history_days")), clubId);
     }
 
     /** 某成员对查看者可见的共享记录（时间窗可空）；本人看自己全部记录。 */
@@ -127,7 +128,7 @@ public class ClubStatsService {
         if (to != null) { sql.append(" AND a.start_time<?"); args.add(Timestamp.from(to)); }
         if (member.userId() != viewer) {
             sql.append(" AND COALESCE(v.hidden,FALSE)=FALSE");
-            if (!member.shareHistory()) { sql.append(" AND a.start_time>=?"); args.add(member.joinedAt()); }
+            if (member.shareHistoryDays() > 0) { sql.append(" AND a.start_time>=?"); args.add(Timestamp.from(Instant.now().minus(Duration.ofDays(member.shareHistoryDays())))); }
         }
         sql.append(" ORDER BY a.start_time DESC,a.id DESC");
         if (limit > 0) { sql.append(" LIMIT ?"); args.add(limit); }
