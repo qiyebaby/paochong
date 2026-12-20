@@ -10,7 +10,10 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 public class HuaweiController {
     private final HuaweiService service;
-    public HuaweiController(HuaweiService service) { this.service = service; }
+    private final HuaweiTrainingCampService trainingCamp;
+    public HuaweiController(HuaweiService service, HuaweiTrainingCampService trainingCamp) {
+        this.service = service; this.trainingCamp = trainingCamp;
+    }
 
     @GetMapping("/api/devices/{id}/huawei/status")
     public ApiResponse<Map<String, Object>> status(Authentication auth, @PathVariable Long id) {
@@ -31,5 +34,22 @@ public class HuaweiController {
     @PostMapping("/api/devices/{id}/huawei/sync")
     public ApiResponse<Map<String, Object>> sync(Authentication auth, @PathVariable Long id, @RequestBody(required=false) com.running.studio.integration.SyncScope scope) {
         return ApiResponse.success(service.sync(CurrentUser.id(auth), id, scope));
+    }
+
+    @GetMapping("/api/devices/{id}/huawei/trainingcamp/status")
+    public ApiResponse<Map<String, Object>> tcStatus(Authentication auth, @PathVariable Long id) {
+        return ApiResponse.success(trainingCamp.status(CurrentUser.id(auth), id));
+    }
+
+    @PostMapping("/api/devices/{id}/huawei/trainingcamp/connect")
+    public ApiResponse<Map<String, Object>> tcConnect(Authentication auth, @PathVariable Long id,
+                                                     @RequestBody Map<String, String> body) {
+        return ApiResponse.success(trainingCamp.connect(CurrentUser.id(auth), id, body.getOrDefault("headers", "")));
+    }
+
+    @PostMapping("/api/devices/{id}/huawei/trainingcamp/sync")
+    public ApiResponse<Map<String, Object>> tcSync(Authentication auth, @PathVariable Long id,
+                                                  @RequestBody(required=false) com.running.studio.integration.SyncScope scope) {
+        return ApiResponse.success(trainingCamp.sync(CurrentUser.id(auth), id, scope));
     }
 }
