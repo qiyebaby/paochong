@@ -21,13 +21,16 @@ import org.springframework.jdbc.core.JdbcTemplate;import org.springframework.ste
   jdbc.update("DELETE FROM auth_remember_token WHERE expires_at<CURRENT_TIMESTAMP");
   writeCookie(response,token,(int)TTL.toSeconds());}
  public record Remembered(long userId,int authVersion){}
- /** 校验 cookie；有效则轮换 token 并滑动续期 30 天，返回身份。无效返回 null 并清 cookie。 */
+ /** 校验 cookie；有效则轮换 token 并滑动续期 30 天，返回身份。
+  *  后端重启恢复瞬间多个并发请求会带同一旧 token：旧 token 留 2 分钟宽限、
+  *  未知 token 不清 cookie，避免竞态输家把赢家刚轮换的新 cookie 清掉导致掉登录。 */
  public Remembered consume(HttpServletRequest request,HttpServletResponse response){
   String token=read(request);if(token==null)return null;
   var rows=jdbc.query("SELECT user_id,auth_version FROM auth_remember_token WHERE token_hash=? AND expires_at>CURRENT_TIMESTAMP",
    (rs,i)->new Remembered(rs.getLong(1),rs.getInt(2)),sha256(token));
-  jdbc.update("DELETE FROM auth_remember_token WHERE token_hash=?",sha256(token));
-  if(rows.isEmpty()){writeCookie(response,"",0);return null;}
+  if(rows.isEmpty())return null;
+  var grace=Timestamp.from(Instant.now().plus(Duration.ofMinutes(2)));
+  jdbc.update("UPDATE auth_remember_token SET expires_at=? WHERE token_hash=? AND expires_at>?",grace,sha256(token),grace);
   var remembered=rows.get(0);issue(remembered.userId(),remembered.authVersion(),response);return remembered;}
  public void revoke(HttpServletRequest request,HttpServletResponse response){
   String token=read(request);

@@ -6,14 +6,15 @@ import 'dayjs/locale/zh-cn';
 import WorkspaceTabs from './components/WorkspaceTabs.vue';
 import WorkspaceView from './components/WorkspaceView.vue';
 import { useTabsStore } from './stores/tabs';
-import { ConfigProvider, theme as antTheme } from 'ant-design-vue';
+import { ConfigProvider, message, theme as antTheme } from 'ant-design-vue';
+import { backendStatus, retryBackend } from './backend-status';
 import { useThemeStore } from './stores/theme';
 import StudioIcon from './components/StudioIcon.vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from './stores/auth';
 import {useAppearanceStore} from './stores/appearance';
 import StudioLogo from './components/StudioLogo.vue';
-import {accountHome,canVisit} from './router/navigation';
+import {accountHome,canVisit,safeReturnPath} from './router/navigation';
 const AppearancePanel=defineAsyncComponent(()=>import('./components/AppearancePanel.vue'));
 const ProfileAccount=defineAsyncComponent(()=>import('./components/ProfileAccount.vue'));
 const visual=useAppearanceStore();const themePanelOpen=ref(false);
@@ -27,7 +28,7 @@ const signedIn = computed(() => auth.status?.authenticated && !['/login','/regis
 const antConfig = computed(() => ({ algorithm: appearance.theme === 'dark' ? antTheme.darkAlgorithm : antTheme.defaultAlgorithm, token: { colorPrimary: visual.settings.primary, colorTextLightSolid:visual.buttonText, colorBgContainer:visual.surface, colorBgElevated:visual.surface, colorBgLayout:visual.background, colorText:visual.text, colorTextSecondary:visual.muted, colorTextPlaceholder:visual.placeholder, colorBorder:visual.border, borderRadius:visual.settings.radius, fontSize:15,fontSizeSM:13,fontFamily: 'Segoe UI, Microsoft YaHei UI, Microsoft YaHei, sans-serif' } }));
 const permissionScope=computed(()=>auth.status?.user?.permissions?.join('|')??'');
 const clubPending=ref(0);
-async function refreshClubPending(){if(!auth.can('club:access')||auth.status?.user?.role==='ADMIN'){clubPending.value=0;return;}try{const {clubMemberApi}=await import('./api/club');const {friendApi}=await import('./api/club');clubPending.value=(await clubMemberApi.notifications()).pendingCount+(await friendApi.incomingCount().catch(()=>0));}catch{clubPending.value=0;}}
+async function refreshClubPending(){if(backendStatus.offline)return;if(!auth.can('club:access')||auth.status?.user?.role==='ADMIN'){clubPending.value=0;return;}try{const {clubMemberApi}=await import('./api/club');const {friendApi}=await import('./api/club');clubPending.value=(await clubMemberApi.notifications()).pendingCount+(await friendApi.incomingCount().catch(()=>0));}catch{clubPending.value=0;}}
 watch(()=>route.path,()=>{void refreshClubPending();},{immediate:true});
 let clubPendingTimer:ReturnType<typeof setInterval>|undefined;
 function registerCurrentTab(){if(auth.status?.authenticated&&route.meta.requiresAuth&&canVisit(auth.status,route.path))tabs.open(route.path,String(route.meta.title??'页面'));}
@@ -40,11 +41,29 @@ function sessionExpired() {
  tabs.reset();
  if (destination !== '/login') void router.replace({path:'/login',query:{redirect:destination}});
 }
-let reconciling=false;async function reconcile(){if(reconciling||!auth.status?.authenticated)return;reconciling=true;try{const status=await auth.refresh();if(!status?.authenticated){tabs.reset();await router.replace('/login');}else if(!canVisit(status,route.path))await router.replace(accountHome(status));}finally{reconciling=false;}}
-onMounted(()=>{try{if(location.hash.includes('impersonate='))history.replaceState(null,'',location.pathname+location.search);}catch{}window.addEventListener('studio-session-expired',sessionExpired);window.addEventListener('studio-permissions-changed',reconcile);window.addEventListener('focus',reconcile);window.addEventListener('focus',refreshClubPending);window.addEventListener('club-notifications-changed',refreshClubPending);clubPendingTimer=setInterval(()=>{if(document.visibilityState==='visible')void refreshClubPending();},20000);});onBeforeUnmount(()=>{window.removeEventListener('studio-session-expired',sessionExpired);window.removeEventListener('studio-permissions-changed',reconcile);window.removeEventListener('focus',reconcile);window.removeEventListener('focus',refreshClubPending);window.removeEventListener('club-notifications-changed',refreshClubPending);if(clubPendingTimer)clearInterval(clubPendingTimer);});
+let reconciling=false;async function reconcile(){if(reconciling||backendStatus.offline||!auth.status?.authenticated)return;reconciling=true;try{const status=await auth.refresh();if(!status?.authenticated){tabs.reset();await router.replace('/login');}else if(!canVisit(status,route.path))await router.replace(accountHome(status));}finally{reconciling=false;}}
+async function backendRecovered(){
+ message.success('服务已恢复');
+ const status=await auth.refresh();
+ if(status?.authenticated){
+  if(['/login','/register'].includes(route.path)){await router.replace(safeReturnPath(route.query.redirect,status));return;}
+  // 正在编辑表单时不重挂当前页，保住未保存输入；其余情况刷新当前页数据。
+  const active=document.activeElement as HTMLElement|null;
+  const editing=!!active&&(active.tagName==='INPUT'||active.tagName==='TEXTAREA'||active.isContentEditable);
+  if(!editing)tabs.refresh(route.path);
+ }else if(route.meta.requiresAuth){
+  tabs.reset();await router.replace({path:'/login',query:{redirect:route.path}});
+ }
+}
+onMounted(()=>{try{if(location.hash.includes('impersonate='))history.replaceState(null,'',location.pathname+location.search);}catch{}window.addEventListener('studio-session-expired',sessionExpired);window.addEventListener('studio-backend-recovered',backendRecovered);window.addEventListener('studio-permissions-changed',reconcile);window.addEventListener('focus',reconcile);window.addEventListener('focus',refreshClubPending);window.addEventListener('club-notifications-changed',refreshClubPending);clubPendingTimer=setInterval(()=>{if(document.visibilityState==='visible')void refreshClubPending();},20000);});onBeforeUnmount(()=>{window.removeEventListener('studio-session-expired',sessionExpired);window.removeEventListener('studio-backend-recovered',backendRecovered);window.removeEventListener('studio-permissions-changed',reconcile);window.removeEventListener('focus',reconcile);window.removeEventListener('focus',refreshClubPending);window.removeEventListener('club-notifications-changed',refreshClubPending);if(clubPendingTimer)clearInterval(clubPendingTimer);});
 </script>
 <template>
  <ConfigProvider :theme="antConfig" :locale="zhCN">
+  <div v-if="backendStatus.offline" class="backend-offline" role="alert">
+   <StudioIcon name="info"/>
+   <div class="backend-offline-text"><strong>服务暂时不可用</strong><span>可能正在重启或更新，你的登录状态和当前页面已保留，正在自动重连…</span></div>
+   <button type="button" class="backend-offline-retry" :disabled="backendStatus.checking" @click="retryBackend">{{backendStatus.checking?'重连中…':'立即重试'}}</button>
+  </div>
   <div v-if="signedIn" class="studio-app" :class="{'records-workspace':route.path==='/activities'}">
    <aside class="sidebar" aria-label="主导航">
     <RouterLink :to="home" class="brand"><StudioLogo/><div><strong>跑虫</strong><small>{{isAdmin?'平台管理端':'跑步数据中心'}}</small></div></RouterLink>
@@ -73,6 +92,12 @@ onMounted(()=>{try{if(location.hash.includes('impersonate='))history.replaceStat
 </template>
 
 <style scoped>
+.backend-offline{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:2000;display:flex;align-items:center;gap:12px;max-width:min(760px,94vw);padding:12px 16px;border:1px solid var(--border,#e5e7eb);border-radius:12px;background:var(--surface,#fff);color:var(--text,#1f2937);box-shadow:0 12px 32px rgba(0,0,0,.18)}
+.backend-offline>svg{width:22px;height:22px;flex-shrink:0;color:#d97706}
+.backend-offline-text{display:flex;flex-direction:column;gap:2px;font-size:13px;line-height:1.45}
+.backend-offline-text span{color:var(--muted,#6b7280)}
+.backend-offline-retry{flex-shrink:0;padding:7px 14px;border:0;border-radius:8px;background:var(--blue,#2563eb);color:#fff;font-size:13px;cursor:pointer}
+.backend-offline-retry:disabled{opacity:.6;cursor:wait}
 .nav-badge{margin-left:auto;padding:0 8px;border-radius:999px;background:#dc2626;color:#fff;font-size:11px;line-height:18px}.appearance-tools{display:flex;align-items:center;gap:4px;padding-right:10px;border-right:1px solid var(--border);flex-shrink:0}.appearance-tools .studio-button{display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--muted);cursor:pointer}.appearance-tools .studio-button:hover{background:var(--blue-soft);color:var(--blue)}.appearance-tools svg{width:18px;height:18px}
 @media(min-width:761px){
  .records-workspace .workspace{height:100dvh;display:flex;flex-direction:column;overflow:hidden}

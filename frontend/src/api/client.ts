@@ -1,9 +1,14 @@
 import axios from 'axios';
 import type { ApiResponse } from '../types/api';
 import type { AxiosRequestConfig } from 'axios';
+import { isBackendSuspected, isBackendUnavailable, noteBackendReachable, noteBackendSuspected, noteBackendUnavailable } from '../backend-status';
 
 export const http = axios.create({ baseURL: '/api', timeout: 10000, withCredentials: true, headers: { Accept: 'application/json' } });
-http.interceptors.response.use(response => response, error => {
+http.interceptors.response.use(response => { noteBackendReachable(); return response; }, error => {
+  // 后端不可达（重启/断网/502·503）：不跳登录、不清登录态，横幅提示并自动重连。
+  if (isBackendUnavailable(error)) noteBackendUnavailable();
+  else if (isBackendSuspected(error)) noteBackendSuspected();
+  else noteBackendReachable();
   if (axios.isAxiosError(error) && error.response?.status === 401 && !error.config?.url?.startsWith('/auth/')) {
     window.dispatchEvent(new Event('studio-session-expired'));
   }
@@ -36,6 +41,6 @@ export async function get<T>(path: string): Promise<T> {
   return response.data.data;
 }
 export function errorMessage(error: unknown): string {
-  if (axios.isAxiosError(error)) return error.response?.data?.message ?? (error.code === 'ECONNABORTED' ? '请求超时，请稍后重试' : '无法连接后端，请确认服务运行后重试');
+  if (axios.isAxiosError(error)) return error.response?.data?.message ?? (isBackendUnavailable(error) || isBackendSuspected(error) ? '服务暂时不可用，正在自动重连，请稍后再试' : '请求失败，请稍后重试');
   return error instanceof Error ? error.message : '服务暂时不可用';
 }

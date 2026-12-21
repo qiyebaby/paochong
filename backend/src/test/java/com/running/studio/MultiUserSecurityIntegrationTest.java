@@ -35,11 +35,15 @@ class MultiUserSecurityIntegrationTest {
    .andExpect(jsonPath("$.data.user.username").value("remember_user")).andReturn();
   var rotated=restored.getResponse().getCookie("PAOCHONG_REMEMBER");
   assertNotNull(rotated);assertNotEquals(cookie.getValue(),rotated.getValue());
-  // 旧 token 已作废
+  // 重启恢复瞬间并发请求带同一旧 token：2 分钟宽限内仍可恢复，不互相清 cookie
+  mvc.perform(get("/api/auth/status").cookie(cookie)).andExpect(jsonPath("$.data.authenticated").value(true));
+  // 宽限过期后旧 token 作废
+  jdbc.update("UPDATE auth_remember_token SET expires_at=DATEADD('MINUTE',-1,CURRENT_TIMESTAMP)");
   mvc.perform(get("/api/auth/status").cookie(cookie)).andExpect(jsonPath("$.data.authenticated").value(false));
   // 退出登录吊销当前 token
-  var session=(MockHttpSession)restored.getRequest().getSession(false);
-  write(post("/api/auth/logout").cookie(rotated),session,null,200);
-  mvc.perform(get("/api/auth/status").cookie(rotated)).andExpect(jsonPath("$.data.authenticated").value(false));
+  var relogin=write(post("/api/auth/login"),null,Map.of("username","remember_user","password","running-password"),200);
+  var fresh=relogin.getResponse().getCookie("PAOCHONG_REMEMBER");assertNotNull(fresh);
+  write(post("/api/auth/logout").cookie(fresh),session(relogin),null,200);
+  mvc.perform(get("/api/auth/status").cookie(fresh)).andExpect(jsonPath("$.data.authenticated").value(false));
  }
 }
