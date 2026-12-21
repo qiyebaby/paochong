@@ -169,6 +169,12 @@ public class ClubController {
         return ApiResponse.success(members.changeRole(CurrentUser.id(auth), id, userId, input));
     }
 
+    @PostMapping("/clubs/{id}/dissolve")
+    public ApiResponse<ClubMemberService.JoinResult> dissolve(Authentication auth, @PathVariable long id,
+            @Valid @RequestBody(required = false) ClubMemberService.DissolveInput input) {
+        return ApiResponse.success(members.dissolve(CurrentUser.id(auth), id, input));
+    }
+
     @GetMapping("/clubs/{id}/logs")
     public ApiResponse<List<ClubMemberService.OperationLog>> logs(Authentication auth, @PathVariable long id) {
         return ApiResponse.success(members.logs(CurrentUser.id(auth), id));

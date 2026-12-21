@@ -88,6 +88,7 @@ export const clubMemberApi={
   acceptInvitation:(id:string)=>send<JoinResult>('POST','/club/invitations/'+encodeURIComponent(id)+'/accept',{}),
   rejectInvitation:(id:string)=>send<JoinResult>('POST','/club/invitations/'+encodeURIComponent(id)+'/reject',{}),
   leave:(id:string)=>send<JoinResult>('POST','/club/clubs/'+encodeURIComponent(id)+'/leave',{}),
+  dissolve:(id:string,confirmName:string)=>send<JoinResult>('POST','/club/clubs/'+encodeURIComponent(id)+'/dissolve',{confirmName}),
   remove:(id:string,userId:string)=>send<JoinResult>('POST','/club/clubs/'+encodeURIComponent(id)+'/members/'+encodeURIComponent(userId)+'/remove',{}),
   changeRole:(id:string,userId:string,role:string)=>send<JoinResult>('PUT','/club/clubs/'+encodeURIComponent(id)+'/members/'+encodeURIComponent(userId)+'/role',{role}),
   logs:(id:string)=>get<ClubOperationLog[]>('/club/clubs/'+encodeURIComponent(id)+'/logs'),

@@ -24,6 +24,7 @@ public class ClubMemberService {
     public record ApplyInput(@Size(max = 500, message = "申请说明不能超过500字") String message) {}
     public record InviteInput(@Pattern(regexp = "(?i)PC-[0-9A-F]{8}", message = "请输入正确的跑友编码，如 PC-8F29A6D1") String runnerCode) {}
     public record RoleInput(@Pattern(regexp = "ADMIN|MEMBER", message = "成员角色不支持") String role) {}
+    public record DissolveInput(@Size(max = 100, message = "跑团名称不合法") String confirmName) {}
     public record JoinResult(String status, String message) {}
     public record Member(String userId, String nickname, String avatar, String runnerCode, String role,
                          BigDecimal last30DistanceM, BigDecimal monthDistanceM, BigDecimal totalDistanceM,
@@ -312,6 +313,28 @@ public class ClubMemberService {
                 input.role(), clubId, targetUserId);
         log(clubId, user, "ROLE_CHANGED", targetUserId, "ADMIN".equals(input.role()) ? "设为副团长" : "取消副团长，改为普通成员");
         return new JoinResult(input.role(), "ADMIN".equals(input.role()) ? "已设为副团长" : "已改为普通成员");
+    }
+
+    /**
+     * 解散跑团：仅团长，须输入跑团名称确认。
+     * 级联删除成员/申请/邀请/操作日志/已读状态与跑团本身；站内通知由这些表派生，随之消失。
+     * 跑团动态是成员运动记录的派生视图，不删任何成员的运动记录。
+     */
+    @Transactional
+    public JoinResult dissolve(Long user, long clubId, DissolveInput input) {
+        requireUser(user); ClubRow club = club(clubId);
+        if (club.ownerId() != user || !"OWNER".equals(myRole(user, clubId)))
+            throw new ApiException(403, "只有团长可以解散跑团");
+        String confirm = input == null || input.confirmName() == null ? "" : input.confirmName().trim();
+        if (!confirm.equals(club.name()))
+            throw new ApiException(400, "请输入完整的跑团名称确认解散");
+        jdbc.update("DELETE FROM running_club_read_state WHERE club_id=?", clubId);
+        jdbc.update("DELETE FROM running_club_operation_log WHERE club_id=?", clubId);
+        jdbc.update("DELETE FROM running_club_invitation WHERE club_id=?", clubId);
+        jdbc.update("DELETE FROM running_club_application WHERE club_id=?", clubId);
+        jdbc.update("DELETE FROM running_club_member WHERE club_id=?", clubId);
+        jdbc.update("DELETE FROM running_club WHERE id=?", clubId);
+        return new JoinResult("DISSOLVED", "跑团「" + club.name() + "」已解散");
     }
 
     public List<OperationLog> logs(Long user, long clubId) {

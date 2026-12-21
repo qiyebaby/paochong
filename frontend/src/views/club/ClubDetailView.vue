@@ -32,6 +32,7 @@ const isOwner=computed(()=>club.value?.myRole==='OWNER');
 const isMember=computed(()=>!!club.value?.myRole);
 const isManager=computed(()=>club.value?.myRole==='OWNER'||club.value?.myRole==='ADMIN');
 const acting=ref(false);const applyOpen=ref(false);const applyMessage=ref('');
+const dissolveOpen=ref(false);const dissolveName=ref('');const dissolvedId=ref('');
 const covers=[plazaCoverCity,plazaCoverDawn,plazaCoverForest];
 const cover=computed(()=>covers[Math.abs([...(club.value?.id??'0')].reduce((sum,ch)=>sum+ch.charCodeAt(0),0))%covers.length]);
 const goalPercent=computed(()=>{
@@ -42,7 +43,7 @@ const goalRemainKm=computed(()=>club.value?Math.max(0,(club.value.weekGoalDistan
 function km(m:number){return (m/1000).toLocaleString('zh-CN',{minimumFractionDigits:1,maximumFractionDigits:1});}
 function date(value:string){const d=new Date(value);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
 async function load(){
- if(!effectiveId.value)return;
+ if(!effectiveId.value||dissolvedId.value===effectiveId.value)return;
  const id=++request;loading.value=true;
  try{
   const result=await clubManageApi.detail(effectiveId.value);
@@ -77,6 +78,20 @@ function confirmLeave(){
  Modal.confirm({title:'退出跑团',content:'确定退出「'+(club.value?.name??'')+'」吗？退出后将失去该跑团数据访问权限。',
   okText:'退出',cancelText:'取消',okButtonProps:{danger:true},
   onOk:()=>act(()=>clubMemberApi.leave(club.value!.id))});
+}
+async function submitDissolve(){
+ if(!club.value||dissolveName.value.trim()!==club.value.name)return;
+ acting.value=true;
+ try{
+  const result=await clubMemberApi.dissolve(club.value.id,dissolveName.value.trim());
+  dissolvedId.value=club.value.id;++request;club.value=undefined;
+  dissolveOpen.value=false;dissolveName.value='';
+  message.success(result.message);
+  window.dispatchEvent(new Event('club-notifications-changed'));
+  emit('changed');
+  if(!props.embedded)await router.push('/club/mine');
+ }catch(cause){message.error(errorMessage(cause));}
+ finally{acting.value=false;}
 }
 async function copyCode(){
  if(!club.value)return;
@@ -188,8 +203,12 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
      <Tabs.TabPane v-if="isMember" key="settings" :tab="isManager?'跑团设置':'退出跑团'">
       <ClubMembersPanel :club-id="club.id" :my-role="club.myRole" mode="settings" @changed="load"/>
       <section class="leave-block">
-       <div><strong>退出跑团</strong><p>{{isOwner?'团长不能直接退出，请先转让团长或解散跑团。':'退出后立即失去该跑团的数据访问权限，历史跑步数据不受影响。'}}</p></div>
+       <div><strong>退出跑团</strong><p>{{isOwner?'团长不能直接退出；不再运营时可在下方危险区解散跑团。':'退出后立即失去该跑团的数据访问权限，历史跑步数据不受影响。'}}</p></div>
        <button v-if="!isOwner" type="button" class="studio-button danger" :disabled="acting" @click="confirmLeave">退出跑团</button>
+      </section>
+      <section v-if="isOwner" class="danger-zone">
+       <div><strong>危险区 · 解散跑团</strong><p>解散后所有成员将被移出，跑团动态、排行榜、待处理申请与邀请一并清除且不可恢复；成员各自的运动记录不受影响。</p></div>
+       <button type="button" class="studio-button danger-solid" :disabled="acting" @click="dissolveName='';dissolveOpen=true">解散跑团</button>
       </section>
      </Tabs.TabPane>
     </Tabs>
@@ -200,6 +219,12 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
   </Empty>
  </Spin>
  <ClubEditor v-model:open="editorOpen" :club="club" @saved="saved"/>
+ <Modal v-model:open="dissolveOpen" title="解散跑团" ok-text="确认解散" cancel-text="取消"
+  :ok-button-props="{danger:true,disabled:!club||dissolveName.trim()!==club.name}" :confirm-loading="acting" @ok="submitDissolve">
+  <p class="apply-hint">解散「{{club?.name}}」后：所有成员将被移出，跑团动态、排行榜、数据对比、待处理申请与邀请、操作日志一并清除，<strong>不可恢复</strong>。成员各自的运动记录不受影响。</p>
+  <p class="apply-hint">请输入跑团名称 <strong>{{club?.name}}</strong> 确认：</p>
+  <Input v-model:value="dissolveName" :placeholder="club?.name" @press-enter="submitDissolve"/>
+ </Modal>
  <Modal v-model:open="applyOpen" title="申请加入跑团" ok-text="提交申请" cancel-text="取消" :confirm-loading="acting" @ok="submitApply">
   <p class="apply-hint">团长或副团长审核通过后即可加入，可填写申请说明（选填）。</p>
   <Input.TextArea v-model:value="applyMessage" :rows="3" :maxlength="500" show-count placeholder="如：每周二、四晨跑，想和大家一起训练"/>
@@ -256,7 +281,13 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
 .announcement-text{font-size:13px;color:var(--muted);line-height:1.8;white-space:pre-wrap;margin:0}
 .leave-block{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 0 4px;border-top:1px solid var(--border);margin-top:6px}
 .leave-block p{margin:5px 0 0;color:var(--muted);font-size:12px}
+.danger-zone{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px;margin-top:16px;border:1px solid #fecaca;border-radius:12px;background:#fef2f2}
+.danger-zone strong{color:#b91c1c}
+.danger-zone p{margin:5px 0 0;color:var(--muted);font-size:12px;line-height:1.7}
 .studio-button.danger{color:#dc2626;border-color:#fecaca}
+.studio-button.danger-solid{background:#dc2626;border-color:#dc2626;color:#fff;flex-shrink:0}
+:global([data-theme='dark'] .danger-zone){background:#2a1215;border-color:#5b2126}
+:global([data-theme='dark'] .danger-zone strong){color:#f87171}
 .studio-button.primary{background:#269B65;border-color:#269B65;color:#fff}
 :global([data-theme='dark'] .hero-shade){background:linear-gradient(90deg,rgba(4,26,16,.88) 0%,rgba(13,61,38,.72) 52%,rgba(13,61,38,.38) 100%)}
 :global([data-theme='dark'] .goal-ring span){color:#65B985}
