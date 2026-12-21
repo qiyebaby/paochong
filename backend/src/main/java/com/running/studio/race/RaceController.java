@@ -35,8 +35,9 @@ public class RaceController {
 
     @PostMapping("/{id}/favorite")
     public ApiResponse<Void> favorite(Authentication auth, @PathVariable long id,
-            @RequestBody Map<String, String> body) {
-        races.favorite(CurrentUser.id(auth), id, body.getOrDefault("kind", "WANT"));
+            @RequestBody(required = false) Map<String, String> body) {
+        // 收藏只保留布尔语义；旧客户端传的 kind（想跑/已报名）忽略，一律按收藏处理。
+        races.favorite(CurrentUser.id(auth), id);
         return ApiResponse.success(null);
     }
 

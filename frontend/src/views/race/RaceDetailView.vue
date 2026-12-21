@@ -21,11 +21,11 @@ async function load() {
     race.value = d.race; announcements.value = d.announcements;
   } catch (e) { message.error(errorMessage(e)); }
 }
-async function toggleFavorite(kind: string) {
+async function toggleFavorite() {
   if (!race.value) return;
   try {
-    if (race.value.favoriteKind === kind) await raceApi.unfavorite(race.value.id);
-    else await raceApi.favorite(race.value.id, kind);
+    if (race.value.favorite) await raceApi.unfavorite(race.value.id);
+    else await raceApi.favorite(race.value.id);
     await load();
   } catch (e) { message.error(errorMessage(e)); }
 }
@@ -48,8 +48,7 @@ onMounted(load);
         <p v-if="race.statusNote" class="warn">{{ race.statusNote }}</p>
       </div>
       <div class="actions">
-        <a-button :type="race.favoriteKind === 'WANT' ? 'primary' : 'default'" @click="toggleFavorite('WANT')">想跑</a-button>
-        <a-button :type="race.favoriteKind === 'REGISTERED' ? 'primary' : 'default'" @click="toggleFavorite('REGISTERED')">已报名</a-button>
+        <a-button :type="race.favorite ? 'primary' : 'default'" @click="toggleFavorite">{{ race.favorite ? '已收藏' : '收藏' }}</a-button>
         <a-button v-if="race.registrationUrl" type="primary" :href="race.registrationUrl" target="_blank">官方报名</a-button>
       </div>
     </section>

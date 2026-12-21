@@ -20,14 +20,15 @@ const calendarDays = computed(() => {
   const first = new Date(viewYear.value, viewMonth.value - 1, 1);
   const startOffset = (first.getDay() + 6) % 7;
   const daysInMonth = new Date(viewYear.value, viewMonth.value, 0).getDate();
-  const cells: { day: number; date: string; count: number; inMonth: boolean }[] = [];
+  const todayIso = iso(new Date());
+  const cells: { day: number; date: string; count: number; inMonth: boolean; isToday: boolean }[] = [];
   for (let i = 0; i < startOffset; i++) {
     const d = new Date(viewYear.value, viewMonth.value - 1, i - startOffset + 1);
-    cells.push({ day: d.getDate(), date: iso(d), count: 0, inMonth: false });
+    cells.push({ day: d.getDate(), date: iso(d), count: 0, inMonth: false, isToday: iso(d) === todayIso });
   }
   for (let d = 1; d <= daysInMonth; d++) {
     const date = `${monthKey.value}-${String(d).padStart(2, '0')}`;
-    cells.push({ day: d, date, count: (board.value?.races ?? []).filter(r => r.raceDate === date).length, inMonth: true });
+    cells.push({ day: d, date, count: (board.value?.races ?? []).filter(r => r.raceDate === date).length, inMonth: true, isToday: date === todayIso });
   }
   return cells;
 });
@@ -50,10 +51,10 @@ function shiftMonth(delta: number) {
   viewYear.value = d.getFullYear(); viewMonth.value = d.getMonth() + 1; selectedDay.value = '';
 }
 function pickDay(date: string, count: number) { selectedDay.value = selectedDay.value === date || !count ? '' : date; }
-async function toggleFavorite(race: Race, kind: string) {
+async function toggleFavorite(race: Race) {
   try {
-    if (race.favoriteKind === kind) await raceApi.unfavorite(race.id);
-    else await raceApi.favorite(race.id, kind);
+    if (race.favorite) await raceApi.unfavorite(race.id);
+    else await raceApi.favorite(race.id);
     await load();
   } catch (e) { message.error(errorMessage(e)); }
 }
@@ -73,7 +74,7 @@ onMounted(load);
       </div>
       <div class="hero-actions">
         <a-button :type="tab === 'all' ? 'primary' : 'default'" @click="tab = 'all'">全部赛事</a-button>
-        <a-button :type="tab === 'my' ? 'primary' : 'default'" @click="tab = 'my'">我的赛事<span v-if="my.favorites.length">（{{ my.favorites.length }}）</span></a-button>
+        <a-button :type="tab === 'my' ? 'primary' : 'default'" @click="tab = 'my'">我的收藏<span v-if="my.favorites.length">（{{ my.favorites.length }}）</span></a-button>
       </div>
     </section>
 
@@ -93,9 +94,10 @@ onMounted(load);
         <div class="week-head"><span v-for="w in ['一','二','三','四','五','六','日']" :key="w">周{{ w }}</span></div>
         <div class="days">
           <button v-for="c in calendarDays" :key="c.date" type="button" class="day"
-            :class="{ dim: !c.inMonth, has: c.count > 0, selected: selectedDay === c.date }"
+            :class="{ dim: !c.inMonth, has: c.count > 0, selected: selectedDay === c.date, today: c.isToday }"
             @click="pickDay(c.date, c.count)">
-            {{ c.day }}<i v-if="c.count">{{ c.count > 1 ? c.count : '' }}</i>
+            <span class="day-num">{{ c.day }}</span>
+            <span v-if="c.count" class="day-count">{{ c.count }}场</span>
           </button>
         </div>
         <p class="hint">点有赛事的日期只看当天，再点一次取消。</p>
@@ -103,14 +105,14 @@ onMounted(load);
 
       <section class="panel list-panel">
         <header class="filters">
-          <strong>{{ tab === 'my' ? '我的赛事' : '近期赛事' }}</strong>
+          <strong>{{ tab === 'my' ? '我的收藏' : '近期赛事' }}</strong>
           <a-input v-model:value="keyword" placeholder="搜索赛事、城市" allow-clear style="width:180px" @press-enter="load" @change="load" />
           <select v-model="province" class="filter-select" @change="load"><option value="">省份</option><option v-for="p in board?.provinces ?? []" :key="p" :value="p">{{ p }}</option></select>
           <select v-model="level" class="filter-select" @change="load"><option value="">等级</option><option v-for="l in ['A','B','C','白金标','金标','精英标','标牌']" :key="l" :value="l">{{ l.length === 1 ? '田协' + l + '类' : l }}</option></select>
           <select v-model="status" class="filter-select" @change="load"><option value="">报名状态</option><option v-for="s in ['未开始','报名中','抽签中','待缴费','已截止','已完赛','待官方确认']" :key="s" :value="s">{{ s }}</option></select>
         </header>
         <a-spin :spinning="loading">
-          <div v-if="!shown.length && !loading" class="empty">{{ tab === 'my' ? '还没有收藏赛事，在全部赛事里点「想跑」或「已报名」。' : '暂无符合条件的赛事。' }}</div>
+          <div v-if="!shown.length && !loading" class="empty">{{ tab === 'my' ? '还没有收藏赛事，在全部赛事里点「收藏」。' : '暂无符合条件的赛事。' }}</div>
           <article v-for="race in shown" :key="race.id" class="race-card" @click="router.push('/races/' + race.id)">
             <div class="race-main">
               <h3>{{ race.name }}
@@ -131,10 +133,7 @@ onMounted(load);
             </div>
             <div class="race-side" @click.stop>
               <a-tag :color="statusColor[race.status] ?? 'default'">{{ race.status }}</a-tag>
-              <span class="fav-btns">
-                <a-button size="small" :type="race.favoriteKind === 'WANT' ? 'primary' : 'default'" @click="toggleFavorite(race, 'WANT')">想跑</a-button>
-                <a-button size="small" :type="race.favoriteKind === 'REGISTERED' ? 'primary' : 'default'" @click="toggleFavorite(race, 'REGISTERED')">已报名</a-button>
-              </span>
+              <a-button size="small" :type="race.favorite ? 'primary' : 'default'" @click="toggleFavorite(race)">{{ race.favorite ? '已收藏' : '收藏' }}</a-button>
             </div>
           </article>
         </a-spin>
@@ -159,10 +158,16 @@ onMounted(load);
 .month-nav{display:flex;align-items:center;gap:8px}
 .week-head,.days{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}
 .week-head{color:var(--muted,#84938a);font-size:12px;margin-bottom:6px}
-.day{position:relative;border:0;background:transparent;color:var(--text,#26352d);padding:8px 0;border-radius:8px;cursor:pointer;font-size:14px}
-.day.dim{opacity:.35}.day.has{font-weight:700;color:#197a4e}
-.day i{position:absolute;left:50%;bottom:2px;transform:translateX(-50%);width:14px;height:14px;border-radius:50%;background:#269b65;color:#fff;font-size:10px;font-style:normal;line-height:14px}
-.day.selected{background:#269b65;color:#fff}.day.selected i{background:#fff;color:#197a4e}
+.day{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:1px;min-height:48px;border:0;background:transparent;color:var(--text,#26352d);padding:7px 0 5px;border-radius:8px;cursor:pointer}
+.day-num{font-size:14px;line-height:1.25}
+.day-count{font-size:10px;line-height:1.25;font-weight:600;color:#269b65;letter-spacing:.02em}
+.day.dim{opacity:.35}
+.day.has .day-num{font-weight:700;color:#197a4e}
+.day.today{box-shadow:inset 0 0 0 1px #269b65}
+.day:hover{background:var(--surface-muted,#eef6f1)}
+.day.selected{background:#269b65}
+.day.selected .day-num{color:#fff}
+.day.selected .day-count{color:#cdeeda}
 .hint{color:var(--muted,#84938a);font-size:12px;margin:10px 0 0}
 .filters{justify-content:flex-start!important}
 .filters strong{margin-right:auto}
@@ -173,7 +178,6 @@ onMounted(load);
 .race-card p{margin:0;color:var(--muted,#5b6f62);font-size:13px}
 .race-card .sub{margin-top:3px}
 .race-side{display:flex;flex-direction:column;align-items:flex-end;gap:8px;flex-shrink:0}
-.fav-btns{display:flex;gap:6px}
 .empty{padding:36px 0;text-align:center;color:var(--muted,#84938a)}
 @media(max-width:900px){.race-layout{grid-template-columns:1fr}.race-hero{flex-direction:column;align-items:flex-start}}
 </style>

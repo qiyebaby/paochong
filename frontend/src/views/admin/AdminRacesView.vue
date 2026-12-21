@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
 import { message, Modal, Button as AButton, Input as AInput, Table as ATable, TableColumn as ATableColumn, Drawer as ADrawer, Form as AForm, FormItem as AFormItem } from 'ant-design-vue';
-import { raceApi, type Race } from '../../api/race';
+import { raceApi, type Race, type RaceSyncLog } from '../../api/race';
 import { errorMessage } from '../../api/client';
 
 const races = ref<Race[]>([]);
+const syncLogs = ref<RaceSyncLog[]>([]);
+const syncing = ref(false);
 const keyword = ref('');
 const drawerOpen = ref(false);
 const editingId = ref<number | null>(null);
@@ -28,6 +30,21 @@ const fields: { key: string; label: string; type?: string }[] = [
 async function load() {
   try { races.value = await raceApi.adminList(keyword.value); }
   catch (e) { message.error(errorMessage(e)); }
+}
+async function loadSyncLogs() {
+  try { syncLogs.value = await raceApi.adminSyncLogs(); }
+  catch (e) { message.error(errorMessage(e)); }
+}
+async function manualSync() {
+  syncing.value = true;
+  try {
+    const log = await raceApi.adminSync();
+    if (log.message?.startsWith('同步失败')) message.error(log.message);
+    else message.success(`同步完成：核查 ${log.checkedCount} 场，链接可达 ${log.reachableCount} 个，状态变化 ${log.statusChanges} 处`);
+    await loadSyncLogs();
+    await load();
+  } catch (e) { message.error(errorMessage(e)); }
+  finally { syncing.value = false; }
 }
 function openCreate() {
   editingId.value = null;
@@ -54,7 +71,7 @@ function remove(race: Race) {
     okType: 'danger', onOk: async () => { await raceApi.adminDelete(race.id); message.success('已删除'); await load(); },
   });
 }
-onMounted(load);
+onMounted(() => { load(); loadSyncLogs(); });
 </script>
 
 <template>
@@ -66,6 +83,28 @@ onMounted(load);
         <a-button type="primary" @click="openCreate">新增赛事</a-button>
       </span>
     </header>
+    <section class="sync-panel">
+      <div class="sync-head">
+        <div>
+          <strong>赛事数据同步</strong>
+          <p>赛事内容（日期、报名时间、公告等）更新走人工/AI 检索官方来源后录入；自动同步只核查已配置官方链接的可达性与报名状态推导，不抓取、不改写赛事内容。每周一凌晨自动核查一次，也可手动触发。</p>
+        </div>
+        <a-button type="primary" :loading="syncing" @click="manualSync">手动同步</a-button>
+      </div>
+      <a-table :data-source="syncLogs" row-key="id" size="small" :pagination="false"
+        :locale="{ emptyText: '暂无同步记录，点「手动同步」核查一次。' }">
+        <a-table-column title="时间">
+          <template #default="{ record }">{{ record.triggeredAt?.replace('T', ' ').slice(0, 16) }}</template>
+        </a-table-column>
+        <a-table-column title="触发">
+          <template #default="{ record }">{{ record.triggerType === 'WEEKLY' ? '每周自动' : '手动' }}</template>
+        </a-table-column>
+        <a-table-column title="核查场次" data-index="checkedCount" />
+        <a-table-column title="链接可达" data-index="reachableCount" />
+        <a-table-column title="状态变化" data-index="statusChanges" />
+        <a-table-column title="结果说明" data-index="message" />
+      </a-table>
+    </section>
     <a-table :data-source="races" row-key="id" :pagination="{ pageSize: 20 }">
       <a-table-column title="赛事" data-index="name" />
       <a-table-column title="日期" data-index="raceDate" />
@@ -102,4 +141,8 @@ onMounted(load);
 .admin-races header{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
 .admin-races h1{margin:0;font-size:22px}
 .tools{display:flex;gap:8px}
+.sync-panel{border:1px solid var(--border,#e5e7eb);border-radius:12px;padding:14px 16px;margin-bottom:14px;background:var(--surface,#fff)}
+.sync-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:10px}
+.sync-head p{margin:4px 0 0;color:var(--muted,#5b6f62);font-size:13px;max-width:760px}
+.sync-head .ant-btn{flex-shrink:0}
 </style>

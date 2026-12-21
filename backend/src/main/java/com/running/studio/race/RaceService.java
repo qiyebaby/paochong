@@ -21,13 +21,13 @@ public class RaceService {
         String levelWa, String levelCaa, String status, LocalDate registrationStart,
         LocalDate registrationEnd, LocalDate lotteryDate, LocalDate paymentDeadline,
         String entryFee, String officialWebsite, String registrationUrl, String routeMapUrl,
-        String statusNote, String sourceUrl, String sourceVerifiedAt, String favoriteKind) {}
+        String statusNote, String sourceUrl, String sourceVerifiedAt, boolean favorite) {}
     public record Announcement(long id, long raceId, String category, String title, String url,
         String sourceName, LocalDate publishedAt, boolean official) {}
     public record Board(List<Race> races, List<String> provinces, long monthCount, long upcomingCount,
         long yearCount, long finishedCount, String updatedAt) {}
     public record Detail(Race race, List<Announcement> announcements) {}
-    public record Reminder(long raceId, String raceName, String kind, String type, LocalDate dueDate, long daysLeft) {}
+    public record Reminder(long raceId, String raceName, String type, LocalDate dueDate, long daysLeft) {}
     public record MyRaces(List<Race> favorites, List<Reminder> reminders) {}
     public record RaceInput(String name, String shortName, String edition, LocalDate raceDate, String startTime,
         String province, String city, String district, String countryRegion, String startPoint, String finishPoint,
@@ -61,14 +61,14 @@ public class RaceService {
             str(r.get("official_website")), str(r.get("registration_url")), str(r.get("route_map_url")),
             str(r.get("status_note")), str(r.get("source_url")),
             r.get("source_verified_at") == null ? null : r.get("source_verified_at").toString(),
-            str(r.get("favorite_kind")));
+            Boolean.TRUE.equals(r.get("favorite")));
     }
     private static LocalDate date(Object v) { return v == null ? null : ((Date) v).toLocalDate(); }
     private static String str(Object v) { return v == null ? null : v.toString(); }
     private static long num(Object v) { return ((Number) v).longValue(); }
 
     private static final String SELECT =
-        "SELECT r.*, f.kind AS favorite_kind FROM race_event r LEFT JOIN user_race_favorite f ON f.race_id=r.id AND f.user_id=? ";
+        "SELECT r.*, (f.race_id IS NOT NULL) AS favorite FROM race_event r LEFT JOIN user_race_favorite f ON f.race_id=r.id AND f.user_id=? ";
 
     public Board board(long userId, String month, String province, String level, String status, String keyword) {
         var rows = jdbc.queryForList(SELECT + "ORDER BY r.race_date IS NULL, r.race_date ASC, r.id ASC", userId);
@@ -104,12 +104,11 @@ public class RaceService {
     }
 
     @Transactional
-    public void favorite(long userId, long raceId, String kind) {
-        if (!Set.of("WANT", "REGISTERED").contains(kind)) throw new ApiException(400, "收藏类型不合法");
+    public void favorite(long userId, long raceId) {
         Integer exists = jdbc.queryForObject("SELECT COUNT(*) FROM race_event WHERE id=?", Integer.class, raceId);
         if (exists == null || exists == 0) throw new ApiException(404, "赛事不存在");
-        jdbc.update("MERGE INTO user_race_favorite(user_id,race_id,kind,created_at) KEY(user_id,race_id) VALUES(?,?,?,CURRENT_TIMESTAMP)",
-            userId, raceId, kind);
+        jdbc.update("MERGE INTO user_race_favorite(user_id,race_id,kind,created_at) KEY(user_id,race_id) VALUES(?,?,'FAVORITE',CURRENT_TIMESTAMP)",
+            userId, raceId);
     }
 
     public void unfavorite(long userId, long raceId) {
@@ -122,15 +121,14 @@ public class RaceService {
         LocalDate t = today();
         List<Reminder> reminders = new ArrayList<>();
         for (Race r : favorites) {
-            if (r.registrationEnd() != null && !r.registrationEnd().isBefore(t) && !r.registrationEnd().isAfter(t.plusDays(14))
-                    && "WANT".equals(r.favoriteKind()))
-                reminders.add(new Reminder(r.id(), r.name(), r.favoriteKind(), "报名截止", r.registrationEnd(),
+            if (r.registrationEnd() != null && !r.registrationEnd().isBefore(t) && !r.registrationEnd().isAfter(t.plusDays(14)))
+                reminders.add(new Reminder(r.id(), r.name(), "报名截止", r.registrationEnd(),
                     java.time.temporal.ChronoUnit.DAYS.between(t, r.registrationEnd())));
             if (r.raceDate() != null && !r.raceDate().isBefore(t) && !r.raceDate().isAfter(t.plusDays(14)))
-                reminders.add(new Reminder(r.id(), r.name(), r.favoriteKind(), "比赛日", r.raceDate(),
+                reminders.add(new Reminder(r.id(), r.name(), "比赛日", r.raceDate(),
                     java.time.temporal.ChronoUnit.DAYS.between(t, r.raceDate())));
             if (r.paymentDeadline() != null && !r.paymentDeadline().isBefore(t) && !r.paymentDeadline().isAfter(t.plusDays(14)))
-                reminders.add(new Reminder(r.id(), r.name(), r.favoriteKind(), "缴费截止", r.paymentDeadline(),
+                reminders.add(new Reminder(r.id(), r.name(), "缴费截止", r.paymentDeadline(),
                     java.time.temporal.ChronoUnit.DAYS.between(t, r.paymentDeadline())));
         }
         reminders.sort(Comparator.comparing(Reminder::dueDate));
@@ -139,7 +137,7 @@ public class RaceService {
 
     // ---- 管理端 ----
     public List<Race> adminList(String keyword) {
-        return jdbc.queryForList("SELECT r.*, NULL AS favorite_kind FROM race_event r ORDER BY r.race_date IS NULL, r.race_date ASC")
+        return jdbc.queryForList("SELECT r.*, FALSE AS favorite FROM race_event r ORDER BY r.race_date IS NULL, r.race_date ASC")
             .stream().map(this::map)
             .filter(r -> keyword == null || keyword.isBlank() || (r.name() != null && r.name().contains(keyword))
                 || (r.city() != null && r.city().contains(keyword))).toList();

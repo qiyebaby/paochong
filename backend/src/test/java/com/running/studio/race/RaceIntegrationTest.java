@@ -27,6 +27,7 @@ class RaceIntegrationTest {
     @Autowired RaceService races;
 
     @BeforeEach void clean() {
+        jdbc.update("DELETE FROM race_sync_log");
         jdbc.update("DELETE FROM user_race_favorite");
         jdbc.update("DELETE FROM race_announcement");
         jdbc.update("DELETE FROM race_event WHERE name LIKE '测试%'");
@@ -50,15 +51,59 @@ class RaceIntegrationTest {
         assertEquals("未开始", board.races().stream().filter(r -> r.id() == future).findFirst().orElseThrow().status());
         assertEquals("已完赛", board.races().stream().filter(r -> r.id() == done).findFirst().orElseThrow().status());
 
-        races.favorite(7L, open, "WANT");
+        races.favorite(7L, open);
+        assertTrue(races.detail(7L, open).race().favorite());
+        assertFalse(races.detail(7L, future).race().favorite());
         var my = races.my(7L);
         assertEquals(1, my.favorites().size());
         assertTrue(my.reminders().stream().anyMatch(r -> r.type().equals("报名截止") && r.daysLeft() == 5));
+
+        // 旧版想跑/已报名收藏行兼容：行存在即已收藏，迁移后 kind 统一为 FAVORITE。
+        jdbc.update("INSERT INTO user_race_favorite(user_id,race_id,kind) VALUES(7,?,'REGISTERED')", future);
+        assertTrue(races.detail(7L, future).race().favorite());
+        assertEquals(2, races.my(7L).favorites().size());
+        races.unfavorite(7L, future);
+        assertEquals("20", jdbc.queryForObject(
+            "SELECT setting_value FROM sys_setting WHERE setting_key='schema.version'", String.class));
 
         races.adminAddAnnouncement(open, new RaceService.AnnouncementInput("竞赛规程", "测试规程", "https://example.com/rules", "组委会", today, true));
         assertEquals(1, races.detail(7L, open).announcements().size());
         races.adminDelete(open);
         assertEquals(0, races.my(7L).favorites().size());
+    }
+
+    @Test void syncChecksLinksAndStatusChanges() {
+        LocalDate today = RaceService.today();
+        long a = races.adminCreate(input("测试同步马拉松", today.plusDays(60), today.minusDays(5), today.plusDays(5)));
+        long b = races.adminCreate(input("测试无链接马拉松", today.plusDays(90), today.plusDays(10), today.plusDays(30)));
+        jdbc.update("UPDATE race_event SET official_website='https://ok.example.com',"
+            + "registration_url='https://ok.example.com',source_url='https://bad.example.com',"
+            + "last_status='未开始' WHERE id=?", a);
+        jdbc.update("UPDATE race_event SET official_website=NULL,registration_url=NULL,source_url=NULL,"
+            + "last_status='未开始' WHERE id=?", b);
+        RaceSyncService sync = new RaceSyncService(jdbc, url -> url.contains("ok.example"));
+
+        var log = sync.sync("MANUAL");
+        assertEquals("MANUAL", log.triggerType());
+        assertTrue(log.checkedCount() >= 2);
+        assertEquals(1, log.reachableCount(), "去重后只有 ok.example.com 可达");
+        assertTrue(log.statusChanges() >= 1);
+        assertTrue(log.message().contains("测试同步马拉松：未开始→报名中"), log.message());
+        assertEquals(Boolean.TRUE, jdbc.queryForObject(
+            "SELECT last_link_ok FROM race_event WHERE id=?", Boolean.class, a));
+        assertEquals("报名中", jdbc.queryForObject(
+            "SELECT last_status FROM race_event WHERE id=?", String.class, a));
+
+        var weekly = sync.sync("WEEKLY");
+        assertEquals("WEEKLY", weekly.triggerType());
+        var logs = sync.recentLogs(20);
+        assertEquals(2, logs.size());
+        assertEquals("WEEKLY", logs.get(0).triggerType());
+
+        assertTrue(HttpRaceLinkChecker.isReachable(200));
+        assertTrue(HttpRaceLinkChecker.isReachable(403));
+        assertFalse(HttpRaceLinkChecker.isReachable(404));
+        assertFalse(HttpRaceLinkChecker.isReachable(500));
     }
 
     @Test void seedRacesPresent() {
