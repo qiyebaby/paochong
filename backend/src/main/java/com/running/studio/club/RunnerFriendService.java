@@ -28,7 +28,7 @@ public class RunnerFriendService {
     public record FriendResult(String status, String message) {}
     public record RecentActivity(String activityId, String name, String sportType, String startTime,
                                  BigDecimal distanceM, Integer durationS, Integer averageHeartRate,
-                                 Integer averageCadence) {}
+                                 Integer averageCadence, String trainingLabel) {}
     public record Homepage(String userId, String nickname, String avatar, String runnerCode,
                            String signature, String city, boolean shared, boolean detailShared, String relation,
                            BigDecimal last30DistanceM, BigDecimal totalDistanceM, long runCount,
@@ -261,14 +261,15 @@ public class RunnerFriendService {
             Long count = jdbc.queryForObject("SELECT COUNT(*) " + where, Long.class, target, cutoff, self);
             runCount = count == null ? 0 : count;
             recent = jdbc.query("SELECT a.id,a.activity_name,a.sport_type,a.start_time,a.distance_m,a.duration_s,"
-                    + "a.average_heart_rate,a.average_cadence " + where
+                    + "a.average_heart_rate,a.average_cadence,a.training_label " + where
                     + " ORDER BY a.start_time DESC,a.id DESC LIMIT ? OFFSET ?",
                     (row, index) -> new RecentActivity(String.valueOf(row.getLong("id")),
                     row.getString("activity_name"), row.getString("sport_type"),
                     row.getTimestamp("start_time") == null ? null : row.getTimestamp("start_time").toInstant().toString(),
                     row.getBigDecimal("distance_m"), (Integer) row.getObject("duration_s"),
                     self || shareHr ? (Integer) row.getObject("average_heart_rate") : null,
-                    self || shareDyn ? (Integer) row.getObject("average_cadence") : null),
+                    self || shareDyn ? (Integer) row.getObject("average_cadence") : null,
+                    row.getString("training_label")),
                     target, cutoff, self, size, (current - 1) * size);
         }
         return new Homepage(card.userId(), card.nickname(), card.avatar(), card.runnerCode(), card.signature(),

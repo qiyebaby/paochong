@@ -158,7 +158,7 @@ export interface FriendHomepage {
   city:string|null;shared:boolean;detailShared:boolean;relation:string;last30DistanceM:number|null;
   totalDistanceM:number|null;runCount:number;clubCount:number;historyDays:number;
   recent:{activityId:string;name:string;sportType:string;startTime:string;distanceM:number|null;
-    durationS:number|null;averageHeartRate:number|null;averageCadence:number|null}[];
+    durationS:number|null;averageHeartRate:number|null;averageCadence:number|null;trainingLabel:string|null}[];
   recentTotal:number;page:number;pageSize:number;
 }
 export const friendApi={
