@@ -4,7 +4,7 @@ import {Alert,Button,Input,QRCode,Radio,message} from 'ant-design-vue';
 import {send,get,errorMessage} from '../../api/client';
 import type {DeviceConfig} from '../../types/device';
 import SyncScopeSelect from './SyncScopeSelect.vue';
-import {resolveBookmarkTarget} from './bookmark-origin';
+import {classifyBookmarkAccess,resolveBookmarkTarget} from './bookmark-origin';
 import {DEFAULT_SYNC_SCOPE,syncScopeLabel,syncScopePayload} from './sync-scope';
 const props=defineProps<{device:DeviceConfig}>();
 const emit=defineEmits<{(e:'updated'):void}>();
@@ -14,6 +14,11 @@ const result=ref<{ok:boolean;message:string}>();watch(result,value=>{if(value){i
 const mode=ref<'cloud'|'trainingcamp'>('trainingcamp');
 const tcStatus=ref<{hasCredentials:boolean;loginUrl:string}>();
 const tcHeaders=ref('');const tcConnecting=ref(false);const tcSyncing=ref(false);
+const accessKind=classifyBookmarkAccess(window.location.origin);
+const accessGuide=accessKind==='loopback'?'你正用本机地址访问：用「一键连接书签」自动回传即可。'
+  :accessKind==='https'?'你正用 https 域名访问：用「一键连接书签」自动回传即可。'
+  :accessKind==='lan'?'你正用局域网 IP 访问：若浏览器和跑虫在同一台电脑，可用一键书签自动回传；若在其他电脑上访问（回传 localhost 会指向那台电脑自己），请用「复制连接信息书签」，回本页粘贴完成连接。'
+  :'当前是 http 公网地址，自动回传可能被浏览器拦截：请用「复制连接信息书签」粘贴连接，或部署 https 后用一键书签。';
 function openTrainingCamp(){window.open('https://health.cloud.huawei.com/TrainingCamp','_blank');}
 async function loadTcStatus(){try{tcStatus.value=await get('/devices/'+props.device.id+'/huawei/trainingcamp/status');}catch{/* 旧后端无此接口时保持未连接 */}}
 async function tcConnect(){
@@ -25,6 +30,14 @@ async function tcConnect(){
     await loadTcStatus();emit('updated');
   }catch(cause){result.value={ok:false,message:errorMessage(cause)};}
   finally{tcConnecting.value=false;}
+}
+async function pasteAndConnect(){
+  try{
+    const text=await navigator.clipboard.readText();
+    if(!text.trim()){message.warning('剪贴板是空的：先去训练营点「复制连接信息」书签，再回来粘贴');return;}
+    tcHeaders.value=text;
+  }catch{message.warning('浏览器不允许自动读取剪贴板（局域网 http 常见）：请在下方输入框按 Ctrl+V 粘贴，再点「完成连接」');return;}
+  await tcConnect();
 }
 async function tcSync(){
   if(tcSyncing.value)return;
@@ -40,21 +53,27 @@ async function tcSync(){
 // 一键书签：脚本在训练营页面上下文运行，先扫描 local/sessionStorage 与 cookie 里的
 // 会话凭证；找不到则拦截页面自身发出的 activityRecord 请求头（用户点一次运动记录触发），
 // 再凭一次性配对码把凭证直接发回本机跑虫，全程不用手动复制。
-const bookmarklet=ref('');const pairingBusy=ref(false);const bookmarkNote=ref('');let pollTimer:number|undefined;
-function buildBookmarklet(code:string,configuredOrigin?:string|null){
+const bookmarklet=ref('');const copyBookmarkletHref=ref('');const pairingBusy=ref(false);const bookmarkNote=ref('');let pollTimer:number|undefined;
+function buildBookmarklet(code:string,configuredOrigin?:string|null,delivery:'auto'|'copy'='auto'){
   // 回传地址自动识别：局域网IP改localhost同端口、https域名直用、后台配置优先
   const resolved=resolveBookmarkTarget(window.location.origin,configuredOrigin);
-  bookmarkNote.value=resolved.note;
+  bookmarkNote.value=delivery==='copy'?'复制模式：不回传网络，连接信息经剪贴板粘贴到本页（不经聊天）':resolved.note;
   const target=resolved.origin+'/api/huawei/trainingcamp/bookmark-connect';
   const loopbackOpt=resolved.loopback?",targetAddressSpace:'loopback'":'';
   const script=`(function(){var CODE=${JSON.stringify(code)},TARGET=${JSON.stringify(target)};
 if(location.hostname!=='health.cloud.huawei.com'){alert('请先打开华为训练营并登录，再点这个书签');return;}
 function box(t){var d=document.getElementById('pc-hw-box');if(!d){d=document.createElement('div');d.id='pc-hw-box';d.style.cssText='position:fixed;z-index:999999;top:16px;right:16px;max-width:340px;background:#fff;color:#222;border:2px solid #269B65;border-radius:10px;padding:14px 16px;font:14px/1.6 sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.25)';document.body.appendChild(d);}d.textContent=t;}
 var sent=false;
-function send(auth,cid,ver){if(sent||!auth||!cid)return;sent=true;box('已捕获训练营凭证，正在连接跑虫…');
+function send(auth,cid,ver){if(sent||!auth||!cid)return;sent=true;
+${delivery==='copy'
+?`var text='Authorization: '+auth+'\\nx-client-id: '+cid+(ver?'\\nx-version: '+ver:'')+(document.cookie?'\\nCookie: '+document.cookie:'');
+function done(){box('✅ 连接信息已复制！回到跑虫页面，点「从剪贴板粘贴并连接」（或在输入框 Ctrl+V 后点完成连接）。不要把这段内容发给任何人。');}
+function fallback(){var ta=document.createElement('textarea');ta.value=text;ta.style.cssText='position:fixed;top:70px;right:16px;z-index:999999;width:340px;height:110px';document.body.appendChild(ta);ta.focus();ta.select();try{document.execCommand('copy');done();}catch(e){box('自动复制失败：请手动复制右上角文本框里的连接信息，回跑虫粘贴。不要发给任何人。');}}
+if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(text).then(done,fallback);else fallback();`
+:`box('已捕获训练营凭证，正在连接跑虫…');
 fetch(TARGET,{method:'POST'${loopbackOpt},headers:{'Content-Type':'application/json'},body:JSON.stringify({code:CODE,authorization:auth,clientId:cid,version:ver||'',cookie:document.cookie||''})})
 .then(function(r){return r.json();}).then(function(j){box(j&&j.code===0?'✅ 连接成功！回到跑虫页面即可同步运动记录。':'连接失败：'+((j&&j.message)||'未知错误')+'（配对码可能已过期，回跑虫重新生成书签）');})
-.catch(function(){box('连接失败：没连上本机跑虫，请确认跑虫后端正在运行，再回跑虫重新生成书签重试。');});}
+.catch(function(){box('连接失败：没连上跑虫。若浏览器和跑虫不在同一台电脑（局域网其他电脑访问），自动回传会指向你这台电脑，请改用跑虫里的「复制连接信息书签」；同机请确认跑虫后端正在运行，再重新生成书签重试。');});`}}
 function scan(){var auth='',cid='',ver='';
 function eat(k,v){if(!v||typeof v!=='string')return;var m=v.match(/Bearer\\s+[A-Za-z0-9._~+\\/-]+/);if(m&&!auth)auth=m[0];
 if(!auth&&/token|auth/i.test(k)){var j=v.match(/eyJ[A-Za-z0-9._-]+/);if(j)auth='Bearer '+j[0];}
@@ -64,7 +83,7 @@ if(!ver&&/version/i.test(k)&&/HealthKit/i.test(v))ver=v;}
 try{var o=JSON.parse(v);(function walk(x,key){if(!x)return;if(typeof x==='string')eat(key,x);else if(typeof x==='object')Object.keys(x).forEach(function(kk){walk(x[kk],kk);});})(o,k);}catch(e){}}}catch(e){}});
 eat('cookie',document.cookie);return[auth,cid,ver];}
 var f=scan();if(f[0]&&f[1]){send(f[0],f[1],f[2]);return;}
-box('跑虫：正在等待训练营请求…请在本页点击「运动记录」（或切换月份/刷新记录列表，不要刷新整个页面），捕获后会自动连接。');
+box('跑虫：正在等待训练营请求…请在本页点击「运动记录」（或切换月份/刷新记录列表，不要刷新整个页面），捕获后会自动${delivery==='copy'?'复制连接信息':'连接'}。');
 var of=window.fetch;window.fetch=function(input,init){try{var url=typeof input==='string'?input:(input&&input.url)||'';
 var h=new Headers((init&&init.headers)||(input&&input.headers)||{});var a=h.get('authorization'),c=h.get('x-client-id');
 if(a&&c&&(url.indexOf('activityRecord')>-1||url.indexOf('dbankcloud')>-1))setTimeout(function(){send(a,c,h.get('x-version'));},0);}catch(e){}
@@ -86,6 +105,14 @@ async function genBookmarklet(){
     pollTimer=window.setInterval(async()=>{await loadTcStatus();if(tcStatus.value?.hasCredentials){window.clearInterval(pollTimer);message.success('训练营连接成功，可以同步了');emit('updated');}},3000);
   }catch(cause){result.value={ok:false,message:errorMessage(cause)};}
   finally{pairingBusy.value=false;}
+}
+function genCopyBookmarklet(){
+  copyBookmarkletHref.value=buildBookmarklet('','', 'copy');
+  message.success('复制书签已生成，拖到书签栏后去训练营点它，再回本页粘贴');
+}
+async function copyBookmarkletScript(text:string){
+  try{await navigator.clipboard.writeText(text);message.success('书签脚本已复制，可在书签管理器里新建书签粘贴为网址');}
+  catch{message.warning('自动复制失败，请直接拖动按钮到书签栏');}
 }
 async function copyBookmarklet(){
   try{await navigator.clipboard.writeText(bookmarklet.value);message.success('书签脚本已复制，可在书签管理器里新建书签粘贴为网址');}
@@ -148,23 +175,28 @@ onMounted(()=>{loadStatus();loadTcStatus();});
       <Alert type="warning" show-icon class="page-alert"
         message="实验功能（非官方）：用华为训练营网页端接口读取你自己账号的运动记录，含 GPS 轨迹、心率、步频、海拔。登录凭证加密保存在本机，与现有云同步凭证互不影响；两种方式拉到的同一条记录会自动去重合并。凭证失效时重新登录粘贴即可。" />
       <p class="form-note" v-if="tcStatus?.hasCredentials">训练营已连接，可以同步运动记录了。</p>
+      <Alert type="info" show-icon class="page-alert" :message="accessGuide" />
       <ol class="steps">
-        <li>点「生成一键连接书签」，把出现的绿色按钮拖到浏览器书签栏（书签含 10 分钟有效的一次性配对码，过期重新生成）。</li>
+        <li>本机或 https 域名访问：点「生成一键连接书签」，把绿色按钮拖到书签栏（10 分钟有效的一次性配对码）；局域网其他电脑访问：点「生成复制连接信息书签」拖到书签栏。</li>
         <li>点「打开华为训练营登录」，登录后进入运动记录页面确认能看到记录。</li>
-        <li>在训练营页面点一下书签栏里的「连接跑虫」——浏览器若弹窗询问是否允许访问本地网络，点「允许」；凭证会自动发回本机跑虫并验证保存，不用复制任何东西。若提示等待，点击页面里的「运动记录」或切换月份触发一次请求即可（不要刷新整个页面）。</li>
-        <li>回到本页看到「训练营已连接」即可同步。书签用不上时，下方手动粘贴方式仍可兜底。</li>
+        <li>在训练营页面点书签：一键书签会自动发回跑虫（弹窗询问访问本地网络点「允许」）；复制书签会把连接信息复制到剪贴板。若提示等待，点击「运动记录」或切换月份触发一次请求（不要刷新整个页面）。</li>
+        <li>复制模式回到本页点「从剪贴板粘贴并连接」；看到「训练营已连接」即可同步。连接信息不要发给任何人。</li>
       </ol>
       <div class="huawei-controls">
         <Button type="primary" :loading="pairingBusy" @click="genBookmarklet">生成一键连接书签</Button>
         <a v-if="bookmarklet" :href="bookmarklet" class="bookmarklet" @click.prevent="message.info('把这个按钮拖到书签栏，再去训练营页面点它')">🔖 连接跑虫（拖到书签栏）</a>
         <Button v-if="bookmarklet" @click="copyBookmarklet">复制书签脚本</Button>
+        <Button :type="accessKind==='lan'||accessKind==='http-public'?'primary':'default'" @click="genCopyBookmarklet">生成复制连接信息书签</Button>
+        <a v-if="copyBookmarkletHref" :href="copyBookmarkletHref" class="bookmarklet copy" @click.prevent="message.info('把这个按钮拖到书签栏，再去训练营页面点它复制连接信息')">📋 复制连接信息（拖到书签栏）</a>
+        <Button v-if="copyBookmarkletHref" @click="copyBookmarkletScript(copyBookmarkletHref)">复制该书签脚本</Button>
         <Button @click="openTrainingCamp">打开华为训练营登录</Button>
       </div>
-      <p class="form-note" v-if="bookmarkNote">{{bookmarkNote}}。本地用 localhost、127.0.0.1 或局域网 IP 访问都能自动识别；部署到 https 域名后也自动用该域名，一般不用配置。</p>
-      <p class="form-note">手动兜底（书签失效时）：训练营页面按 F12 → 网络/Network → 刷新 → 点 activityRecord:query 请求，复制请求标头整段粘贴到下面。</p>
-      <Input.TextArea v-model:value="tcHeaders" :rows="4" placeholder="粘贴 activityRecord:query 的请求标头（Authorization: Bearer ... 与 x-client-id: ...）"/>
+      <p class="form-note" v-if="bookmarkNote">{{bookmarkNote}}。localhost/127 与部署 https 域名自动回传；局域网 IP 仅同机自动回传，其他电脑请用复制连接信息书签。</p>
+      <p class="form-note">复制模式/手动兜底：把连接信息粘贴到下面（格式自动识别），或点「从剪贴板粘贴并连接」。书签失效时也可 F12 → 网络 → activityRecord:query 复制请求标头整段粘贴。</p>
+      <Input.TextArea v-model:value="tcHeaders" :rows="4" placeholder="粘贴连接信息（Authorization: Bearer ... 与 x-client-id: ...）"/>
       <div class="huawei-controls">
-        <Button type="primary" :loading="tcConnecting" :disabled="!tcHeaders.trim()" @click="tcConnect">完成连接</Button>
+        <Button type="primary" :loading="tcConnecting" @click="pasteAndConnect">从剪贴板粘贴并连接</Button>
+        <Button :loading="tcConnecting" :disabled="!tcHeaders.trim()" @click="tcConnect">完成连接</Button>
         <SyncScopeSelect v-model="syncScopeKey" :disabled="tcSyncing"/>
         <Button type="primary" :loading="tcSyncing" :disabled="!tcStatus?.hasCredentials||!device.enabled" @click="tcSync">同步运动记录</Button>
         <span v-if="!device.enabled" class="form-note">华为不是当前数据来源，启用后才能同步</span>
@@ -208,6 +240,7 @@ onMounted(()=>{loadStatus();loadTcStatus();});
 <style scoped>
 .steps{margin:12px 0;padding-left:20px;line-height:1.9}
 .huawei-controls{display:flex;gap:10px;margin:14px 0;flex-wrap:wrap}
+.bookmarklet.copy{background:#1677ff}
 .bookmarklet{display:inline-flex;align-items:center;height:32px;padding:0 14px;border-radius:6px;background:#269B65;color:#fff;font-weight:600;cursor:grab;text-decoration:none}
 .auth-qr{display:flex;flex-direction:column;align-items:flex-start;gap:10px;margin:14px 0}
 </style>

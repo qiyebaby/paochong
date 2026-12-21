@@ -3,6 +3,18 @@
 // localhost 有豁免；部署 https 域名则直接回传该域名。
 // 后台配置了公开访问地址时以配置为准（反向代理/域名与访问地址不一致时用）。
 export interface BookmarkTarget { origin: string; loopback: boolean; note: string }
+export type BookmarkAccessKind = 'loopback' | 'lan' | 'https' | 'http-public';
+// 当前访问方式决定书签模式：本机/https 可自动回传；局域网 IP 只有浏览器与跑虫同机时
+// 自动回传 localhost 才成立，其他电脑必须用复制模式（回传会指向那台电脑自己）。
+export function classifyBookmarkAccess(currentOrigin: string): BookmarkAccessKind {
+  try {
+    const u = new URL(currentOrigin);
+    if (u.protocol === 'https:') return 'https';
+    if (isLoopback(u.hostname)) return 'loopback';
+    if (isPrivateIpv4(u.hostname) || u.hostname.endsWith('.local')) return 'lan';
+  } catch { /* fallthrough */ }
+  return 'http-public';
+}
 
 function isPrivateIpv4(host: string): boolean {
   const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
