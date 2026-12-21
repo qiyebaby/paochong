@@ -217,11 +217,17 @@ public class GarminService {
             // provider_sync_log has a fixed status CHECK; partial outcomes retain explicit counters/messages.
             log.setStatus("PARTIAL".equals(status) ? "FAILED" : "SUCCEEDED"); log.setEndedAt(DeviceService.now());
             log.setTotalCount(received); log.setSuccessCount(received - failed); log.setFailureCount(failed + fitFail);
-            log.setErrorMessage("佳明同步完成：拉取 " + received + " 条，新增 " + created
-                + " 条，已存在跳过 " + existing + " 条，其中更新指标 " + updated + " 条，轨迹已补齐 " + fitOk + " 条，轨迹待获取 " + trackPending + " 条，失败 " + (failed + fitFail) + " 条"
-                + (fitUnavailable > 0 ? "（暂未提供 FIT " + fitUnavailable + " 条）" : "")
-                + (fitFail > 0 ? "（FIT/详情补齐失败 " + fitFail + " 条：" + firstFitError + "，下次同步重试）" : "")
-                + (failed > 0 ? "（记录处理失败 " + failed + " 条，下次同步重试）" : ""));
+            // 简洁结果：只列非零项，失败保留原因
+            StringBuilder msg = new StringBuilder("佳明同步完成：");
+            msg.append(created > 0 ? "新增 " + created + " 条" : "没有新记录");
+            if (fitOk > 0) msg.append("，轨迹已补齐 ").append(fitOk).append(" 条");
+            if (existing > 0) msg.append("，已存在跳过 ").append(existing).append(" 条");
+            if (updated > 0) msg.append("，更新指标 ").append(updated).append(" 条");
+            if (trackPending > 0) msg.append("，轨迹待获取 ").append(trackPending).append(" 条");
+            if (fitUnavailable > 0) msg.append("（暂未提供 FIT ").append(fitUnavailable).append(" 条）");
+            if (fitFail > 0) msg.append("，补齐失败 ").append(fitFail).append(" 条：").append(firstFitError).append("，下次同步重试");
+            if (failed > 0) msg.append("，处理失败 ").append(failed).append(" 条，下次同步重试");
+            log.setErrorMessage(msg.toString());
             logs.updateById(log);
             return Map.ofEntries(Map.entry("received", received), Map.entry("created", created), Map.entry("existing", existing), Map.entry("updated", updated),
                 Map.entry("fitOk", fitOk), Map.entry("trackPending", trackPending), Map.entry("fitFail", fitFail), Map.entry("fitUnavailable", fitUnavailable), Map.entry("failed", failed),

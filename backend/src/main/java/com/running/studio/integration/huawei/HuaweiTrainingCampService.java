@@ -294,8 +294,9 @@ public class HuaweiTrainingCampService {
                 int r = upsert(user, deviceId, records.get(i), detail);
                 if (r > 0) created++; else if (r == 0) existing++;
             }
-            String message = "训练营同步完成（" + scope.label() + "）：拉取 " + records.size() + " 条，新增 " + created
-                + " 条，已存在更新 " + existing + " 条，含GPS轨迹 " + withGps + " 条"
+            String message = "华为同步完成：" + (created > 0 ? "新增 " + created + " 条" : "没有新记录")
+                + (withGps > 0 ? "，含GPS轨迹 " + withGps + " 条" : "")
+                + (existing > 0 ? "，已存在更新 " + existing + " 条" : "")
                 + (detailFailed > 0 ? "，详情采样失败 " + detailFailed + " 条（概要已入库）" : "");
             log.setStatus("SUCCEEDED"); log.setEndedAt(DeviceService.now());
             log.setTotalCount(records.size()); log.setSuccessCount(created + existing); log.setFailureCount(detailFailed);

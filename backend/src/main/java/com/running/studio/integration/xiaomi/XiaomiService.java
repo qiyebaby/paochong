@@ -217,7 +217,8 @@ public class XiaomiService {
             }
             log.setStatus("SUCCEEDED"); log.setEndedAt(DeviceService.now());
             log.setTotalCount(received); log.setSuccessCount(created + existing); log.setFailureCount(0);
-            log.setErrorMessage("小米同步完成（" + scope.label() + "）：拉取 " + received + " 条，新增 " + created + " 条，已存在 " + existing + " 条");
+            log.setErrorMessage("小米同步完成：" + (created > 0 ? "新增 " + created + " 条" : "没有新记录")
+                + (existing > 0 ? "，已存在跳过 " + existing + " 条" : ""));
             logs.updateById(log);
             return Map.of("received", received, "created", created, "existing", existing,
                 "message", log.getErrorMessage());
