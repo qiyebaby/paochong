@@ -1,36 +1,41 @@
 <script setup lang="ts">
 import {computed,onActivated,onBeforeUnmount,onDeactivated,onMounted,ref,watch} from 'vue';
 import {useRoute,useRouter} from 'vue-router';
-import {Empty,Spin} from 'ant-design-vue';
+import {Empty,Skeleton} from 'ant-design-vue';
 import {clubManageApi,clubTypeLabels,roleLabels,type ClubCard,type MyClubs} from '../../api/club';
 import {errorMessage} from '../../api/client';
 import {toastOnError} from '../../error-toast';
 import ClubDetailView from './ClubDetailView.vue';
 defineProps<{embedded?:boolean}>();
 const route=useRoute();const router=useRouter();
-const mine=ref<MyClubs>({created:[],joined:[]});const loading=ref(false);
+const mine=ref<MyClubs>({created:[],joined:[]});const loading=ref(true);const loaded=ref(false);
 const selectedId=ref('');
 const error=ref('');toastOnError(error);
 let active=false;let request=0;
 const clubs=computed<ClubCard[]>(()=>[...mine.value.created,...mine.value.joined]);
 const selected=computed(()=>clubs.value.find(c=>c.id===selectedId.value));
 async function load(){
- const id=++request;loading.value=true;
+ const id=++request;if(!loaded.value)loading.value=true;
  try{
   const result=await clubManageApi.mine();
   if(id!==request)return;
-  mine.value=result;error.value='';
+  const all=[...result.created,...result.joined];
   const wanted=typeof route.query.club==='string'?route.query.club:'';
-  if(!clubs.value.some(c=>c.id===selectedId.value))
-   selectedId.value=clubs.value.some(c=>c.id===wanted)?wanted:(clubs.value[0]?.id??'');
-  if(selectedId.value)void markRead(selectedId.value);
+  if(!all.some(c=>c.id===selectedId.value))
+   selectedId.value=all.some(c=>c.id===wanted)?wanted:(all[0]?.id??'');
+  // 选中跑团即将展示，先清未读徽标再渲染，避免红点闪现后消失
+  const sel=all.find(c=>c.id===selectedId.value);const hadUnread=!!sel?.unreadCount;
+  if(sel)sel.unreadCount=0;
+  mine.value=result;error.value='';loaded.value=true;
+  if(selectedId.value&&hadUnread)void markRead(selectedId.value,true);
  }catch(cause){if(id===request)error.value=errorMessage(cause);}
  finally{if(id===request)loading.value=false;}
 }
-async function markRead(id:string){
+async function markRead(id:string,force=false){
  const club=clubs.value.find(c=>c.id===id);
- if(!club||!club.unreadCount)return;
- try{await clubManageApi.markRead(id);club.unreadCount=0;}catch{/* 已读标记失败不打扰 */}
+ if(club)club.unreadCount=0;
+ if(!force&&!club)return;
+ try{await clubManageApi.markRead(id);}catch{/* 已读标记失败不打扰 */}
 }
 function select(club:ClubCard){
  if(selectedId.value===club.id)return;
@@ -49,8 +54,8 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
 </script>
 <template>
  <div v-if="!embedded" class="page-heading"><div><div class="overline">RUNNING CLUB</div><h1>我的跑团</h1></div></div>
- <Spin :spinning="loading">
-  <div v-if="clubs.length" class="my-club-layout">
+ <div v-if="loading&&!loaded" class="my-club-layout" aria-busy="true"><aside class="club-list panel"><Skeleton active :paragraph="{rows:6}"/></aside><section class="club-main panel skeleton-main"><Skeleton active :paragraph="{rows:10}"/></section></div>
+  <div v-else-if="clubs.length" class="my-club-layout">
    <aside class="club-list panel">
     <div class="list-head">
      <div><h2>我的跑团</h2><p>已加入 {{clubs.length}} 个跑团</p></div>
@@ -73,12 +78,11 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
     <ClubDetailView v-if="selected" :key="selected.id" :club-id="selected.id" embedded @changed="load"/>
    </section>
   </div>
-  <div v-else-if="!loading" class="empty-state">
+  <div v-else class="empty-state">
    <Empty description="你还没有加入任何跑团">
     <button type="button" class="join-btn large" @click="router.push('/club/plaza')">去跑团广场看看</button>
    </Empty>
   </div>
- </Spin>
 </template>
 <style scoped>
 .my-club-layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:18px;align-items:start}
@@ -101,7 +105,7 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
 .role-tag.owner{background:#E9F5ED;color:#197A4E;font-weight:600}
 .unread-badge{position:absolute;top:8px;right:8px;min-width:18px;padding:0 5px;border-radius:999px;background:#dc2626;color:#fff;font-size:11px;line-height:18px;text-align:center;font-weight:600}
 .list-tip{margin:14px 6px 2px;font-size:12px;color:#84938A;line-height:1.7}
-.club-main{min-width:0}
+.club-main{min-width:0}.skeleton-main{padding:22px;border-radius:16px}
 .empty-state{padding:56px 20px;border:1px dashed var(--border);border-radius:16px;background:var(--surface)}
 :global([data-theme='dark'] .club-item:hover){background:#17301F}
 :global([data-theme='dark'] .club-item.selected){background:#17301F;border-color:#245C3A}

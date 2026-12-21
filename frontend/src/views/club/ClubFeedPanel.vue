@@ -7,7 +7,7 @@ import {errorMessage} from '../../api/client';
 const props=defineProps<{clubId:string;clubName?:string}>();
 const joins=ref<ClubMember[]>([]);
 const items=ref<ClubFeedItem[]>([]);const total=ref(0);const page=ref(1);const pageSize=10;
-const loading=ref(false);const detail=ref<ClubActivityDetail>();const detailOpen=ref(false);const detailLoading=ref(false);
+const loading=ref(false);const loaded=ref(false);const detail=ref<ClubActivityDetail>();const detailOpen=ref(false);const detailLoading=ref(false);
 const sportLabels:Record<string,string>={OUTDOOR_RUN:'户外跑',INDOOR_RUN:'室内跑',TRAIL_RUN:'越野跑'};
 function km(m:number|null){return m==null?'—':(m/1000).toFixed(2)+' km';}
 function duration(s:number|null){if(s==null)return '—';const h=Math.floor(s/3600),m=Math.floor(s%3600/60),sec=s%60;return (h?h+':':'')+String(m).padStart(2,'0')+':'+String(sec).padStart(2,'0');}
@@ -16,7 +16,7 @@ function when(value:string){return new Date(value).toLocaleString('zh-CN',{month
 function ago(value:string){const diff=Date.now()-new Date(value).getTime();const mins=Math.floor(diff/60000);
  if(mins<1)return '刚刚';if(mins<60)return mins+'分钟前';const hours=Math.floor(mins/60);
  if(hours<24)return hours+'小时前';const days=Math.floor(hours/24);return days<30?days+'天前':when(value);}
-async function load(){loading.value=true;try{const result=await clubActivityApi.feed(props.clubId,page.value,pageSize);items.value=result.records;total.value=result.total;
+async function load(){if(!loaded.value)loading.value=true;try{const result=await clubActivityApi.feed(props.clubId,page.value,pageSize);items.value=result.records;total.value=result.total;loaded.value=true;
   if(page.value===1){try{const members=await clubMemberApi.members(props.clubId);
    joins.value=members.filter(m=>!m.self&&Date.now()-new Date(m.joinedAt).getTime()<30*86400000)
     .sort((a,b)=>+new Date(b.joinedAt)-+new Date(a.joinedAt)).slice(0,3);}catch{joins.value=[];}}
@@ -38,9 +38,9 @@ const routePoints=computed(()=>routeSegments.value.join(' '));
 onMounted(load);onActivated(load);watch(()=>props.clubId,load);
 </script>
 <template>
- <Spin :spinning="loading">
+ <Spin :spinning="loading&&!loaded">
   <p class="feed-hint">只展示成员授权共享的记录；心率、步频、GPS 按成员各自的共享设置显示，GPS 默认隐藏。自己的记录可单独隐藏。</p>
-  <Empty v-if="!loading&&!items.length" description="暂无共享的跑步记录"/>
+  <Empty v-if="loaded&&!items.length" description="暂无共享的跑步记录"/>
   <ul v-else class="feed-list">
    <li v-for="member in joins" :key="'join-'+member.userId" class="join-item">
     <img v-if="member.avatar" :src="member.avatar" alt=""/>
