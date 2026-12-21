@@ -195,9 +195,8 @@ public class HuaweiService {
             }
             log.setStatus("SUCCEEDED"); log.setEndedAt(DeviceService.now());
             log.setTotalCount(sessions.size()); log.setSuccessCount(created + existing); log.setFailureCount(0);
-            log.setErrorMessage("华为同步完成（" + scope.label() + "）：拉取 " + sessions.size() + " 条，新增 " + created
-                + " 条，已存在更新 " + existing + " 条，含心率 " + withHr + " 条，分圈/采样已按分钟分段补齐；"
-                + "华为云端不提供GPS轨迹"
+            log.setErrorMessage("华为同步完成：" + (created > 0 ? "新增 " + created + " 条" : "没有新记录")
+                + (existing > 0 ? "，已存在更新 " + existing + " 条" : "")
                 + (fetched.warning() == null ? "" : "；" + fetched.warning()));
             logs.updateById(log);
             return Map.of("received", sessions.size(), "created", created, "existing", existing,

@@ -28,7 +28,7 @@ async function connect(){
   busy.value=true;result.value=undefined;
   try{
     result.value=await send('POST','/devices/'+props.device.id+'/garmin/connect',{apiKey:apiKey.value.trim(),region:region.value},{timeout:60000});
-    if(result.value?.ok){message.success('佳明连接成功');apiKey.value='';await loadStatus();emit('updated');}
+    if(result.value?.ok){apiKey.value='';await loadStatus();emit('updated');}
   }catch(cause){result.value={ok:false,message:errorMessage(cause)};}
   finally{busy.value=false;}
 }
@@ -38,7 +38,7 @@ async function sync(){
   try{
     const data=await send<{message:string;status:string}>('POST','/devices/'+props.device.id+'/garmin/sync',syncScope.value,{timeout:600000});
     result.value={ok:data.status!=='PARTIAL',message:data.message};
-    if(result.value.ok)message.success('佳明同步完成');else message.warning('部分数据待补齐，请查看同步结果');emit('updated');
+    emit('updated');
   }catch(cause){result.value={ok:false,message:errorMessage(cause)};await loadStatus();}
   finally{syncing.value=false;}
 }
