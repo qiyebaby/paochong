@@ -44,7 +44,7 @@ function km(m:number){return (m/1000).toLocaleString('zh-CN',{minimumFractionDig
 function date(value:string){const d=new Date(value);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
 async function load(){
  if(!effectiveId.value||dissolvedId.value===effectiveId.value)return;
- const id=++request;loading.value=true;
+ const id=++request;if(!club.value)loading.value=true;
  try{
   const result=await clubManageApi.detail(effectiveId.value);
   if(id!==request)return;
@@ -104,7 +104,7 @@ watch(effectiveId,()=>{if(!route.query.tab)tab.value='activity';if(active)void l
 onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
 </script>
 <template>
- <Spin :spinning="loading">
+ <Spin :spinning="loading&&!club">
   <template v-if="club">
    <section class="club-hero">
     <img class="hero-cover" :src="cover" alt=""/>
