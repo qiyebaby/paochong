@@ -30,6 +30,7 @@ public class SecurityConfiguration {
     SecurityFilterChain filterChain(HttpSecurity http, ObjectMapper mapper, CsrfTokenRepository csrf, SecurityContextRepository contexts, LocalAccountService accounts, org.springframework.jdbc.core.JdbcTemplate jdbc) throws Exception {
         http.authorizeHttpRequests(auth -> auth
             .requestMatchers(HttpMethod.GET, "/api/health").permitAll()
+            .requestMatchers(HttpMethod.POST, "/api/huawei/trainingcamp/bookmark-connect").permitAll()
             .requestMatchers(HttpMethod.GET, "/api/system/info").authenticated()
             .requestMatchers(HttpMethod.GET, "/api/auth/status", "/api/auth/csrf").permitAll()
             .requestMatchers(HttpMethod.POST, "/api/auth/setup", "/api/auth/login", "/api/auth/register").permitAll()
@@ -48,7 +49,20 @@ public class SecurityConfiguration {
         http.addFilterAfter(new AccountSessionFilter(accounts),org.springframework.security.web.context.SecurityContextHolderFilter.class);
         http.addFilterAfter(new ImpersonationFilter(jdbc,accounts,contexts),AccountSessionFilter.class);
         // CSRF, frame protection, and other Spring Security defaults remain enabled.
-        http.csrf(config -> config.csrfTokenRepository(csrf).ignoringRequestMatchers(request -> request.getHeader(ImpersonationFilter.HEADER) != null));
+        http.csrf(config -> config.csrfTokenRepository(csrf).ignoringRequestMatchers(request -> request.getHeader(ImpersonationFilter.HEADER) != null
+            || "/api/huawei/trainingcamp/bookmark-connect".equals(request.getRequestURI())));
+        // 书签脚本从 https://health.cloud.huawei.com 跨源回传到本机：仅放行该来源与该接口，
+        // 并允许 Chrome Private Network Access 预检（公网页面 -> localhost）。
+        http.cors(config -> config.configurationSource(request -> {
+            if (!"/api/huawei/trainingcamp/bookmark-connect".equals(request.getRequestURI())) return null;
+            var cors = new org.springframework.web.cors.CorsConfiguration();
+            cors.setAllowedOrigins(java.util.List.of("https://health.cloud.huawei.com"));
+            cors.setAllowedMethods(java.util.List.of("POST", "OPTIONS"));
+            cors.setAllowedHeaders(java.util.List.of("Content-Type"));
+            cors.setAllowPrivateNetwork(true);
+            cors.setMaxAge(600L);
+            return cors;
+        }));
         http.securityContext(config -> config.securityContextRepository(contexts));
         http.logout(config -> config.logoutUrl("/api/auth/logout").deleteCookies("JSESSIONID").logoutSuccessHandler((request,response,auth) -> { response.setContentType("application/json;charset=UTF-8");mapper.writeValue(response.getOutputStream(),ApiResponse.success(null)); }));
         http.headers(headers -> headers.contentSecurityPolicy(csp -> csp.policyDirectives("default-src 'none'; frame-ancestors 'none'")));
