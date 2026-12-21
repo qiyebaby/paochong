@@ -10,6 +10,7 @@ import com.running.studio.device.service.DeviceService;
 import com.running.studio.integration.coros.CorosSyncService;
 import com.running.studio.integration.garmin.GarminService;
 import com.running.studio.integration.huawei.HuaweiService;
+import com.running.studio.integration.huawei.HuaweiTrainingCampService;
 import com.running.studio.integration.xiaomi.XiaomiService;
 import com.running.studio.security.LocalAccountService;
 import jakarta.annotation.PreDestroy;
@@ -45,6 +46,7 @@ public class CurrentSourceAutoSyncService {
     private final CorosSyncService coros;
     private final GarminService garmin;
     private final HuaweiService huawei;
+    private final HuaweiTrainingCampService huaweiTrainingCamp;
     private final XiaomiService xiaomi;
     private final Set<String> running = ConcurrentHashMap.newKeySet();
     private final ExecutorService executor = Executors.newCachedThreadPool(runnable -> {
@@ -55,7 +57,7 @@ public class CurrentSourceAutoSyncService {
 
     public CurrentSourceAutoSyncService(DeviceConfigMapper devices, DeviceService deviceService,
             ProviderSyncLogMapper logs, PlatformPolicyService policy, LocalAccountService accounts,
-            CorosSyncService coros, GarminService garmin, HuaweiService huawei, XiaomiService xiaomi) {
+            CorosSyncService coros, GarminService garmin, HuaweiService huawei, HuaweiTrainingCampService huaweiTrainingCamp, XiaomiService xiaomi) {
         this.devices = devices;
         this.deviceService = deviceService;
         this.logs = logs;
@@ -64,6 +66,7 @@ public class CurrentSourceAutoSyncService {
         this.coros = coros;
         this.garmin = garmin;
         this.huawei = huawei;
+        this.huaweiTrainingCamp = huaweiTrainingCamp;
         this.xiaomi = xiaomi;
     }
 
@@ -95,6 +98,9 @@ public class CurrentSourceAutoSyncService {
             return result(false, "SKIPPED", device, null, "当前账号未开放设备同步权限");
         if (!policy.enabled(device.getProviderCode()))
             return result(false, "SKIPPED", device, null, "该平台已由管理员关闭");
+        // 华为默认训练营网页拉取：已连接训练营即可自动同步，不要求云同步授权
+        if ("HUAWEI".equals(device.getProviderCode()) && huaweiTrainingCamp.hasCredentials(user, device.getId()))
+            return null;
         var auth = deviceService.authorization(user, device.getId());
         if (!"AUTHORIZED".equals(auth.status()) || !auth.hasCredentials())
             return result(false, "SKIPPED", device, null, "当前来源尚未完成连接授权");
@@ -141,7 +147,11 @@ public class CurrentSourceAutoSyncService {
                 var scope = new SyncScope(null, 7, null);
                 switch (device.getProviderCode()) {
                     case "GARMIN" -> garmin.sync(user, device.getId(), scope);
-                    case "HUAWEI" -> huawei.sync(user, device.getId(), scope);
+                    case "HUAWEI" -> {
+                        if (huaweiTrainingCamp.hasCredentials(user, device.getId()))
+                            huaweiTrainingCamp.sync(user, device.getId(), scope);
+                        else huawei.sync(user, device.getId(), scope);
+                    }
                     case "XIAOMI" -> xiaomi.sync(user, device.getId(), scope);
                     default -> { }
                 }

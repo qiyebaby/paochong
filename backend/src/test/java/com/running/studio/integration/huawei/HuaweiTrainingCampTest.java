@@ -2,6 +2,7 @@ package com.running.studio.integration.huawei;
 
 import static org.junit.jupiter.api.Assertions.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.running.studio.activity.route.Coordinates;
 import org.junit.jupiter.api.Test;
 
 class HuaweiTrainingCampTest {
@@ -11,6 +12,19 @@ class HuaweiTrainingCampTest {
         assertEquals("Bearer abc.def", cred.authorization());
         assertEquals("client-1", cred.clientId());
         assertNull(HuaweiTrainingCampClient.parseHeaders("hello").authorization());
+    }
+
+    @Test void huaweiGcj02ConvertedBackToWgs84() {
+        // 汕头海滨路一带 GCJ-02 坐标：反转 WGS84 后再正转应回到原点，且偏移量级为几百米
+        double lat = 23.354, lng = 116.681;
+        double[] wgs = Coordinates.gcj02ToWgs84(lat, lng);
+        double[] back = Coordinates.wgs84ToGcj02(wgs[0], wgs[1]);
+        assertEquals(lat, back[0], 1e-6); assertEquals(lng, back[1], 1e-6);
+        double offsetM = Math.hypot((lat - wgs[0]) * 111_000, (lng - wgs[1]) * 102_000);
+        assertTrue(offsetM > 100 && offsetM < 1000, "offset=" + offsetM);
+        // 境外坐标不转换
+        double[] hk = Coordinates.gcj02ToWgs84(22.3, 200.0);
+        assertEquals(22.3, hk[0]); assertEquals(200.0, hk[1]);
     }
 
     @Test void parseRecordAndDetailWithGps() throws Exception {
