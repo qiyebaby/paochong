@@ -12,12 +12,13 @@ const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')
 async function health() { try { const response = await fetch('http://127.0.0.1:8080/api/health', { signal: AbortSignal.timeout(2000) }); const body = await response.json(); return response.ok && body.data?.service === 'ai-running-studio' ? body.data : null; } catch { return null; } }
 async function frontend() { try { const response = await fetch('http://127.0.0.1:5173/', { signal: AbortSignal.timeout(2000) }); return response.ok && (await response.text()).includes('<title>跑虫</title>'); } catch { return false; } }
 async function wait(check, label, ms=45000) { const start=Date.now(); while(Date.now()-start<ms) { if(await check()) return; await new Promise(resolve=>setTimeout(resolve,300)); } throw new Error('Timeout: '+label+'; inspect logs'); }
-async function portFree(port) { await new Promise((resolve,reject)=>{const test=net.createServer();test.once('error',reject);test.listen(port,'127.0.0.1',()=>test.close(resolve));}); }
+async function portFree(port, host='127.0.0.1') { await new Promise((resolve,reject)=>{const test=net.createServer();test.once('error',reject);test.listen(port,host,()=>test.close(resolve));}); }
 function portOwner(port) {
   const result=spawnSync('netstat.exe',['-ano','-p','tcp'],{encoding:'utf8',windowsHide:true});
   if(result.status!==0) throw new Error('Cannot verify local port ownership');
-  const match=result.stdout.match(new RegExp('TCP\\s+127\\.0\\.0\\.1:'+port+'\\s+[^\\r\\n]*LISTENING\\s+(\\d+)\\s*(?:\\r?\\n|$)'));
-  return match ? Number(match[1]) : null;
+  const matches=result.stdout.matchAll(new RegExp('TCP\\s+(?:127\\.0\\.0\\.1|0\\.0\\.0\\.0|\\[::\\]):'+port+'\\s+[^\\r\\n]*LISTENING\\s+(\\d+)\\s*(?:\\r?\\n|$)', 'g'));
+  const owners=new Set([...matches].map(match=>Number(match[1])));
+  return owners.size===1 ? [...owners][0] : null;
 }
 function launch(kind, executable, args, cwd, env) {
   mkdirSync(path.join(root,'logs',kind),{recursive:true});
@@ -37,7 +38,7 @@ if(command==='start') {
   }
   if(selected!=='backend') {
     if(await frontend()) console.log('Frontend already healthy; reused');
-    else { await portFree(5173); const vite=path.join(root,'frontend/node_modules/vite/bin/vite.js'); if(!existsSync(vite)) throw new Error('Install frontend dependencies first'); launch('frontend',process.execPath,[vite,'--host','127.0.0.1','--port','5173','--strictPort'],path.join(root,'frontend'),env); await wait(frontend,'frontend health'); }
+    else { await portFree(5173,'0.0.0.0'); const vite=path.join(root,'frontend/node_modules/vite/bin/vite.js'); if(!existsSync(vite)) throw new Error('Install frontend dependencies first'); launch('frontend',process.execPath,[vite,'--host','0.0.0.0','--port','5173','--strictPort'],path.join(root,'frontend'),env); await wait(frontend,'frontend health'); }
   }
 } else if(command==='stop') {
   if(selected!=='frontend') {
