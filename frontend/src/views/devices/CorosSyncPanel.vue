@@ -143,8 +143,8 @@ watch(() => props.authorized, load);
     <div class="coros-controls">
       <span>立即同步</span>
       <SyncScopeSelect v-model="syncScopeKey" :disabled="busy || !canSync || running" />
-      <Button type="primary" :loading="busy" :disabled="!canSync || running" @click="request(false)">
-        同步{{ syncScopeLabel(syncScopeKey) }}
+      <Button type="primary" :loading="busy||running" :disabled="!canSync || running" @click="request(false)">
+        {{ running ? '同步中…' : '同步' + syncScopeLabel(syncScopeKey) }}
       </Button>
       <span v-if="running" class="form-note">正在同步，请稍候</span>
     </div>

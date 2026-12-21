@@ -101,4 +101,12 @@ class DeviceApiIntegrationTest {
         var session=setup();String id=create(session,"COROS").get("id").asText();var stored=authorization.selectOne(new QueryWrapper<DeviceAuthorization>().eq("device_config_id",Long.valueOf(id)));stored.setAccessTokenCiphertext("isolated-test-envelope");authorization.updateById(stored);
         var result=mvc.perform(get("/api/devices/"+id+"/authorization").session(session)).andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("NOT_AUTHORIZED")).andExpect(jsonPath("$.data.hasCredentials").value(true)).andReturn();assertFalse(result.getResponse().getContentAsString().contains("isolated-test-envelope"));assertFalse(result.getResponse().getContentAsString().contains("accessTokenCiphertext"));
     }
+    @Test void createDefaultsEnabledOnlyWhenNoEnabledSourceExists()throws Exception{
+        var session=setup();
+        var first=data(write(post("/api/devices"),session,Map.of("providerCode","COROS","displayName","first source"),201));
+        assertTrue(first.get("enabled").asBoolean());
+        var second=data(write(post("/api/devices"),session,Map.of("providerCode","GARMIN","displayName","second source"),201));
+        assertFalse(second.get("enabled").asBoolean());
+        mvc.perform(get("/api/devices").session(session)).andExpect(jsonPath("$.data.summary.enabled").value(1));
+    }
 }

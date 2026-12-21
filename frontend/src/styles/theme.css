@@ -44,3 +44,6 @@ main{max-width:none;margin:0;padding:14px 16px 12px}.topbar{padding:0 20px}foote
 /* 主按钮文字色统一：饱和主题色白字、极浅色深字（--on-accent 由外观设置按对比度计算） */
 .ant-btn-primary,.ant-btn-primary:hover,.ant-btn-primary:focus{color:var(--on-accent,#fff)}
 .studio-button.primary{background:var(--accent,var(--blue));border-color:var(--accent,var(--blue));color:var(--on-accent,#fff)}
+
+/* 按钮加载圈：全局 svg 规则会吞掉 Ant loading 图标，全站统一恢复（各平台同步按钮共用） */
+.ant-btn-loading{opacity:1}.ant-btn-loading-icon{display:inline-flex;margin-right:6px;vertical-align:-2px}.ant-btn-loading-icon svg{width:14px;height:14px;fill:currentColor;stroke:none;animation:btn-spin 1s linear infinite}@keyframes btn-spin{to{transform:rotate(360deg)}}

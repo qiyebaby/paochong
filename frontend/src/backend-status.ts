@@ -16,6 +16,9 @@ let probing: Promise<boolean> | undefined;
 export function isBackendUnavailable(error: unknown): boolean {
   if (!axios.isAxiosError(error)) return false;
   const status = error.response?.status;
+  // 后端返回的业务 JSON（带 message）说明本系统后端可达：502/503 多为外部平台
+  // （佳明/华为/小米/高驰）连接失败，只提示检查网络/VPN，不弹系统重启横幅。
+  if (typeof error.response?.data?.message === 'string' && error.response.data.message) return false;
   return !error.response || status === 502 || status === 503 || status === 504;
 }
 
