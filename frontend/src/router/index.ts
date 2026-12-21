@@ -24,10 +24,13 @@ export const router = createRouter({
     { path: '/club/my-runner', redirect: {path:'/profile',query:{tab:'friends'}} },
     { path: '/club/:id', component: ()=>import('../views/club/ClubDetailView.vue'), props:true, meta: { title: '跑团详情',requiresAuth:true } },
     { path: '/ranking', component: ()=>import('../views/ranking/GlobalRankingView.vue'), meta: { title: '全站排行榜',requiresAuth:true } },
+    { path: '/races', component: ()=>import('../views/race/RaceCalendarView.vue'), meta: { title: '马拉松日历',requiresAuth:true } },
+    { path: '/races/:id', component: ()=>import('../views/race/RaceDetailView.vue'), props:true, meta: { title: '赛事详情',requiresAuth:true } },
     { path: '/analytics', component: ()=>import('../views/analytics/RunningAnalyticsView.vue'), meta: { title: '跑步数据分析',requiresAuth:true } },
     {path:'/admin/users',component:()=>import('../views/admin/AdminUsersView.vue'),meta:{title:'用户管理',requiresAuth:true}},
     {path:'/admin/ai-users',component:()=>import('../views/admin/AdminAiUsersView.vue'),meta:{title:'AI 用户管理',requiresAuth:true}},
     {path:'/admin/clubs',component:()=>import('../views/admin/AdminClubsView.vue'),meta:{title:'跑团管理',requiresAuth:true}},
+    {path:'/admin/races',component:()=>import('../views/admin/AdminRacesView.vue'),meta:{title:'赛事管理',requiresAuth:true}},
     {path:'/admin/platforms',component:()=>import('../views/admin/AdminPlatformsView.vue'),meta:{title:'设备平台',requiresAuth:true}},
     {path:'/admin/permissions',component:()=>import('../views/admin/AdminPermissionsView.vue'),meta:{title:'权限管理',requiresAuth:true}},
     {path:'/admin/settings',component:()=>import('../views/admin/AdminSettingsView.vue'),meta:{title:'系统配置',requiresAuth:true}},
@@ -38,4 +41,4 @@ export const router = createRouter({
   ],
 });
 installTabTransitions(router);
-router.beforeEach(async to=>{const auth=useAuthStore();const status=await auth.navigationStatus();if(to.path==='/')return accountHome(status);if(to.meta.requiresAuth&&!status?.authenticated)return {path:'/login',query:{redirect:to.path}};if(to.meta.requiresAuth&&!canVisit(status,to.path))return accountHome(status);if(['/login','/register'].includes(to.path)&&status?.authenticated)return safeReturnPath(to.query.redirect,status);return true;});
+router.beforeEach(async to=>{const auth=useAuthStore();const status=await auth.navigationStatus();if(to.path==='/')return accountHome(status);if(to.meta.requiresAuth&&!status?.authenticated)return {path:'/login',query:{redirect:to.path}};if(to.meta.requiresAuth&&!canVisit(status,to.path))return to.path==='/forbidden'?true:'/forbidden';if(['/login','/register'].includes(to.path)&&status?.authenticated)return safeReturnPath(to.query.redirect,status);return true;});
