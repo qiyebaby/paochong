@@ -92,7 +92,25 @@ public class HuaweiTrainingCampService {
     public Map<String, Object> status(Long user, Long deviceId) {
         requireHuawei(user, deviceId);
         boolean has = settings.selectOne(new QueryWrapper<SystemSetting>().eq("setting_key", key(user, deviceId))) != null;
-        return Map.of("hasCredentials", has, "loginUrl", "https://health.cloud.huawei.com/TrainingCamp");
+        boolean expired = has && settings.selectOne(new QueryWrapper<SystemSetting>()
+            .eq("setting_key", key(user, deviceId) + ".expired")) != null;
+        return Map.of("hasCredentials", has, "expired", expired,
+            "state", !has ? "NONE" : expired ? "EXPIRED" : "CONNECTED",
+            "loginUrl", "https://health.cloud.huawei.com/TrainingCamp");
+    }
+    /** 断开训练营连接：清除凭证与失效标记，云同步凭证不受影响。 */
+    public Map<String, Object> disconnect(Long user, Long deviceId) {
+        requireHuawei(user, deviceId);
+        settings.delete(new QueryWrapper<SystemSetting>().eq("setting_key", key(user, deviceId)));
+        settings.delete(new QueryWrapper<SystemSetting>().eq("setting_key", key(user, deviceId) + ".expired"));
+        return Map.of("hasCredentials", false, "message", "已断开训练营连接，凭证已清除");
+    }
+    private void markExpired(Long user, Long deviceId) {
+        String k = key(user, deviceId) + ".expired";
+        if (settings.selectOne(new QueryWrapper<SystemSetting>().eq("setting_key", k)) == null) {
+            var row = new SystemSetting(); row.setSettingKey(k); row.setSettingValue("1");
+            row.setUpdatedAt(DeviceService.now()); settings.insert(row);
+        }
     }
 
     public Map<String, Object> connect(Long user, Long deviceId, String headersText) {
@@ -107,7 +125,7 @@ public class HuaweiTrainingCampService {
         // 先真实验证一次（查最近 1 天）再保存，避免存下无效凭证
         try {
             long now = System.currentTimeMillis();
-            client.queryRecords(cred, now - 86_400_000L, now, 1);
+            client.queryRecords(cred, now - 90L * 86_400_000L, now, 1);
         } catch (HuaweiTrainingCampClient.AuthExpired e) { throw new ApiException(409, e.getMessage()); }
         catch (HuaweiTrainingCampClient.TcError e) { throw new ApiException(502, "训练营连接验证失败：" + e.getMessage()); }
         try {
@@ -115,16 +133,21 @@ public class HuaweiTrainingCampService {
             payload.put("authorization", cred.authorization());
             payload.put("clientId", cred.clientId());
             payload.put("version", cred.version() == null ? "" : cred.version());
-            payload.put("cookie", cred.cookie() == null ? "" : cred.cookie());
+            // Cookie 不落库：Authorization+x-client-id 已足够，且整段 Cookie 会让密文超长保存失败
+            payload.put("cookie", "");
             String ciphertext = cipher.encrypt(json.writeValueAsString(payload), user, deviceId, "HUAWEI_TC");
             var row = settings.selectOne(new QueryWrapper<SystemSetting>().eq("setting_key", key(user, deviceId)));
             if (row == null) { row = new SystemSetting(); row.setSettingKey(key(user, deviceId)); }
             row.setSettingValue(ciphertext);
             row.setUpdatedAt(DeviceService.now());
             if (row.getId() == null) settings.insert(row); else settings.updateById(row);
+            settings.delete(new QueryWrapper<SystemSetting>().eq("setting_key", key(user, deviceId) + ".expired"));
+            // 保存后回读确认，杜绝“提示成功但状态未连接”
+            if (settings.selectOne(new QueryWrapper<SystemSetting>().eq("setting_key", key(user, deviceId))) == null)
+                throw new ApiException(503, "训练营凭证保存未生效，请重试");
         } catch (ApiException e) { throw e; }
         catch (Exception e) { throw new ApiException(503, "训练营凭证保存失败"); }
-        return Map.of("message", "训练营连接成功，可以同步运动记录了");
+        return Map.of("hasCredentials", true, "message", "训练营连接成功，可以同步运动记录了");
     }
 
     private HuaweiTrainingCampClient.Credentials load(Long user, Long deviceId) {
@@ -181,6 +204,7 @@ public class HuaweiTrainingCampService {
             return Map.of("received", records.size(), "created", created, "existing", existing,
                 "withGps", withGps, "message", message);
         } catch (HuaweiTrainingCampClient.AuthExpired e) {
+            markExpired(user, deviceId);
             failLog(log, e.getMessage());
             throw new ApiException(409, e.getMessage());
         } catch (HuaweiTrainingCampClient.TcError e) {

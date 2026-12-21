@@ -8,10 +8,11 @@ CREATE TABLE IF NOT EXISTS sys_user (
 CREATE TABLE IF NOT EXISTS sys_setting (
   id BIGINT PRIMARY KEY,
   setting_key VARCHAR(100) NOT NULL,
-  setting_value VARCHAR(2000) NOT NULL,
+  setting_value VARCHAR(8000) NOT NULL,
   updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT uq_sys_setting_key UNIQUE (setting_key)
 );
+ALTER TABLE sys_setting ALTER COLUMN setting_value VARCHAR(8000);
 ALTER TABLE sys_user ADD COLUMN IF NOT EXISTS password_hash VARCHAR(100);
 CREATE TABLE IF NOT EXISTS user_device_config (
   id BIGINT PRIMARY KEY,

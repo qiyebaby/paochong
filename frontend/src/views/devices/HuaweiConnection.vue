@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue';
-import {Alert,Button,Input,QRCode,Radio,message} from 'ant-design-vue';
+import {Alert,Button,Input,Modal,QRCode,Radio,message} from 'ant-design-vue';
 import {send,get,errorMessage} from '../../api/client';
 import type {DeviceConfig} from '../../types/device';
 import SyncScopeSelect from './SyncScopeSelect.vue';
@@ -12,7 +12,7 @@ const status=ref<{authorizationStatus:string;accountLabel:string;hasCredentials:
 const authUrl=ref('');const answer=ref('');const busy=ref(false);const connecting=ref(false);const syncing=ref(false);
 const result=ref<{ok:boolean;message:string}>();watch(result,value=>{if(value){if(value.ok)message.success(value.message);else message.warning(value.message);result.value=undefined;}});
 const mode=ref<'cloud'|'trainingcamp'>('trainingcamp');
-const tcStatus=ref<{hasCredentials:boolean;loginUrl:string}>();
+const tcStatus=ref<{hasCredentials:boolean;expired?:boolean;state?:string;loginUrl:string}>();const tcDisconnecting=ref(false);
 const tcHeaders=ref('');const tcConnecting=ref(false);const tcSyncing=ref(false);
 const accessKind=classifyBookmarkAccess(window.location.origin);
 // 只显示当前访问模式对应的一套操作：本机/https 自动回传；http 公网复制粘贴；
@@ -23,14 +23,16 @@ const delivery=computed<'auto'|'copy'>(()=>accessKind==='loopback'||accessKind==
 const showManualPaste=ref(false);
 watch(delivery,()=>{bookmarklet.value='';copyBookmarkletHref.value='';});
 function openTrainingCamp(){window.open('https://health.cloud.huawei.com/TrainingCamp','_blank');}
-async function loadTcStatus(){try{tcStatus.value=await get('/devices/'+props.device.id+'/huawei/trainingcamp/status');}catch{/* 旧后端无此接口时保持未连接 */}}
+async function loadTcStatus(){try{tcStatus.value=await get('/devices/'+props.device.id+'/huawei/trainingcamp/status');}catch(cause){message.warning('训练营连接状态查询失败：'+errorMessage(cause));}}
 async function tcConnect(){
   if(tcConnecting.value||!tcHeaders.value.trim())return;
   tcConnecting.value=true;
   try{
     const data=await send<{message:string}>('POST','/devices/'+props.device.id+'/huawei/trainingcamp/connect',{headers:tcHeaders.value.trim()});
-    tcHeaders.value='';result.value={ok:true,message:data.message};
-    await loadTcStatus();emit('updated');
+    tcHeaders.value='';
+    await loadTcStatus();
+    if(!tcStatus.value?.hasCredentials){result.value={ok:false,message:'连接未保存成功，请重新粘贴连接'};return;}
+    result.value={ok:true,message:data.message};emit('updated');
   }catch(cause){result.value={ok:false,message:errorMessage(cause)};}
   finally{tcConnecting.value=false;}
 }
@@ -42,6 +44,14 @@ async function pasteAndConnect(){
   }catch{message.warning('请在输入框按 Ctrl+V 粘贴，再点「完成连接」');return;}
   await tcConnect();
 }
+function tcDisconnect(){
+  Modal.confirm({title:'断开训练营连接？',content:'将清除已保存的训练营凭证，之后同步需重新连接。已同步的运动记录不受影响。',okText:'断开并清除',okType:'danger',cancelText:'取消',
+    onOk:async()=>{tcDisconnecting.value=true;
+      try{const data=await send<{message:string}>('POST','/devices/'+props.device.id+'/huawei/trainingcamp/disconnect',{});
+        await loadTcStatus();result.value={ok:true,message:data.message};emit('updated');}
+      catch(cause){result.value={ok:false,message:errorMessage(cause)};}
+      finally{tcDisconnecting.value=false;}}});
+}
 async function tcSync(){
   if(tcSyncing.value)return;
   tcSyncing.value=true;
@@ -49,7 +59,7 @@ async function tcSync(){
     const data=await send<{message:string}>('POST','/devices/'+props.device.id+'/huawei/trainingcamp/sync',syncScopePayload(syncScopeKey.value),{timeout:300000});
     result.value={ok:true,message:data.message};
     await loadTcStatus();emit('updated');
-  }catch(cause){result.value={ok:false,message:errorMessage(cause)};}
+  }catch(cause){result.value={ok:false,message:errorMessage(cause)};await loadTcStatus();}
   finally{tcSyncing.value=false;}
 }
 
@@ -176,7 +186,11 @@ onMounted(()=>{loadStatus();loadTcStatus();});
     <template v-if="mode==='trainingcamp'">
       <Alert type="warning" show-icon class="page-alert"
         message="用华为训练营网页读取运动记录（含 GPS 轨迹、心率、步频）。登录凭证加密保存在本机。" />
-      <p class="form-note" v-if="tcStatus?.hasCredentials">训练营已连接，可以同步运动记录了。</p>
+      <Alert v-if="tcStatus?.hasCredentials&&!tcStatus?.expired" type="success" show-icon class="page-alert" message="训练营已连接，可以同步运动记录了。凭证失效前不用重新连接。"/>
+      <Alert v-if="tcStatus?.expired" type="error" show-icon class="page-alert" message="训练营登录已失效，请重新登录训练营后重新连接。"/>
+      <div v-if="tcStatus?.hasCredentials" class="huawei-controls">
+        <Button danger :loading="tcDisconnecting" @click="tcDisconnect">断开连接（清除凭证）</Button>
+      </div>
       <div v-if="accessKind==='lan'" class="lan-toggle"><p class="form-note">你在哪台电脑上操作？</p>
         <Radio.Group v-model:value="lanSameMachine">
           <Radio :value="true">这台电脑就是跑虫所在电脑</Radio>
@@ -200,7 +214,8 @@ onMounted(()=>{loadStatus();loadTcStatus();});
         <template v-if="showManualPaste">
           <Input.TextArea v-model:value="tcHeaders" :rows="4" placeholder="粘贴连接信息"/>
           <div class="huawei-controls">
-            <Button type="primary" :loading="tcConnecting" :disabled="!tcHeaders.trim()" @click="tcConnect">完成连接</Button>
+            <Button type="primary" :loading="tcConnecting" @click="pasteAndConnect">粘贴并连接</Button>
+            <Button :loading="tcConnecting" :disabled="!tcHeaders.trim()" @click="tcConnect">完成连接</Button>
           </div>
         </template>
       </template>
