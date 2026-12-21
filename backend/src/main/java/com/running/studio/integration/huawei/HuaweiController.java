@@ -47,6 +47,24 @@ public class HuaweiController {
         return ApiResponse.success(trainingCamp.connect(CurrentUser.id(auth), id, body.getOrDefault("headers", "")));
     }
 
+    @PostMapping("/api/devices/{id}/huawei/trainingcamp/pairing")
+    public ApiResponse<Map<String, Object>> tcPairing(Authentication auth, @PathVariable Long id) {
+        return ApiResponse.success(trainingCamp.createPairing(CurrentUser.id(auth), id));
+    }
+
+    /** 书签脚本从训练营页面跨源回传凭证：只接受训练营来源 + 一次性配对码。 */
+    @PostMapping("/api/huawei/trainingcamp/bookmark-connect")
+    public ApiResponse<Map<String, Object>> tcBookmarkConnect(
+            @RequestHeader(value = "Origin", required = false) String origin,
+            @RequestBody Map<String, String> body) {
+        if (!"https://health.cloud.huawei.com".equals(origin))
+            throw new com.running.studio.common.ApiException(403, "来源不被接受，请在华为训练营页面点击书签");
+        var cred = new HuaweiTrainingCampClient.Credentials(
+            body.getOrDefault("authorization", ""), body.getOrDefault("clientId", ""),
+            body.getOrDefault("version", ""), body.getOrDefault("cookie", ""));
+        return ApiResponse.success(trainingCamp.bookmarkConnect(body.getOrDefault("code", ""), cred));
+    }
+
     @PostMapping("/api/devices/{id}/huawei/trainingcamp/sync")
     public ApiResponse<Map<String, Object>> tcSync(Authentication auth, @PathVariable Long id,
                                                   @RequestBody(required=false) com.running.studio.integration.SyncScope scope) {
