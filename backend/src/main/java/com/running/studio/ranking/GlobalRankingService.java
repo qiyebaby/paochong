@@ -220,7 +220,8 @@ public class GlobalRankingService {
                   COALESCE(s.share_detail,FALSE) AS share_detail,
                   COALESCE(s.share_heart_rate,FALSE) AS share_hr,
                   COALESCE(s.share_running_dynamics,FALSE) AS share_dyn,
-                  COALESCE(s.share_gps,FALSE) AS share_gps,COALESCE(s.share_history_days,30) AS share_history_days
+                  COALESCE(s.share_gps,FALSE) AS share_gps,COALESCE(s.share_history_days,30) AS share_history_days,
+                  COALESCE(s.homepage_visible,TRUE) AS homepage_visible
                 FROM sys_user u
                 LEFT JOIN user_profile p ON p.user_id=u.id
                 LEFT JOIN running_data_sharing s ON s.user_id=u.id
@@ -234,8 +235,10 @@ public class GlobalRankingService {
     public RunnerProfile profile(Long viewer, long target) {
         var r = profileRow(target);
         boolean self = viewer == target;
-        boolean share = self || Boolean.TRUE.equals(r.get("share_activity"));
-        boolean detail = self || Boolean.TRUE.equals(r.get("share_detail"));
+        // 主页关闭时榜单点开也只剩公开资料，不展示统计与记录。
+        boolean homepageOpen = self || Boolean.TRUE.equals(r.get("homepage_visible"));
+        boolean share = homepageOpen && (self || Boolean.TRUE.equals(r.get("share_activity")));
+        boolean detail = homepageOpen && (self || Boolean.TRUE.equals(r.get("share_detail")));
         BigDecimal last30 = null, total = null;
         Long count = null;
         List<ProfileActivity> activities = List.of();
@@ -284,6 +287,8 @@ public class GlobalRankingService {
     public RunnerActivityDetail activityDetail(Long viewer, long target, long activityId) {
         var profile = profileRow(target);
         boolean self = viewer == target;
+        if (!self && !Boolean.TRUE.equals(profile.get("homepage_visible")))
+            throw new ApiException(403, "该跑友已关闭跑友主页");
         if (!self && !Boolean.TRUE.equals(profile.get("share_activity")))
             throw new ApiException(403, "该跑友未开放运动记录查看");
         if (!self && !Boolean.TRUE.equals(profile.get("share_detail")))

@@ -27,7 +27,8 @@ public class ClubMemberService {
     public record JoinResult(String status, String message) {}
     public record Member(String userId, String nickname, String avatar, String runnerCode, String role,
                          BigDecimal last30DistanceM, BigDecimal monthDistanceM, BigDecimal totalDistanceM,
-                         Instant joinedAt, boolean self) {}
+                         Instant joinedAt, boolean self, boolean homepageVisible) {}
+    public record Visibility(String memberList, String feed, String leaderboard, String compare) {}
     public record Application(String id, String userId, String nickname, String avatar, String runnerCode,
                               BigDecimal last30DistanceM, BigDecimal totalDistanceM, String message,
                               String status, Instant createdAt) {}
@@ -136,7 +137,8 @@ public class ClubMemberService {
 
     /** 成员列表：仅成员可见，含近30天/本月/累计跑量（关闭基础共享的成员跑量不计）。 */
     public List<Member> members(Long user, long clubId, String keyword) {
-        requireUser(user); club(clubId); requireMember(user, clubId);
+        requireUser(user); club(clubId);
+        ClubVisibility.require(jdbc, clubId, "memberList", requireMember(user, clubId));
         String term = keyword == null ? "" : keyword.trim();
         if (term.length() > 100) throw new ApiException(400, "搜索关键词不合法");
         String like = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
@@ -144,7 +146,7 @@ public class ClubMemberService {
         Timestamp month = Timestamp.from(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
                 .withDayOfMonth(1).atStartOfDay(java.time.ZoneId.of("Asia/Shanghai")).toInstant());
         return jdbc.query("""
-                SELECT m.user_id,u.nickname,p.avatar,p.runner_code,m.role,m.joined_at,
+                SELECT m.user_id,u.nickname,p.avatar,p.runner_code,m.role,m.joined_at,COALESCE(s.homepage_visible,TRUE) AS homepage_visible,
                   COALESCE(SUM(CASE WHEN a.start_time>=? THEN a.distance_m ELSE 0 END),0) AS last30,
                   COALESCE(SUM(CASE WHEN a.start_time>=? THEN a.distance_m ELSE 0 END),0) AS month_d,
                   COALESCE(SUM(a.distance_m),0) AS total_d
@@ -159,12 +161,13 @@ public class ClubMemberService {
                     AND (COALESCE(s.share_history_days,30)=0 OR a.start_time>=DATEADD('DAY',-COALESCE(s.share_history_days,30),CURRENT_TIMESTAMP))))
                 WHERE m.club_id=? AND m.status='ACTIVE'
                   AND (?='' OR u.nickname LIKE ? ESCAPE '\\' OR UPPER(COALESCE(p.runner_code,''))=UPPER(?))
-                GROUP BY m.user_id,u.nickname,p.avatar,p.runner_code,m.role,m.joined_at
+                GROUP BY m.user_id,u.nickname,p.avatar,p.runner_code,m.role,m.joined_at,s.homepage_visible
                 ORDER BY CASE m.role WHEN 'OWNER' THEN 0 WHEN 'ADMIN' THEN 1 ELSE 2 END,total_d DESC,m.joined_at
                 """, (r, i) -> new Member(String.valueOf(r.getLong("user_id")), r.getString("nickname"), r.getString("avatar"),
                         r.getString("runner_code"), r.getString("role"), r.getBigDecimal("last30"),
                         r.getBigDecimal("month_d"), r.getBigDecimal("total_d"),
-                        r.getTimestamp("joined_at").toInstant(), r.getLong("user_id") == user),
+                        r.getTimestamp("joined_at").toInstant(), r.getLong("user_id") == user,
+                        r.getBoolean("homepage_visible")),
                 last30, month, user, clubId, term, like, term);
     }
 
@@ -370,5 +373,23 @@ public class ClubMemberService {
         items.sort((a, b) -> b.createdAt().compareTo(a.createdAt()));
         long pending = invitations.size() + items.stream().filter(n -> "APPLICATION".equals(n.type())).count();
         return new NotificationCenter(pending, invitations, items);
+    }
+
+    /** 跑团信息可见范围：成员可读（前端据此隐藏受限 TAB），团长/副团长可改。 */
+    public Visibility visibility(Long user, long clubId) {
+        requireUser(user); club(clubId); requireMember(user, clubId);
+        var s = ClubVisibility.settings(jdbc, clubId);
+        return new Visibility(s.memberList(), s.feed(), s.leaderboard(), s.compare());
+    }
+
+    @Transactional
+    public Visibility updateVisibility(Long user, long clubId, Visibility input) {
+        requireUser(user); club(clubId); requireManager(user, clubId);
+        if (input == null) throw new ApiException(400, "请选择可见范围");
+        var s = ClubVisibility.update(jdbc, clubId,
+                new ClubVisibility.Settings(input.memberList(), input.feed(), input.leaderboard(), input.compare()));
+        log(clubId, user, "VISIBILITY_UPDATED", null,
+                "成员列表:" + s.memberList() + " 动态:" + s.feed() + " 排行榜:" + s.leaderboard() + " 对比:" + s.compare());
+        return new Visibility(s.memberList(), s.feed(), s.leaderboard(), s.compare());
     }
 }

@@ -51,18 +51,19 @@ public class ClubActivityService {
     }
 
     /** 查看者必须是该跑团 ACTIVE 成员；退出/被移除后立即失去数据访问权。 */
-    private void requireMember(Long user, long clubId) {
+    private String requireMember(Long user, long clubId) {
         requireUser(user);
         var club = jdbc.queryForList("SELECT id FROM running_club WHERE id=? AND status='ACTIVE' AND deleted=FALSE", clubId);
         if (club.isEmpty()) throw new ApiException(404, "跑团不存在");
         var member = jdbc.queryForList(
-                "SELECT id FROM running_club_member WHERE club_id=? AND user_id=? AND status='ACTIVE'", clubId, user);
+                "SELECT role FROM running_club_member WHERE club_id=? AND user_id=? AND status='ACTIVE'", clubId, user);
         if (member.isEmpty()) throw new ApiException(403, "只有跑团成员可以查看跑团动态");
+        return String.valueOf(member.get(0).get("role"));
     }
 
     /** 跑团动态：成员授权共享的最近跑步记录，分页；本人隐藏的记录仅本人可见并带标记。 */
     public FeedPage feed(Long user, long clubId, int page, int pageSize) {
-        requireMember(user, clubId);
+        ClubVisibility.require(jdbc, clubId, "feed", requireMember(user, clubId));
         int safePage = Math.min(100000, Math.max(1, page));
         int safeSize = Math.min(50, Math.max(1, pageSize));
         String where = """
@@ -100,7 +101,7 @@ public class ClubActivityService {
 
     /** 成员单次运动详情：全套授权校验，GPS 未共享时不返回任何轨迹点。 */
     public ActivityDetail detail(Long user, long clubId, long activityId) {
-        requireMember(user, clubId);
+        ClubVisibility.require(jdbc, clubId, "feed", requireMember(user, clubId));
         var rows = jdbc.queryForList("""
                 SELECT a.id,a.user_id,u.nickname,p.avatar,a.activity_name,a.sport_type,a.start_time,a.distance_m,
                   a.duration_s,a.moving_duration_s,a.average_heart_rate,a.max_heart_rate,a.average_cadence,

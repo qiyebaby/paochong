@@ -2,7 +2,7 @@ import {get,send} from './client';
 
 export interface SharingSettings {
   shareActivity:boolean;shareDetail:boolean;shareHeartRate:boolean;
-  shareRunningDynamics:boolean;shareGps:boolean;shareHistory:boolean;shareHistoryDays:number;
+  shareRunningDynamics:boolean;shareGps:boolean;shareHistory:boolean;shareHistoryDays:number;homepageVisible:boolean;
 }
 export interface MyRunner {
   userId:string;nickname:string;avatar:string|null;runnerCode:string;
@@ -60,7 +60,9 @@ export interface JoinResult {status:string;message:string;}
 export interface ClubMember {
   userId:string;nickname:string;avatar:string|null;runnerCode:string|null;role:string;
   last30DistanceM:number;monthDistanceM:number;totalDistanceM:number;joinedAt:string;self:boolean;
+  homepageVisible:boolean;
 }
+export interface ClubVisibility {memberList:string;feed:string;leaderboard:string;compare:string;}
 export interface ClubApplication {
   id:string;userId:string;nickname:string;avatar:string|null;runnerCode:string|null;
   last30DistanceM:number;totalDistanceM:number;message:string|null;status:string;createdAt:string;
@@ -90,8 +92,10 @@ export const clubMemberApi={
   changeRole:(id:string,userId:string,role:string)=>send<JoinResult>('PUT','/club/clubs/'+encodeURIComponent(id)+'/members/'+encodeURIComponent(userId)+'/role',{role}),
   logs:(id:string)=>get<ClubOperationLog[]>('/club/clubs/'+encodeURIComponent(id)+'/logs'),
   notifications:()=>get<ClubNotificationCenter>('/club/notifications'),
+  visibility:(id:string)=>get<ClubVisibility>('/club/clubs/'+encodeURIComponent(id)+'/visibility'),
+  updateVisibility:(id:string,input:ClubVisibility)=>send<ClubVisibility>('PUT','/club/clubs/'+encodeURIComponent(id)+'/visibility',input),
 };
-export const operationLabels:Record<string,string>={CLUB_CREATED:'创建跑团',CLUB_UPDATED:'修改资料',MEMBER_JOINED:'公开加入',APPLICATION_SUBMITTED:'提交申请',APPLICATION_CANCELLED:'撤回申请',APPLICATION_APPROVED:'同意申请',APPLICATION_REJECTED:'拒绝申请',INVITATION_SENT:'发出邀请',INVITATION_ACCEPTED:'接受邀请',INVITATION_REJECTED:'拒绝邀请',MEMBER_LEFT:'退出跑团',MEMBER_REMOVED:'移除成员',ROLE_CHANGED:'角色变更'};
+export const operationLabels:Record<string,string>={CLUB_CREATED:'创建跑团',CLUB_UPDATED:'修改资料',MEMBER_JOINED:'公开加入',APPLICATION_SUBMITTED:'提交申请',APPLICATION_CANCELLED:'撤回申请',APPLICATION_APPROVED:'同意申请',APPLICATION_REJECTED:'拒绝申请',INVITATION_SENT:'发出邀请',INVITATION_ACCEPTED:'接受邀请',INVITATION_REJECTED:'拒绝邀请',MEMBER_LEFT:'退出跑团',MEMBER_REMOVED:'移除成员',ROLE_CHANGED:'角色变更',VISIBILITY_UPDATED:'修改可见范围'};
 
 export interface ClubFeedItem {
   activityId:string;userId:string;nickname:string;avatar:string|null;runnerCode:string|null;
@@ -145,7 +149,7 @@ export interface RunnerFriend {
   userId:string;nickname:string;avatar:string|null;runnerCode:string;
   signature:string|null;city:string|null;last30DistanceM:number;totalDistanceM:number;
   clubCount:number;relation:'SELF'|'FRIEND'|'PENDING_OUT'|'PENDING_IN'|'NONE';
-  requestId:string|null;since:string|null;
+  requestId:string|null;since:string|null;homepageVisible:boolean;
 }
 export interface RunnerFriendPage {records:RunnerFriend[];total:number;page:number;pageSize:number;}
 export interface FriendHomepage {

@@ -1,10 +1,32 @@
 <script setup lang="ts">
 import {computed,onActivated,onMounted,ref,watch} from 'vue';
-import {Empty,Input,Modal,Spin,message} from 'ant-design-vue';
-import {clubApi,clubMemberApi,operationLabels,roleLabels,type ClubApplication,type ClubMember,type ClubOperationLog,type RunnerSearchResult} from '../../api/club';
+import {Empty,Input,Modal,Select,Spin,message} from 'ant-design-vue';
+import {useRouter} from 'vue-router';
+import {clubApi,clubMemberApi,operationLabels,roleLabels,type ClubApplication,type ClubMember,type ClubOperationLog,type ClubVisibility,type RunnerSearchResult} from '../../api/club';
 import {errorMessage} from '../../api/client';
 const props=defineProps<{clubId:string;myRole:string|null;mode:'members'|'settings'}>();
 const emit=defineEmits<{(e:'changed'):void}>();
+const router=useRouter();
+function openHomepage(member:ClubMember){
+ if(!member.self&&member.homepageVisible===false){message.info('对方已关闭跑友主页');return;}
+ void router.push({path:'/profile/friend/'+member.userId,query:{from:'club',clubId:props.clubId}});
+}
+const visibility=ref<ClubVisibility|null>(null);const savingVisibility=ref(false);
+const visibilityOptions=[{value:'MEMBER',label:'全部成员可见'},{value:'MANAGER',label:'仅团长和副团长可见'}];
+const visibilityItems:{key:keyof ClubVisibility;label:string;hint:string}[]=[
+ {key:'memberList',label:'成员列表',hint:'成员昵称、编码与跑量汇总'},
+ {key:'feed',label:'跑团动态',hint:'成员共享的跑步记录动态与详情'},
+ {key:'leaderboard',label:'跑团排行榜',hint:'本周/本月/累计排名'},
+ {key:'compare',label:'数据对比',hint:'成员之间的数据对比'},
+];
+async function saveVisibility(){
+ if(!visibility.value||savingVisibility.value)return;
+ savingVisibility.value=true;
+ try{visibility.value=await clubMemberApi.updateVisibility(props.clubId,visibility.value);
+  message.success('跑团可见范围已保存');emit('changed');}
+ catch(cause){message.error(errorMessage(cause));}
+ finally{savingVisibility.value=false;}
+}
 const loading=ref(false);const acting=ref('');
 const members=ref<ClubMember[]>([]);const applications=ref<ClubApplication[]>([]);const logs=ref<ClubOperationLog[]>([]);
 const keyword=ref('');const inviteCode=ref('');const invitePreview=ref<RunnerSearchResult|null>(null);const searching=ref(false);
@@ -20,6 +42,7 @@ async function load(){
   if(props.mode==='settings'&&isManager.value){
    applications.value=await clubMemberApi.applications(props.clubId);
    logs.value=await clubMemberApi.logs(props.clubId);
+   visibility.value=await clubMemberApi.visibility(props.clubId);
   }
  }catch(cause){message.error(errorMessage(cause));}
  finally{loading.value=false;}
@@ -62,19 +85,33 @@ defineExpose({load});
     <span class="hint">共 {{members.length}} 名成员，跑量只统计成员授权共享的记录</span>
    </div>
    <div v-if="members.length" class="member-table">
-    <div class="row head"><span>成员</span><span>身份</span><span>近30天</span><span>本月</span><span>累计</span><span>加入时间</span></div>
+    <div class="row head"><span>成员</span><span>身份</span><span>近30天</span><span>本月</span><span>累计</span><span>加入时间</span><span>主页</span></div>
     <div v-for="member in members" :key="member.userId" class="row">
-     <span class="person"><img v-if="member.avatar" :src="member.avatar" alt=""/><i v-else>{{member.nickname.slice(0,1)}}</i>
+     <span class="person clickable" :title="member.self||member.homepageVisible!==false?'查看主页':'对方已关闭跑友主页'" @click="openHomepage(member)"><img v-if="member.avatar" :src="member.avatar" alt=""/><i v-else>{{member.nickname.slice(0,1)}}</i>
       <span><strong>{{member.nickname}}{{member.self?'（我）':''}}</strong><small>{{member.runnerCode||'—'}}</small></span></span>
      <span><em class="role" :class="member.role.toLowerCase()">{{roleLabels[member.role]??member.role}}</em></span>
      <span>{{km(member.last30DistanceM)}} km</span><span>{{km(member.monthDistanceM)}} km</span>
      <span>{{km(member.totalDistanceM)}} km</span><span>{{date(member.joinedAt)}}</span>
+     <span><button v-if="member.self||member.homepageVisible!==false" type="button" class="studio-button" @click="openHomepage(member)">查看主页</button>
+      <small v-else class="hint">主页已关闭</small></span>
     </div>
    </div>
    <Empty v-else description="暂无成员"/>
   </template>
 
   <template v-else>
+   <section v-if="isManager&&visibility" class="block">
+    <h3>跑团信息可见范围</h3>
+    <p class="hint">设置团内信息谁能看；非成员本来就看不到以下内容。成员个人数据仍遵循各自的数据共享设置。</p>
+    <div class="visibility-list">
+     <div v-for="item in visibilityItems" :key="item.key" class="visibility-row">
+      <span><strong>{{item.label}}</strong><small>{{item.hint}}</small></span>
+      <Select v-model:value="visibility[item.key]" :options="visibilityOptions" style="width:210px"/>
+     </div>
+    </div>
+    <button type="button" class="studio-button primary" :disabled="savingVisibility" @click="saveVisibility">{{savingVisibility?'保存中…':'保存可见范围'}}</button>
+   </section>
+
    <section v-if="isManager" class="block">
     <h3>邀请成员</h3>
     <p class="hint">输入对方跑友编码（PC-XXXXXXXX）查询后邀请，对方在「我的跑团 · 通知」中接受，邀请 7 天有效。</p>
@@ -143,9 +180,11 @@ defineExpose({load});
 .toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
 .hint{color:var(--muted);font-size:12px}
 .member-table{border:1px solid var(--border);border-radius:10px;overflow:hidden}
-.row{display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr 1.2fr;gap:12px;align-items:center;padding:12px 16px;border-top:1px solid var(--border);font-size:13px}
+.row{display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr 1.2fr 1fr;gap:12px;align-items:center;padding:12px 16px;border-top:1px solid var(--border);font-size:13px}
 .row:first-child{border-top:0}.row.head{background:var(--blue-soft);color:var(--muted);font-size:12px;font-weight:600}
 .person{display:flex;align-items:center;gap:10px;min-width:0}
+.person.clickable{cursor:pointer}
+.person.clickable:hover strong{color:#197A4E;text-decoration:underline}
 .person img,.person i{width:36px;height:36px;border-radius:50%;object-fit:cover;flex-shrink:0}
 .person i{display:grid;place-items:center;font-style:normal;font-weight:700;color:#fff;background:linear-gradient(135deg,#2563eb,#38bdf8)}
 .person strong{display:block;font-size:14px}.person small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
@@ -158,6 +197,10 @@ defineExpose({load});
 .actions{display:flex;gap:8px;flex-shrink:0}
 .studio-button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent,#fff)}
 .studio-button.danger{color:#dc2626;border-color:#fecaca}
+.visibility-list{display:grid;gap:4px;margin:12px 0 14px}
+.visibility-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 2px;border-bottom:1px solid var(--border)}
+.visibility-row strong{display:block;font-size:14px}
+.visibility-row small{color:var(--muted);font-size:12px}
 .logs{display:grid;gap:8px;max-height:360px;overflow:auto}
 .log-row{display:flex;gap:14px;font-size:13px;padding:8px 12px;border-radius:8px;background:var(--surface-muted,var(--blue-soft))}
 .log-row small{display:block;color:var(--muted);margin-top:2px}.log-time{color:var(--muted);flex-shrink:0;font-size:12px;padding-top:2px}

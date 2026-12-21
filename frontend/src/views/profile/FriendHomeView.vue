@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,onActivated,onMounted,ref} from 'vue';
-import {useRouter} from 'vue-router';
+import {useRoute,useRouter} from 'vue-router';
 import {Button,Empty,message,Modal,Pagination,Spin} from 'ant-design-vue';
 import {friendApi,type FriendHomepage} from '../../api/club';
 import {rankingApi,type RunnerActivityDetail} from '../../api/ranking';
@@ -8,7 +8,12 @@ import {errorMessage} from '../../api/client';
 import defaultAvatar from '../../assets/images/logo-mark.webp';
 
 const props=defineProps<{id:string}>();
-const router=useRouter();
+const router=useRouter();const route=useRoute();
+const backTarget=(()=>{const from=String(route.query.from??'');
+ if(from==='add')return{label:'← 返回添加跑友',path:'/profile',query:{tab:'add'}};
+ if(from==='club'&&route.query.clubId)return{label:'← 返回跑团成员',path:'/club/'+String(route.query.clubId),query:{tab:'members'}};
+ if(from==='ranking')return{label:'← 返回全站排行榜',path:'/ranking',query:{}};
+ return{label:'← 返回我的跑友',path:'/profile',query:{tab:'friends'}};})();
 const home=ref<FriendHomepage>();const loading=ref(false);const error=ref('');
 const page=ref(1);const pageSize=ref(10);
 const detail=ref<RunnerActivityDetail>();const detailOpen=ref(false);const detailLoading=ref(false);
@@ -65,7 +70,7 @@ onMounted(load);onActivated(load);
 </script>
 <template>
  <div class="friend-home">
-  <Button class="back-btn" @click="router.push({path:'/profile',query:{tab:'friends'}})">← 返回我的跑友</Button>
+  <Button class="back-btn" @click="router.push({path:backTarget.path,query:backTarget.query})">{{backTarget.label}}</Button>
   <Spin :spinning="loading">
    <Empty v-if="error&&!home" :description="error"><Button type="primary" @click="load">重试</Button></Empty>
    <template v-if="home">

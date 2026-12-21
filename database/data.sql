@@ -48,3 +48,4 @@ UPDATE sys_setting SET setting_value='15',updated_at=CURRENT_TIMESTAMP WHERE set
 -- 旧版AI用户建号时被写成共享全部(0)，与新用户默认30天不一致，一次性纠正为30天；真实用户自选的全部不受影响。
 UPDATE running_data_sharing SET share_history_days=30 WHERE share_history_days=0 AND user_id IN (SELECT id FROM sys_user WHERE is_ai=TRUE) AND (SELECT setting_value FROM sys_setting WHERE setting_key='schema.version')='15';
 UPDATE sys_setting SET setting_value='16',updated_at=CURRENT_TIMESTAMP WHERE setting_key='schema.version' AND setting_value='15';
+UPDATE sys_setting SET setting_value='17',updated_at=CURRENT_TIMESTAMP WHERE setting_key='schema.version' AND setting_value='16';
