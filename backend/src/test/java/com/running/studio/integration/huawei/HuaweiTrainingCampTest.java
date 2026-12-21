@@ -46,13 +46,14 @@ class HuaweiTrainingCampTest {
                 "com.huawei.continuous.distance.total":{"value":[{"fieldName":"distance","floatValue":5000.0}]},
                 "com.huawei.continuous.heart_rate.statistics":{"value":[
                   {"fieldName":"averageHeartRate","floatValue":150.0},{"fieldName":"maxHeartRate","floatValue":172.0}]},
-                "com.huawei.continuous.altitude.statistics":{"value":[{"fieldName":"ascent_total","floatValue":42.0}]},
+                "com.huawei.continuous.altitude.statistics":{"value":[{"fieldName":"ascent_total","floatValue":42.0},{"fieldName":"descent_total","floatValue":38.0}]},
                 "com.huawei.continuous.steps.total":{"value":[{"fieldName":"steps","integerValue":5200}]}},
               "performanceSummary":{"vo2Max":48.5},"paceSummary":{"avgPace":360.0}}}]"""
             .formatted(start, start + 1_800_000)));
         assertEquals(1, records.size());
         var r = records.get(0);
         assertEquals(5000.0, r.distanceM()); assertEquals(150, r.avgHr()); assertEquals(1800, r.activeSeconds());
+        assertEquals(42.0, r.ascentM()); assertEquals(38.0, r.descentM());
         var detail = HuaweiTrainingCampClient.parseDetail(json.readTree("""
             [{"id":"a1","details":[
               {"samplePoints":[{"startTime":%d,"dataTypeName":"com.huawei.instantaneous.location.sample",
@@ -64,5 +65,30 @@ class HuaweiTrainingCampTest {
         assertEquals(1, detail.get("com.huawei.instantaneous.location.sample").size());
         assertEquals(120.0, detail.get("com.huawei.instantaneous.location.sample").get(0).values().get("longitude"));
         assertEquals(start, detail.get("com.huawei.instantaneous.exercise_heart_rate").get(0).timeMs());
+    }
+
+    @Test void altitudeSeriesPreferredOverGpsSentinel() {
+        long t = 1797506100000L;
+        // GPS 点 altitude=0 哨兵不能盖掉气压海拔序列；海拔采样稀疏（120 秒前）也要对齐上
+        var alts = java.util.List.of(new HuaweiTrainingCampClient.Point(t - 120_000,
+            java.util.Map.of("altitude", 35.0)));
+        var gps = new HuaweiTrainingCampClient.Point(t,
+            java.util.Map.of("latitude", 23.35, "longitude", 116.68, "altitude", 0.0));
+        assertEquals(35.0, HuaweiTrainingCampService.altitudeAt(alts, gps));
+        // 无海拔序列时用 GPS 海拔；-1 哨兵丢弃
+        assertEquals(12.0, HuaweiTrainingCampService.altitudeAt(java.util.List.of(),
+            new HuaweiTrainingCampClient.Point(t, java.util.Map.of("altitude", 12.0))));
+        assertNull(HuaweiTrainingCampService.altitudeAt(java.util.List.of(),
+            new HuaweiTrainingCampClient.Point(t, java.util.Map.of("altitude", -1.0))));
+    }
+
+    @Test void climbComputedFromAltitudeSamples() {
+        var samples = java.util.stream.IntStream.range(0, 5).mapToObj(i ->
+            new com.running.studio.activity.route.FitRouteParser.Sample(
+                java.time.Instant.ofEpochMilli(i * 60_000L), i * 1000.0, 360.0, 150, 180,
+                new double[]{10, 25, 24.5, 40, 30}[i], null, null, null, null)).toList();
+        double[] climb = HuaweiTrainingCampService.climbFromSamples(samples);
+        assertEquals(30.0, climb[0], 0.1);   // 10->25 + 24.5->40
+        assertEquals(10.0, climb[1], 0.1);   // 40->30
     }
 }

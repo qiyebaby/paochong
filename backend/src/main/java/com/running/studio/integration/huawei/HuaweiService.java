@@ -38,15 +38,17 @@ public class HuaweiService {
     private final HuaweiDetailService detail;
     private final ObjectMapper json;
     private final com.running.studio.activity.service.ActivityHardDelete hardDelete;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     public HuaweiService(DeviceService devices, DeviceAuthorizationMapper authorizations,
                          ProviderSyncLogMapper logs, RunningActivityMapper activities,
                          CredentialCipher cipher, HuaweiClient client, ObjectMapper json,
                          HuaweiDetailService detail,
-                         com.running.studio.activity.service.ActivityHardDelete hardDelete) {
+                         com.running.studio.activity.service.ActivityHardDelete hardDelete,
+                         org.springframework.jdbc.core.JdbcTemplate jdbc) {
         this.devices = devices; this.authorizations = authorizations; this.logs = logs;
         this.activities = activities; this.cipher = cipher; this.client = client; this.json = json;
-        this.detail = detail; this.hardDelete = hardDelete;
+        this.detail = detail; this.hardDelete = hardDelete; this.jdbc = jdbc;
     }
 
     private void requireHuawei(Long user, Long deviceId) {
@@ -236,13 +238,22 @@ public class HuaweiService {
         Integer duration = durationS > 0 ? (int) Math.min(durationS, Integer.MAX_VALUE) : null;
         BigDecimal distance = s.distanceM() > 0 ? BigDecimal.valueOf(s.distanceM()) : null;
         BigDecimal calories = s.kcal() > 0 ? BigDecimal.valueOf(Math.round(s.kcal() * 10) / 10.0) : null;
+        // 与训练营同一推导口径；此前云同步路径不写训练类型，列表一直显示未标注
+        var training = "OUTDOOR_RUN".equals(sportType) ? HuaweiTrainingDeriver.derive(s.avgHr(), s.maxHr(),
+            duration, s.distanceM() > 0 ? (double) s.distanceM() : null,
+            HuaweiTrainingDeriver.baseMaxHeartRate(jdbc, user)) : null;
         var prior = activities.selectOne(new QueryWrapper<RunningActivity>()
             .eq("user_id", user).eq("provider_code", PROVIDER).eq("external_activity_id", externalId));
         // 旧版软删除残留行先彻底删除，再按新记录入库
         if (prior != null && Boolean.TRUE.equals(prior.getDeleted())) { hardDelete.delete(user, prior.getId()); prior = null; }
         if (prior != null) {
             // 已存在也更新指标并补齐详情/采样/分圈（旧记录心率为空靠重同步修复）
-            activities.update(null, new UpdateWrapper<RunningActivity>()
+            var update = new UpdateWrapper<RunningActivity>();
+            if (training != null && (prior.getTrainingCode() == null
+                    || prior.getTrainingCode().startsWith("DERIVED_")))
+                update.set("training_code", training.code()).set("training_kind", "focus")
+                    .set("training_label", training.label()).set("training_label_en", training.english());
+            activities.update(null, update
                 .eq("id", prior.getId()).eq("user_id", user)
                 .set("device_config_id", deviceId)
                 .set("distance_m", distance).set("duration_s", duration)
@@ -264,6 +275,8 @@ public class HuaweiService {
         row.setAverageCadence(s.cadence());
         if (s.totalAscentM() != null) row.setTotalAscent(BigDecimal.valueOf(s.totalAscentM()));
         row.setCalories(calories);
+        if (training != null) { row.setTrainingCode(training.code()); row.setTrainingKind("focus");
+            row.setTrainingLabel(training.label()); row.setTrainingLabelEn(training.english()); }
         row.setRouteStatus("NOT_FETCHED");
         row.setVersion(0); row.setDeleted(false);
         row.setCreatedAt(DeviceService.now()); row.setUpdatedAt(row.getCreatedAt());
