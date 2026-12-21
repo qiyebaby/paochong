@@ -32,8 +32,8 @@ public class AuthController {
     private final AuthenticationManager manager;
     private final SecurityContextRepository repository;
     private final SessionAuthenticationStrategy sessions;
-    private final LoginLimiter limiter;
-    public AuthController(LocalAccountService accounts, AuthenticationManager manager, SecurityContextRepository repository, SessionAuthenticationStrategy sessions, LoginLimiter limiter) { this.accounts=accounts;this.manager=manager;this.repository=repository;this.sessions=sessions;this.limiter=limiter; }
+    private final LoginLimiter limiter;private final RememberMeService remember;
+    public AuthController(LocalAccountService accounts, AuthenticationManager manager, SecurityContextRepository repository, SessionAuthenticationStrategy sessions, LoginLimiter limiter, RememberMeService remember) { this.accounts=accounts;this.manager=manager;this.repository=repository;this.sessions=sessions;this.limiter=limiter;this.remember=remember; }
     private Status status(Authentication authentication) {
         var user = authentication != null && authentication.getPrincipal() instanceof StudioPrincipal principal ? principal : null;
         return new Status(legacySetup&&accounts.setupRequired(), user != null, accounts.local().getUsername(), user == null ? null : new UserView(user.getId().toString(),user.getUsername(),user.getNickname(),user.getRole(),user.getAuthorities().stream().map(a->a.getAuthority()).filter(a->!a.startsWith("ROLE_")).sorted().toList()));
@@ -45,7 +45,7 @@ public class AuthController {
         try {
             var authentication=manager.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(username,password));
             sessions.onAuthentication(authentication,request,response);
-            var context=SecurityContextHolder.createEmptyContext();context.setAuthentication(authentication);SecurityContextHolder.setContext(context);repository.saveContext(context,request,response);limiter.succeeded(key);accounts.loggedIn(((StudioPrincipal)authentication.getPrincipal()).getId());
+            var context=SecurityContextHolder.createEmptyContext();context.setAuthentication(authentication);SecurityContextHolder.setContext(context);repository.saveContext(context,request,response);limiter.succeeded(key);var principal=(StudioPrincipal)authentication.getPrincipal();accounts.loggedIn(principal.getId());remember.issue(principal.getId(),principal.getAuthVersion(),response);
             return ApiResponse.success(status(authentication));
         } catch(AuthenticationException exception) { limiter.failed(key);throw exception; }
     }

@@ -27,7 +27,7 @@ import org.springframework.security.web.SecurityFilterChain;
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 public class SecurityConfiguration {
     @Bean
-    SecurityFilterChain filterChain(HttpSecurity http, ObjectMapper mapper, CsrfTokenRepository csrf, SecurityContextRepository contexts, LocalAccountService accounts, org.springframework.jdbc.core.JdbcTemplate jdbc) throws Exception {
+    SecurityFilterChain filterChain(HttpSecurity http, ObjectMapper mapper, CsrfTokenRepository csrf, SecurityContextRepository contexts, LocalAccountService accounts, org.springframework.jdbc.core.JdbcTemplate jdbc, RememberMeService remember) throws Exception {
         http.authorizeHttpRequests(auth -> auth
             .requestMatchers(HttpMethod.GET, "/api/health").permitAll()
             .requestMatchers(HttpMethod.POST, "/api/huawei/trainingcamp/bookmark-connect").permitAll()
@@ -46,7 +46,8 @@ public class SecurityConfiguration {
             .requestMatchers("/api/platforms").authenticated()
             .requestMatchers("/error").permitAll()
             .anyRequest().denyAll());
-        http.addFilterAfter(new AccountSessionFilter(accounts),org.springframework.security.web.context.SecurityContextHolderFilter.class);
+        http.addFilterAfter(new RememberMeFilter(remember,accounts,contexts),org.springframework.security.web.context.SecurityContextHolderFilter.class);
+        http.addFilterAfter(new AccountSessionFilter(accounts),RememberMeFilter.class);
         http.addFilterAfter(new ImpersonationFilter(jdbc,accounts,contexts),AccountSessionFilter.class);
         // CSRF, frame protection, and other Spring Security defaults remain enabled.
         http.csrf(config -> config.csrfTokenRepository(csrf).ignoringRequestMatchers(request -> request.getHeader(ImpersonationFilter.HEADER) != null
@@ -64,7 +65,7 @@ public class SecurityConfiguration {
             return cors;
         }));
         http.securityContext(config -> config.securityContextRepository(contexts));
-        http.logout(config -> config.logoutUrl("/api/auth/logout").deleteCookies("JSESSIONID").logoutSuccessHandler((request,response,auth) -> { response.setContentType("application/json;charset=UTF-8");mapper.writeValue(response.getOutputStream(),ApiResponse.success(null)); }));
+        http.logout(config -> config.logoutUrl("/api/auth/logout").deleteCookies("JSESSIONID").addLogoutHandler((request,response,auth) -> remember.revoke(request,response)).logoutSuccessHandler((request,response,auth) -> { response.setContentType("application/json;charset=UTF-8");mapper.writeValue(response.getOutputStream(),ApiResponse.success(null)); }));
         http.headers(headers -> headers.contentSecurityPolicy(csp -> csp.policyDirectives("default-src 'none'; frame-ancestors 'none'")));
         http.exceptionHandling(errors -> errors
             .accessDeniedHandler((request, response, exception) -> {

@@ -400,3 +400,14 @@ CREATE TABLE IF NOT EXISTS running_runner_friend (
 );
 CREATE INDEX IF NOT EXISTS idx_runner_friend_addressee ON running_runner_friend(addressee_id,status);
 CREATE INDEX IF NOT EXISTS idx_runner_friend_requester ON running_runner_friend(requester_id,status);
+
+-- 长效保持登录：30 天滑动续期 token（只存哈希），后端重启不掉登录。
+CREATE TABLE IF NOT EXISTS auth_remember_token (
+  token_hash VARCHAR(64) PRIMARY KEY,
+  user_id BIGINT NOT NULL,
+  auth_version INT NOT NULL DEFAULT 0,
+  expires_at TIMESTAMP(3) NOT NULL,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_remember_user FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_remember_user ON auth_remember_token(user_id);
