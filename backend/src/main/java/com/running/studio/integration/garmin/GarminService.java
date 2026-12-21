@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.running.studio.activity.entity.RunningActivity;
 import com.running.studio.activity.mapper.RunningActivityMapper;
+import com.running.studio.activity.TrainingLabelDeriver;
 import com.running.studio.activity.route.ActivityRouteService;
 import com.running.studio.common.ApiException;
 import com.running.studio.device.entity.DeviceAuthorization;
@@ -44,6 +45,7 @@ public class GarminService {
     private final GarminSummaryMapper summaryMapper;
     private final GarminDetailService details;
     private final com.running.studio.activity.service.ActivityHardDelete hardDelete;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
     private record CachedToken(String token, long expiresAt) {}
     private final Map<Long, CachedToken> tokenCache = new ConcurrentHashMap<>();
 
@@ -52,10 +54,11 @@ public class GarminService {
                          CredentialCipher cipher, GarminClient client,
                          ActivityRouteService routes, ObjectMapper json,
                          GarminSummaryMapper summaryMapper, GarminDetailService details,
-                         com.running.studio.activity.service.ActivityHardDelete hardDelete) {
+                         com.running.studio.activity.service.ActivityHardDelete hardDelete,
+                         org.springframework.jdbc.core.JdbcTemplate jdbc) {
         this.devices = devices; this.authorizations = authorizations; this.logs = logs;
         this.activities = activities; this.cipher = cipher; this.client = client;
-        this.routes = routes; this.json = json; this.summaryMapper = summaryMapper; this.details = details; this.hardDelete = hardDelete;
+        this.routes = routes; this.json = json; this.summaryMapper = summaryMapper; this.details = details; this.hardDelete = hardDelete; this.jdbc = jdbc;
     }
 
     private void requireGarmin(Long user, Long deviceId) {
@@ -272,7 +275,7 @@ public class GarminService {
         if (prior != null) {
             var update = new UpdateWrapper<RunningActivity>().eq("id", prior.getId()).eq("user_id", user).eq("version", prior.getVersion());
             boolean changed = patchMetrics(prior, summary, update);
-            changed |= patchTraining(prior, v, update);
+            changed |= patchTraining(user, prior, v, summary, update);
             if (!Objects.equals(prior.getDeviceConfigId(), deviceId)) { update.set("device_config_id", deviceId); changed = true; }
             if (typeId > 0 && !Objects.equals(prior.getExternalSportType(), typeId)) { update.set("external_sport_type", typeId); changed = true; }
             if (!typeKey.isBlank() && !Objects.equals(prior.getSportType(), sportType)) { update.set("sport_type", sportType); changed = true; }
@@ -292,6 +295,12 @@ public class GarminService {
         summaryMapper.apply(row, summary);
         var training = summaryMapper.training(v);
         if (training != null) { row.setTrainingCode(training.code()); row.setTrainingKind("focus"); row.setTrainingLabel(training.label()); row.setTrainingLabelEn(training.english()); }
+        else { // 佳明部分记录无 trainingEffectLabel：心率强度推导补齐（DERIVED_ 标注）
+            var derived = TrainingLabelDeriver.derive(row.getAverageHeartRate(), row.getMaxHeartRate(),
+                row.getDurationS(), row.getDistanceM(), benchmarkMaxHr(user));
+            if (derived != null) { row.setTrainingCode(derived.code()); row.setTrainingKind("focus");
+                row.setTrainingLabel(derived.label()); row.setTrainingLabelEn(derived.english()); }
+        }
         row.setRouteStatus("NOT_FETCHED");
         row.setVersion(0); row.setDeleted(false);
         row.setCreatedAt(DeviceService.now()); row.setUpdatedAt(row.getCreatedAt());
@@ -333,9 +342,24 @@ public class GarminService {
         if (activities.update(null, update) != 1) throw new ApiException(409, "佳明记录已被修改，请重新同步");
         return true;
     }
-    private boolean patchTraining(RunningActivity row, JsonNode source, UpdateWrapper<RunningActivity> update) {
+    private Integer benchmarkMaxHr(Long user) {
+        return com.running.studio.integration.huawei.HuaweiTrainingDeriver.baseMaxHeartRate(jdbc, user);
+    }
+    private boolean patchTraining(Long user, RunningActivity row, JsonNode source,
+                                  Map<String, BigDecimal> summary, UpdateWrapper<RunningActivity> update) {
         var training = summaryMapper.training(source);
-        if (training == null || Objects.equals(row.getTrainingCode(), training.code()) && Objects.equals(row.getTrainingLabel(), training.label())
+        if (training == null) {
+            // 无显式类型不覆盖已有显式标签；仅补空缺或刷新此前推导值
+            if (row.getTrainingCode() != null && !row.getTrainingCode().startsWith("DERIVED_")) return false;
+            Integer avgHr = summary.containsKey("averageHeartRate") ? summary.get("averageHeartRate").intValue() : row.getAverageHeartRate();
+            Integer maxHr = summary.containsKey("maxHeartRate") ? summary.get("maxHeartRate").intValue() : row.getMaxHeartRate();
+            Integer duration = summary.containsKey("durationS") ? summary.get("durationS").intValue() : row.getDurationS();
+            BigDecimal distance = summary.getOrDefault("distanceM", row.getDistanceM());
+            var derived = TrainingLabelDeriver.derive(avgHr, maxHr, duration, distance, benchmarkMaxHr(user));
+            if (derived == null) return false;
+            training = new GarminSummaryMapper.Training(derived.code(), derived.label(), derived.english());
+        }
+        if (Objects.equals(row.getTrainingCode(), training.code()) && Objects.equals(row.getTrainingLabel(), training.label())
                 && Objects.equals(row.getTrainingLabelEn(), training.english()) && "focus".equals(row.getTrainingKind())) return false;
         update.set("training_code", training.code()).set("training_kind", "focus").set("training_label", training.label()).set("training_label_en", training.english());
         return true;

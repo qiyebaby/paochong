@@ -26,15 +26,27 @@ public class HuaweiTrainingCampClient {
         "com.huawei.instantaneous.altitude",
         "com.huawei.instantaneous.location.sample",
         "com.huawei.continuous.run.posture",
-        "com.huawei.analog_power");
+        "com.huawei.analog_power",
+        "com.huawei.instantaneous.power.sample");
     private final ObjectMapper json;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
     public HuaweiTrainingCampClient(ObjectMapper json) { this.json = json; }
 
-    public record Credentials(String authorization, String clientId, String version, String cookie) {}
+    public record Credentials(String authorization, String clientId, String version, String cookie, String refreshToken) {
+        public Credentials(String authorization, String clientId, String version, String cookie) {
+            this(authorization, clientId, version, cookie, null);
+        }
+    }
     public record TcRecord(String activityId, int activityType, long startMs, long endMs, Long activeSeconds,
                            Double distanceM, Double calories, Double ascentM, Double descentM, Long steps,
-                           Integer avgHr, Integer maxHr, Double avgPace, Double vo2Max, Double trainingLoad) {}
+                           Integer avgHr, Integer maxHr, Double avgPace, Double vo2Max, Double trainingLoad, Double avgPowerW) {
+        public TcRecord(String activityId, int activityType, long startMs, long endMs, Long activeSeconds,
+                        Double distanceM, Double calories, Double ascentM, Double descentM, Long steps,
+                        Integer avgHr, Integer maxHr, Double avgPace, Double vo2Max, Double trainingLoad) {
+            this(activityId, activityType, startMs, endMs, activeSeconds, distanceM, calories, ascentM,
+                descentM, steps, avgHr, maxHr, avgPace, vo2Max, trainingLoad, null);
+        }
+    }
     public record Point(long timeMs, Map<String, Double> values) {}
     public static class AuthExpired extends RuntimeException { AuthExpired(String m) { super(m); } }
     public static class TcError extends RuntimeException { TcError(String m) { super(m); } }
@@ -56,7 +68,8 @@ public class HuaweiTrainingCampClient {
             String t = text.trim();
             if (t.regionMatches(true, 0, "Bearer ", 0, 7) && !t.contains("\n")) auth = t;
         }
-        return new Credentials(auth, map.get("x-client-id"), map.get("x-version"), map.get("cookie"));
+        return new Credentials(auth, map.get("x-client-id"), map.get("x-version"), map.get("cookie"),
+            map.getOrDefault("x-refresh-token", map.get("refresh-token")));
     }
 
     private JsonNode post(Credentials cred, Map<String, Object> payload) {
@@ -150,7 +163,8 @@ public class HuaweiTrainingCampClient {
                 intField(stats, "com.huawei.continuous.heart_rate.statistics", "maxHeartRate", "max"),
                 pace.hasNonNull("avgPace") ? pace.path("avgPace").asDouble() : null,
                 perf.hasNonNull("vo2Max") ? perf.path("vo2Max").asDouble() : null,
-                perf.hasNonNull("aerobicTrainingStress") ? perf.path("aerobicTrainingStress").asDouble() : null));
+                perf.hasNonNull("aerobicTrainingStress") ? perf.path("aerobicTrainingStress").asDouble() : null,
+                avgPower(stats)));
         }
         return out;
     }
@@ -182,6 +196,54 @@ public class HuaweiTrainingCampClient {
         return out;
     }
 
+    /** 平均功率概要：模拟功率统计（avgAnalogPower）优先，其次功率统计；跑步记录可能没有。 */
+    private static Double avgPower(Map<String, Map<String, Double>> stats) {
+        Double v = field(stats, "com.huawei.analog_power.statistics", "avgAnalogPower", "averageAnalogPower", "avgPower", "average");
+        if (v == null) v = field(stats, "com.huawei.continuous.power.statistics",
+            "avgPower", "averagePower", "avgAnalogPower", "average");
+        return v != null && v > 0 && v <= 2000 ? v : null;
+    }
+    /** JWT exp（秒）解析：无 exp/非 JWT 返回 null。只读时间戳不验签。 */
+    public static Long jwtExpiresAtMs(String authorization) {
+        try {
+            String token = authorization == null ? "" : authorization.replaceFirst("(?i)^Bearer\\s+", "").trim();
+            String[] parts = token.split("\\.");
+            if (parts.length < 2) return null;
+            var payload = new ObjectMapper().readTree(java.util.Base64.getUrlDecoder().decode(parts[1]));
+            long exp = payload.path("exp").asLong(0);
+            return exp > 0 ? exp * 1000 : null;
+        } catch (Exception e) { return null; }
+    }
+    /**
+     * 尽力刷新会话：书签捕获到 refresh token 时尝试华为 OAuth 刷新端点（公开客户端方式）。
+     * 训练营 client 是否允许无 secret 刷新未经真实账号验证，失败返回 null 由调用方保活/提醒兜底，
+     * 不索要账号密码、不绕过验证码。
+     */
+    public Credentials tryRefresh(Credentials cred) {
+        if (cred.refreshToken() == null || cred.refreshToken().isBlank()) return null;
+        for (String endpoint : List.of(
+                "https://oauth-login.cloud.huawei.com/oauth2/v3/token",
+                "https://oauth-login.cloud.huawei.com/oauth2/v2/token")) {
+            try {
+                String form = "grant_type=refresh_token&refresh_token="
+                    + java.net.URLEncoder.encode(cred.refreshToken(), java.nio.charset.StandardCharsets.UTF_8)
+                    + "&client_id=" + java.net.URLEncoder.encode(cred.clientId(), java.nio.charset.StandardCharsets.UTF_8);
+                var request = HttpRequest.newBuilder(URI.create(endpoint))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .POST(HttpRequest.BodyPublishers.ofString(form)).build();
+                var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+                if (response.statusCode() >= 400) continue;
+                var root = json.readTree(response.body());
+                String access = root.path("access_token").asText("");
+                if (access.isBlank()) continue;
+                String refresh = root.path("refresh_token").asText("");
+                return new Credentials("Bearer " + access, cred.clientId(), cred.version(), cred.cookie(),
+                    refresh.isBlank() ? cred.refreshToken() : refresh);
+            } catch (Exception ignored) { /* 尝试下一端点 */ }
+        }
+        return null;
+    }
     private static Map<String, Map<String, Double>> summaryMap(JsonNode dataSummary) {
         Map<String, Map<String, Double>> result = new HashMap<>();
         if (dataSummary == null) return result;
