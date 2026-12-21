@@ -48,7 +48,7 @@ onMounted(load);
         <p v-if="race.statusNote" class="warn">{{ race.statusNote }}</p>
       </div>
       <div class="actions">
-        <a-button :type="race.favorite ? 'primary' : 'default'" @click="toggleFavorite">{{ race.favorite ? '已收藏' : '收藏' }}</a-button>
+        <button type="button" class="fav-btn" :class="{ active: race.favorite }" :title="race.favorite ? '取消收藏' : '收藏'" :aria-label="race.favorite ? '取消收藏' : '收藏'" @click="toggleFavorite"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5L2.6 9.4l6.5-.9z" :fill="race.favorite ? '#f5a623' : 'none'" stroke="#f5a623" stroke-width="1.6" stroke-linejoin="round"/></svg></button>
         <a-button v-if="race.registrationUrl" type="primary" :href="race.registrationUrl" target="_blank">官方报名</a-button>
       </div>
     </section>
@@ -108,4 +108,7 @@ h2{margin:0 0 12px;font-size:17px}
 .ann-group strong{min-width:76px}
 .none{color:var(--muted,#84938a)}
 .ann-link{margin-right:10px}
+.fav-btn{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border:0;border-radius:50%;background:transparent;cursor:pointer;padding:0}
+.fav-btn:hover{background:rgba(245,166,35,.14)}
+.fav-btn svg{width:20px!important;height:20px!important}
 </style>
