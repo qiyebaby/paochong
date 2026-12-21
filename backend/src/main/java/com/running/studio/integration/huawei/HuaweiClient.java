@@ -310,7 +310,7 @@ public class HuaweiClient {
                 throw new ApiException(502, "华为服务无响应，请稍后重试");
             return json.readTree(resp.body());
         } catch (ApiException e) { throw e; }
-        catch (Exception e) { throw new ApiException(502, "连接华为服务失败，请检查网络后重试"); }
+        catch (Exception e) { throw new ApiException(502, "连接华为失败，请检查网络/VPN后重试"); }
     }
 
     private static int resultCode(JsonNode resp) {

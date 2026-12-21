@@ -4,6 +4,7 @@ import {Alert,Button,Input,Modal,QRCode,Radio,message} from 'ant-design-vue';
 import {send,get,errorMessage} from '../../api/client';
 import type {DeviceConfig} from '../../types/device';
 import SyncScopeSelect from './SyncScopeSelect.vue';
+import SyncProgress from './SyncProgress.vue';
 import {classifyBookmarkAccess,resolveBookmarkTarget} from './bookmark-origin';
 import {DEFAULT_SYNC_SCOPE,syncScopeLabel,syncScopePayload} from './sync-scope';
 const props=defineProps<{device:DeviceConfig}>();
@@ -247,6 +248,7 @@ onMounted(()=>{loadStatus();loadTcStatus();});
         <SyncScopeSelect v-model="syncScopeKey" :disabled="tcSyncing"/>
         <Button type="primary" :loading="tcSyncing" :disabled="!tcStatus?.hasCredentials||tcStatus?.expired" @click="tcSync">{{tcSyncing?'同步中…':'同步运动记录'}}</Button>
       </div>
+      <SyncProgress :active="tcSyncing" :label="scopeLabel"/>
       <p class="form-note">{{tcSyncing?'正在拉取'+scopeLabel+'运动记录与轨迹详情，请稍候…':'同步'+scopeLabel+'运动记录，含 GPS 轨迹与心率。手动同步随时可点，自动同步只跑当前启用的来源。'}}</p>
     </template>
     <template v-else>
@@ -278,6 +280,7 @@ onMounted(()=>{loadStatus();loadTcStatus();});
       <SyncScopeSelect v-model="syncScopeKey" :disabled="syncing"/>
       <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials" @click="sync">{{syncing?'同步中…':'同步运动记录'}}</Button>
     </div>
+    <SyncProgress :active="syncing" :label="scopeLabel"/>
     <p class="form-note">同步会拉取{{scopeLabel}}运动记录并去重入库（默认最近 90 天，可在上方下拉选择范围）。先同步距离、时长、心率、步频、卡路里等概要数据，轨迹与详情采样暂未接入。</p>
     </template>
   </div>

@@ -55,7 +55,7 @@ public class XiaomiClient {
         try {
             return http.send(builder.GET().build(), HttpResponse.BodyHandlers.ofString());
         } catch (Exception e) {
-            throw new ApiException(502, "无法连接小米服务器，请检查网络后重试");
+            throw new ApiException(502, "连接小米失败，请检查网络/VPN后重试");
         }
     }
 
@@ -242,7 +242,7 @@ public class XiaomiClient {
         try {
             response = http.send(builder.GET().build(), HttpResponse.BodyHandlers.ofString());
         } catch (Exception e) {
-            throw new ApiException(502, "无法连接小米运动健康服务器，请检查网络后重试");
+            throw new ApiException(502, "连接小米失败，请检查网络/VPN后重试");
         }
         if (response.statusCode() == 401) throw new AuthExpired("小米登录已失效");
         if (response.statusCode() < 200 || response.statusCode() >= 300)

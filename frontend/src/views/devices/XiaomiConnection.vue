@@ -4,6 +4,7 @@ import {Alert,Button,QRCode,message} from 'ant-design-vue';
 import {send,get,errorMessage} from '../../api/client';
 import type {DeviceConfig} from '../../types/device';
 import SyncScopeSelect from './SyncScopeSelect.vue';
+import SyncProgress from './SyncProgress.vue';
 import {DEFAULT_SYNC_SCOPE,syncScopeLabel,syncScopePayload} from './sync-scope';
 const props=defineProps<{device:DeviceConfig}>();
 const emit=defineEmits<{(e:'updated'):void}>();
@@ -65,8 +66,9 @@ onBeforeUnmount(stopPoll);
     <div class="xiaomi-controls">
       <Button :loading="busy" @click="startQr">{{status?.hasCredentials?'重新扫码连接':'扫码连接小米账号'}}</Button>
       <SyncScopeSelect v-model="syncScopeKey" :disabled="syncing"/>
-      <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials" @click="sync">同步运动记录</Button>
+      <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials" @click="sync">{{syncing?'同步中…':'同步运动记录'}}</Button>
     </div>
+    <SyncProgress :active="syncing" :label="scopeLabel"/>
     <p class="form-note">同步会拉取{{scopeLabel}}运动记录并去重入库（默认最近 90 天，可在上方下拉选择范围）。详情采样与 GPS 轨迹暂未接入，先同步距离、时长、心率、卡路里等概要数据。</p>
   </div>
 </template>

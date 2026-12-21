@@ -42,6 +42,6 @@ public class CorosHttpTransport implements CorosTransport {
                 }else body=mapper.readTree(text);
             }
             return new Reply(response.statusCode(),resultHeaders,body);
-        }catch(ApiException exception){throw exception;}catch(InterruptedException exception){Thread.currentThread().interrupt();throw new ApiException(503,"高驰请求已中断，请重试");}catch(Exception exception){throw new ApiException(503,"无法连接或读取高驰官方服务，请确认后端外网访问权限后重试");}
+        }catch(ApiException exception){throw exception;}catch(InterruptedException exception){Thread.currentThread().interrupt();throw new ApiException(503,"高驰请求已中断，请重试");}catch(Exception exception){throw new ApiException(503,"连接高驰失败，请检查网络/VPN后重试");}
     }
 }

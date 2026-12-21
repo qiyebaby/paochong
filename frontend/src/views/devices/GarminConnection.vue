@@ -2,11 +2,11 @@
 import {computed,onMounted,ref,watch} from 'vue';
 import {Button,Input,message,Radio} from 'ant-design-vue';
 import SyncScopeSelect from './SyncScopeSelect.vue';
+import SyncProgress from './SyncProgress.vue';
 import {DEFAULT_SYNC_SCOPE,syncScopeLabel,syncScopePayload} from './sync-scope';
 import {send,get,errorMessage} from '../../api/client';
 import type {DeviceConfig} from '../../types/device';
 const syncScopeKey=ref(DEFAULT_SYNC_SCOPE);
-const syncElapsed=ref(0);let syncTimer:ReturnType<typeof setInterval>|undefined;
 const scopeLabel=computed(()=>syncScopeLabel(syncScopeKey.value));
 const syncScope=computed(()=>syncScopePayload(syncScopeKey.value));
 const props=defineProps<{device:DeviceConfig}>();
@@ -27,20 +27,20 @@ async function connect(){
   if(!apiKey.value.trim()||busy.value)return;
   busy.value=true;result.value=undefined;
   try{
-    result.value=await send('POST','/devices/'+props.device.id+'/garmin/connect',{apiKey:apiKey.value.trim(),region:region.value});
+    result.value=await send('POST','/devices/'+props.device.id+'/garmin/connect',{apiKey:apiKey.value.trim(),region:region.value},{timeout:60000});
     if(result.value?.ok){message.success('佳明连接成功');apiKey.value='';await loadStatus();emit('updated');}
   }catch(cause){result.value={ok:false,message:errorMessage(cause)};}
   finally{busy.value=false;}
 }
 async function sync(){
   if(syncing.value)return;
-  syncing.value=true;result.value=undefined;syncElapsed.value=0;syncTimer=setInterval(()=>syncElapsed.value++,1000);
+  syncing.value=true;result.value=undefined;
   try{
     const data=await send<{message:string;status:string}>('POST','/devices/'+props.device.id+'/garmin/sync',syncScope.value,{timeout:600000});
     result.value={ok:data.status!=='PARTIAL',message:data.message};
     if(result.value.ok)message.success('佳明同步完成');else message.warning('部分数据待补齐，请查看同步结果');emit('updated');
   }catch(cause){result.value={ok:false,message:errorMessage(cause)};await loadStatus();}
-  finally{syncing.value=false;if(syncTimer)clearInterval(syncTimer);}
+  finally{syncing.value=false;}
 }
 onMounted(loadStatus);
 </script>
@@ -73,9 +73,9 @@ onMounted(loadStatus);
     </div>
     <div class="garmin-controls">
       <SyncScopeSelect v-model="syncScopeKey" :disabled="syncing"/>
-      <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials" @click="sync">同步运动记录</Button>
-      <span v-if="syncing" class="form-note">同步中…已用 {{syncElapsed}} 秒，正在拉取{{scopeLabel}}并补齐 FIT 轨迹/采样/分圈，请勿重复点击</span>
+      <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials" @click="sync">{{syncing?'同步中…':'同步运动记录'}}</Button>
     </div>
+    <SyncProgress :active="syncing" :label="scopeLabel"/>
     <p class="form-note">同步会拉取{{scopeLabel}}运动记录并去重入库，同时补齐已有记录的指标、轨迹、采样与分圈；已保存的 FIT 会复用，下载失败会在下次同步重试。密钥最长 365 天有效，到期同步会提示更新密钥。</p>
   </div>
 </template>
