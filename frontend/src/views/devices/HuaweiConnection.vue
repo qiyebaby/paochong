@@ -20,7 +20,7 @@ const accessKind=classifyBookmarkAccess(window.location.origin);
 const lanSameMachine=ref(false);
 const delivery=computed<'auto'|'copy'>(()=>accessKind==='loopback'||accessKind==='https'?'auto'
   :accessKind==='lan'?(lanSameMachine.value?'auto':'copy'):'copy');
-const showManualPaste=ref(false);
+const showManualPaste=ref(false);const showReconnect=ref(false);
 watch(delivery,()=>{bookmarklet.value='';copyBookmarkletHref.value='';});
 function openTrainingCamp(){window.open('https://health.cloud.huawei.com/TrainingCamp','_blank');}
 async function loadTcStatus(){try{tcStatus.value=await get('/devices/'+props.device.id+'/huawei/trainingcamp/status');}catch(cause){message.warning('训练营连接状态查询失败：'+errorMessage(cause));}}
@@ -184,13 +184,15 @@ onMounted(()=>{loadStatus();loadTcStatus();});
       </Radio.Group>
     </div>
     <template v-if="mode==='trainingcamp'">
-      <Alert type="warning" show-icon class="page-alert"
+      <Alert v-if="!tcStatus?.hasCredentials||tcStatus?.expired" type="warning" show-icon class="page-alert"
         message="用华为训练营网页读取运动记录（含 GPS 轨迹、心率、步频）。登录凭证加密保存在本机。" />
       <Alert v-if="tcStatus?.hasCredentials&&!tcStatus?.expired" type="success" show-icon class="page-alert" message="训练营已连接，可以同步运动记录了。凭证失效前不用重新连接。"/>
       <Alert v-if="tcStatus?.expired" type="error" show-icon class="page-alert" message="训练营登录已失效，请重新登录训练营后重新连接。"/>
       <div v-if="tcStatus?.hasCredentials" class="huawei-controls">
         <Button danger :loading="tcDisconnecting" @click="tcDisconnect">断开连接（清除凭证）</Button>
       </div>
+      <a v-if="tcStatus?.hasCredentials&&!tcStatus?.expired" class="manual-toggle" @click.prevent="showReconnect=!showReconnect">{{showReconnect?'收起重新连接':'重新连接'}}</a>
+      <template v-if="!tcStatus?.hasCredentials||tcStatus?.expired||showReconnect">
       <div v-if="accessKind==='lan'" class="lan-toggle"><p class="form-note">你在哪台电脑上操作？</p>
         <Radio.Group v-model:value="lanSameMachine">
           <Radio :value="true">这台电脑就是跑虫所在电脑</Radio>
@@ -238,12 +240,12 @@ onMounted(()=>{loadStatus();loadTcStatus();});
           <Button :loading="tcConnecting" :disabled="!tcHeaders.trim()" @click="tcConnect">完成连接</Button>
         </div>
       </template>
+      </template>
       <div class="huawei-controls">
         <SyncScopeSelect v-model="syncScopeKey" :disabled="tcSyncing"/>
-        <Button type="primary" :loading="tcSyncing" :disabled="!tcStatus?.hasCredentials||!device.enabled" @click="tcSync">同步运动记录</Button>
-        <span v-if="!device.enabled" class="form-note">华为不是当前数据来源，启用后才能同步</span>
+        <Button type="primary" :loading="tcSyncing" :disabled="!tcStatus?.hasCredentials||tcStatus?.expired" @click="tcSync">同步运动记录</Button>
       </div>
-      <p class="form-note">同步{{scopeLabel}}运动记录，含 GPS 轨迹与心率。</p>
+      <p class="form-note">同步{{scopeLabel}}运动记录，含 GPS 轨迹与心率。手动同步随时可点，自动同步只跑当前启用的来源。</p>
     </template>
     <template v-else>
     <Alert type="warning" show-icon class="page-alert"
@@ -272,8 +274,7 @@ onMounted(()=>{loadStatus();loadTcStatus();});
     <div class="huawei-controls">
       <Button type="primary" :loading="connecting" :disabled="!answer.trim()" @click="connect">完成连接</Button>
       <SyncScopeSelect v-model="syncScopeKey" :disabled="syncing"/>
-      <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials||!device.enabled" @click="sync">同步运动记录</Button>
-      <span v-if="!device.enabled" class="form-note">华为不是当前数据来源，启用后才能同步</span>
+      <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials" @click="sync">同步运动记录</Button>
     </div>
     <p class="form-note">同步会拉取{{scopeLabel}}运动记录并去重入库（默认最近 90 天，可在上方下拉选择范围）。先同步距离、时长、心率、步频、卡路里等概要数据，轨迹与详情采样暂未接入。</p>
     </template>
