@@ -73,13 +73,13 @@ onMounted(()=>{try{if(location.hash.includes('impersonate='))history.replaceStat
     <RouterLink v-if="!isAdmin&&auth.can('running:access')" to="/analytics" class="nav-link"><StudioIcon name="dashboard" />数据分析</RouterLink>
     <RouterLink v-if="!isAdmin&&auth.can('fit:import')" to="/fit-import" class="nav-link"><StudioIcon name="file" />手动导入</RouterLink>
     <RouterLink v-if="!isAdmin&&auth.can('device:manage')" to="/devices" class="nav-link"><StudioIcon name="server" />设备管理</RouterLink>
+    <RouterLink v-if="!isAdmin&&auth.can('running:access')" to="/profile" class="nav-link"><StudioIcon name="users" />个人中心<span v-if="clubPending" class="nav-badge">{{clubPending>99?'99+':clubPending}}</span></RouterLink>
     <div v-if="!isAdmin&&auth.can('club:access')" class="nav-section">跑团中心</div>
     <RouterLink v-if="!isAdmin&&auth.can('club:access')" to="/club/plaza" class="nav-link"><StudioIcon name="users" />跑团广场</RouterLink>
     <RouterLink v-if="!isAdmin&&auth.can('club:access')" to="/club/mine" class="nav-link"><StudioIcon name="trophy" />我的跑团</RouterLink>
     <RouterLink v-if="!isAdmin&&auth.can('ranking:access')" to="/ranking" class="nav-link"><StudioIcon name="trophy" />全站排行榜</RouterLink>
     <div v-if="!isAdmin&&auth.can('race:access')" class="nav-section">赛事中心</div>
     <RouterLink v-if="!isAdmin&&auth.can('race:access')" to="/races" class="nav-link" :class="{active:route.path.startsWith('/races')}"><StudioIcon name="trophy" />马拉松日历</RouterLink>
-    <RouterLink v-if="!isAdmin&&auth.can('running:access')" to="/profile" class="nav-link"><StudioIcon name="users" />个人中心<span v-if="clubPending" class="nav-badge">{{clubPending>99?'99+':clubPending}}</span></RouterLink>
     <div class="sidebar-note runner-note"><StudioIcon name="run" /><p>{{isAdmin?'让每一位跑者安心出发':'小小跑虫，坚持向前。'}}</p></div>
    </aside>
    <div class="workspace">
