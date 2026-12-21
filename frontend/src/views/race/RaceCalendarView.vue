@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { message, Button as AButton, Tag as ATag, Input as AInput, Spin as ASpin, Alert as AAlert } from 'ant-design-vue';
+import { message, Button as AButton, Tag as ATag, Input as AInput, Spin as ASpin, Alert as AAlert, Pagination as APagination } from 'ant-design-vue';
 import { raceApi, statusColor, weekday, type Race, type RaceBoard, type MyRaces } from '../../api/race';
 import { errorMessage } from '../../api/client';
+import defaultRaceImage from '../../assets/images/race-default.svg';
 
 const router = useRouter();
 const board = ref<RaceBoard | null>(null);
@@ -14,6 +15,7 @@ const keyword = ref(''); const province = ref(''); const level = ref(''); const 
 const now = new Date();
 const viewYear = ref(now.getFullYear()); const viewMonth = ref(now.getMonth() + 1);
 const selectedDay = ref('');
+const page = ref(1); const pageSize = ref(10);
 
 const monthKey = computed(() => `${viewYear.value}-${String(viewMonth.value).padStart(2, '0')}`);
 const calendarDays = computed(() => {
@@ -33,10 +35,13 @@ const calendarDays = computed(() => {
   return cells;
 });
 function iso(d: Date) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
-const shown = computed(() => {
+const filtered = computed(() => {
   const list = tab.value === 'my' ? my.value.favorites : (board.value?.races ?? []);
   return selectedDay.value ? list.filter(r => r.raceDate === selectedDay.value) : list;
 });
+const shown = computed(() => filtered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value));
+watch([tab, selectedDay, keyword, province, level, status], () => { page.value = 1; });
+function onPageChange(p: number, size: number) { page.value = p; pageSize.value = size; }
 
 async function load() {
   loading.value = true;
@@ -78,7 +83,7 @@ onMounted(load);
       </div>
     </section>
 
-    <a-alert v-for="r in my.reminders" :key="r.raceId + r.type" type="warning" show-icon class="reminder"
+    <a-alert v-if="tab === 'my'" v-for="r in my.reminders" :key="r.raceId + r.type" type="warning" show-icon class="reminder"
       :message="`${r.raceName}：${r.type} ${r.dueDate}（${r.daysLeft === 0 ? '今天' : '还有 ' + r.daysLeft + ' 天'}）`" />
 
     <div class="race-layout">
@@ -114,6 +119,7 @@ onMounted(load);
         <a-spin :spinning="loading">
           <div v-if="!shown.length && !loading" class="empty">{{ tab === 'my' ? '还没有收藏赛事，在全部赛事里点星标收藏。' : '暂无符合条件的赛事。' }}</div>
           <article v-for="race in shown" :key="race.id" class="race-card" @click="router.push('/races/' + race.id)">
+            <img class="race-thumb" :src="race.imageUrl || defaultRaceImage" :alt="race.city ? race.city + '赛事图片' : '马拉松赛事图片'" loading="lazy" />
             <div class="race-main">
               <h3>{{ race.name }}
                 <a-tag v-if="race.levelCaa" color="green">田协{{ race.levelCaa }}类</a-tag>
@@ -133,10 +139,14 @@ onMounted(load);
             </div>
             <div class="race-side" @click.stop>
               <a-tag :color="statusColor[race.status] ?? 'default'">{{ race.status }}</a-tag>
-              <button type="button" class="fav-btn" :class="{ active: race.favorite }" :title="race.favorite ? '取消收藏' : '收藏'" :aria-label="race.favorite ? '取消收藏' : '收藏'" @click="toggleFavorite(race)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5L2.6 9.4l6.5-.9z" :fill="race.favorite ? '#f5a623' : 'none'" stroke="#f5a623" stroke-width="1.6" stroke-linejoin="round"/></svg></button>
+              <button type="button" class="fav-btn" :class="{ active: race.favorite }" :title="race.favorite ? '取消收藏' : '收藏'" :aria-label="race.favorite ? '取消收藏' : '收藏'" @click="toggleFavorite(race)"><svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5L2.6 9.4l6.5-.9z" :fill="race.favorite ? '#f5a623' : 'none'" stroke="#f5a623" stroke-width="1.6" stroke-linejoin="round"/></svg></button>
             </div>
           </article>
         </a-spin>
+        <div v-if="filtered.length" class="pagination-row">
+          <a-pagination :current="page" :page-size="pageSize" :total="filtered.length" show-size-changer
+            :page-size-options="['10', '20', '50']" :show-total="(t: number) => '共 ' + t + ' 场'" @change="onPageChange" />
+        </div>
       </section>
     </div>
   </div>
@@ -152,7 +162,7 @@ onMounted(load);
 .stats-line{margin-top:8px!important;font-size:13px}
 .hero-actions{display:flex;gap:8px;flex-shrink:0}
 .reminder{border-radius:10px}
-.race-layout{display:grid;grid-template-columns:340px 1fr;gap:14px;align-items:start}
+.race-layout{display:grid;grid-template-columns:minmax(400px,5fr) minmax(0,7fr);gap:14px;align-items:start}
 .panel{background:var(--surface,#fff);border:1px solid var(--border,#e5e7eb);border-radius:14px;padding:16px}
 .panel header{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
 .month-nav{display:flex;align-items:center;gap:8px}
@@ -172,7 +182,7 @@ onMounted(load);
 .filters{justify-content:flex-start!important}
 .filters strong{margin-right:auto}
 .filter-select{height:32px;padding:0 8px;border:1px solid var(--border,#d9d9d9);border-radius:8px;background:var(--surface,#fff);color:var(--text,#26352d)}
-.race-card{display:flex;justify-content:space-between;gap:14px;padding:14px 6px;border-top:1px solid var(--border,#eef1ee);cursor:pointer}
+.race-card{display:flex;align-items:center;gap:14px;padding:12px 6px;border-top:1px solid var(--border,#eef1ee);cursor:pointer}
 .race-card:hover{background:var(--surface-muted,#f6f9f7)}
 .race-card h3{margin:0 0 6px;font-size:16px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .race-card p{margin:0;color:var(--muted,#5b6f62);font-size:13px}
@@ -180,7 +190,11 @@ onMounted(load);
 .race-side{display:flex;flex-direction:column;align-items:flex-end;gap:8px;flex-shrink:0}
 .empty{padding:36px 0;text-align:center;color:var(--muted,#84938a)}
 @media(max-width:900px){.race-layout{grid-template-columns:1fr}.race-hero{flex-direction:column;align-items:flex-start}}
-.fav-btn{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border:0;border-radius:50%;background:transparent;cursor:pointer;padding:0}
+.race-thumb{width:148px;aspect-ratio:16/9;object-fit:cover;border-radius:10px;flex-shrink:0;background:#e9f5ed}
+.race-main{flex:1;min-width:0}
+.pagination-row{display:flex;justify-content:flex-end;padding-top:12px}
+.fav-btn{display:inline-flex;align-items:center;justify-content:center;width:46px;height:46px;border:0;border-radius:50%;background:transparent;cursor:pointer;padding:0}
 .fav-btn:hover{background:rgba(245,166,35,.14)}
-.fav-btn svg{width:20px!important;height:20px!important}
+.fav-btn svg{width:28px!important;height:28px!important}
+@media(max-width:640px){.race-thumb{width:104px}}
 </style>

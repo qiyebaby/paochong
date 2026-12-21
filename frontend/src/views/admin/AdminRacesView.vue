@@ -49,16 +49,19 @@ async function manualSync() {
 function openCreate() {
   editingId.value = null;
   fields.forEach(f => form[f.key] = undefined);
+  form.imageUrl = undefined;
   drawerOpen.value = true;
 }
 function openEdit(race: Race) {
   editingId.value = race.id;
   fields.forEach(f => form[f.key] = (race as unknown as Record<string, string | number | undefined>)[f.key]);
+  form.imageUrl = race.imageUrl;
   drawerOpen.value = true;
 }
 async function save() {
   const data: Record<string, unknown> = {};
   fields.forEach(f => { const v = form[f.key]; data[f.key] = v === '' || v === undefined ? null : (f.type === 'number' ? Number(v) : v); });
+  data.imageUrl = form.imageUrl || null;
   try {
     if (editingId.value) await raceApi.adminUpdate(editingId.value, data);
     else await raceApi.adminCreate(data);
@@ -70,6 +73,26 @@ function remove(race: Race) {
     title: `删除「${race.name}」？`, content: '赛事、公告与用户收藏将一并删除，不可恢复。',
     okType: 'danger', onOk: async () => { await raceApi.adminDelete(race.id); message.success('已删除'); await load(); },
   });
+}
+function pickImage(event: Event) {
+  const file = (event.target as HTMLInputElement).files?.[0];
+  if (!file) return;
+  if (!file.type.startsWith('image/')) { message.warning('请选择图片文件'); return; }
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 640; canvas.height = 360;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const scale = Math.max(640 / img.width, 360 / img.height);
+    const w = img.width * scale, h = img.height * scale;
+    ctx.drawImage(img, (640 - w) / 2, (360 - h) / 2, w, h);
+    form.imageUrl = canvas.toDataURL('image/jpeg', 0.82);
+    URL.revokeObjectURL(url);
+  };
+  img.onerror = () => message.warning('图片读取失败');
+  img.src = url;
 }
 onMounted(() => { load(); loadSyncLogs(); });
 </script>
@@ -105,7 +128,10 @@ onMounted(() => { load(); loadSyncLogs(); });
         <a-table-column title="结果说明" data-index="message" />
       </a-table>
     </section>
-    <a-table :data-source="races" row-key="id" :pagination="{ pageSize: 20 }">
+    <a-table :data-source="races" row-key="id" :pagination="{ pageSize: 20, showSizeChanger: true, pageSizeOptions: ['10', '20', '50'], showTotal: (t: number) => '共 ' + t + ' 场' }">
+      <a-table-column title="图片" width="92">
+        <template #default="{ record }"><img v-if="record.imageUrl" :src="record.imageUrl" class="race-thumb" alt="" /><span v-else class="no-image">默认图</span></template>
+      </a-table-column>
       <a-table-column title="赛事" data-index="name" />
       <a-table-column title="日期" data-index="raceDate" />
       <a-table-column title="城市" data-index="city" />
@@ -125,6 +151,15 @@ onMounted(() => { load(); loadSyncLogs(); });
     </a-table>
     <a-drawer v-model:open="drawerOpen" :title="editingId ? '编辑赛事' : '新增赛事'" width="520">
       <a-form layout="vertical">
+        <a-form-item label="赛事图片（城市地标横图，自动裁剪 640×360）">
+          <div class="image-row">
+            <img v-if="form.imageUrl" :src="form.imageUrl as string" class="image-preview" alt="" />
+            <div v-else class="image-empty">无图片时列表显示默认马拉松图</div>
+            <label class="upload-button">上传图片<input type="file" accept="image/*" hidden @change="pickImage" /></label>
+            <a-button v-if="form.imageUrl" type="link" danger @click="form.imageUrl = undefined">移除</a-button>
+          </div>
+          <a-input v-model:value="form.imageUrl as string" placeholder="或粘贴图片链接 https://…" style="margin-top:8px" />
+        </a-form-item>
         <a-form-item v-for="f in fields" :key="f.key" :label="f.label">
           <a-input v-model:value="form[f.key] as string" :type="f.type === 'date' ? 'date' : f.type === 'number' ? 'number' : 'text'" />
         </a-form-item>
@@ -145,4 +180,10 @@ onMounted(() => { load(); loadSyncLogs(); });
 .sync-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:10px}
 .sync-head p{margin:4px 0 0;color:var(--muted,#5b6f62);font-size:13px;max-width:760px}
 .sync-head .ant-btn{flex-shrink:0}
+.race-thumb{width:72px;aspect-ratio:16/9;object-fit:cover;border-radius:6px}
+.no-image{color:var(--muted,#84938a);font-size:12px}
+.image-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.image-preview{width:192px;aspect-ratio:16/9;object-fit:cover;border-radius:8px}
+.image-empty{width:192px;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;border:1px dashed var(--border,#d9d9d9);border-radius:8px;color:var(--muted,#84938a);font-size:12px;text-align:center;padding:8px}
+.upload-button{display:inline-flex;align-items:center;height:32px;padding:0 14px;border:1px solid var(--border,#d9d9d9);border-radius:8px;cursor:pointer;background:var(--surface,#fff)}
 </style>

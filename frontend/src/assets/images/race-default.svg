@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#bfe3f2"/><stop offset=".62" stop-color="#e9f5ed"/><stop offset="1" stop-color="#d7ecd9"/>
+    </linearGradient>
+    <linearGradient id="road" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#197a4e"/><stop offset="1" stop-color="#269b65"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="360" fill="url(#sky)"/>
+  <circle cx="528" cy="72" r="34" fill="#ffd66e"/>
+  <g fill="#8fb8c9" opacity=".75">
+    <rect x="28" y="150" width="46" height="130"/><rect x="86" y="112" width="38" height="168"/>
+    <rect x="136" y="168" width="54" height="112"/><rect x="202" y="92" width="42" height="188"/>
+    <rect x="256" y="142" width="60" height="138"/><rect x="430" y="126" width="44" height="154"/>
+    <rect x="486" y="164" width="56" height="116"/><rect x="554" y="104" width="40" height="176"/>
+  </g>
+  <g fill="#5d8fa8" opacity=".9">
+    <rect x="52" y="190" width="58" height="92"/><rect x="150" y="160" width="46" height="122"/>
+    <rect x="330" y="150" width="52" height="132"/><rect x="468" y="196" width="62" height="86"/>
+  </g>
+  <g fill="#ffffff" opacity=".55">
+    <rect x="96" y="128" width="8" height="10"/><rect x="112" y="148" width="8" height="10"/>
+    <rect x="214" y="112" width="8" height="10"/><rect x="214" y="140" width="8" height="10"/>
+    <rect x="442" y="146" width="8" height="10"/><rect x="566" y="126" width="8" height="10"/>
+  </g>
+  <path d="M0 282 Q160 258 320 278 T640 272 V360 H0 Z" fill="url(#road)"/>
+  <path d="M0 318 Q200 298 420 314 T640 310" fill="none" stroke="#ffffff" stroke-width="5" stroke-dasharray="26 18" opacity=".85"/>
+  <g stroke="#14532d" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M318 214 L292 248 L258 262"/>
+    <path d="M318 214 L348 240 L382 238"/>
+    <path d="M322 178 L318 214"/>
+    <path d="M322 186 L286 204 L262 192"/>
+    <path d="M322 186 L356 176 L378 192"/>
+  </g>
+  <circle cx="330" cy="158" r="17" fill="#14532d"/>
+  <path d="M306 176 Q330 164 350 180 L340 196 Q322 186 306 190 Z" fill="#f5a623"/>
+</svg>

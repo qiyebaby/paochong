@@ -21,7 +21,7 @@ public class RaceService {
         String levelWa, String levelCaa, String status, LocalDate registrationStart,
         LocalDate registrationEnd, LocalDate lotteryDate, LocalDate paymentDeadline,
         String entryFee, String officialWebsite, String registrationUrl, String routeMapUrl,
-        String statusNote, String sourceUrl, String sourceVerifiedAt, boolean favorite) {}
+        String statusNote, String sourceUrl, String imageUrl, String sourceVerifiedAt, boolean favorite) {}
     public record Announcement(long id, long raceId, String category, String title, String url,
         String sourceName, LocalDate publishedAt, boolean official) {}
     public record Board(List<Race> races, List<String> provinces, long monthCount, long upcomingCount,
@@ -34,7 +34,7 @@ public class RaceService {
         String events, Integer scale, String levelWa, String levelCaa, String statusOverride,
         LocalDate registrationStart, LocalDate registrationEnd, LocalDate lotteryDate, LocalDate paymentDeadline,
         String entryFee, String officialWebsite, String registrationUrl, String routeMapUrl, String statusNote,
-        String sourceUrl) {}
+        String sourceUrl, String imageUrl) {}
     public record AnnouncementInput(String category, String title, String url, String sourceName,
         LocalDate publishedAt, Boolean official) {}
 
@@ -59,12 +59,19 @@ public class RaceService {
             deriveStatus(str(r.get("status_override")), raceDate, rs, re, today()), rs, re,
             date(r.get("lottery_date")), date(r.get("payment_deadline")), str(r.get("entry_fee")),
             str(r.get("official_website")), str(r.get("registration_url")), str(r.get("route_map_url")),
-            str(r.get("status_note")), str(r.get("source_url")),
+            str(r.get("status_note")), str(r.get("source_url")), str(r.get("image_url")),
             r.get("source_verified_at") == null ? null : r.get("source_verified_at").toString(),
             Boolean.TRUE.equals(r.get("favorite")));
     }
     private static LocalDate date(Object v) { return v == null ? null : ((Date) v).toLocalDate(); }
-    private static String str(Object v) { return v == null ? null : v.toString(); }
+    private static String str(Object v) {
+        if (v == null) return null;
+        if (v instanceof java.sql.Clob clob) {
+            try { return clob.getSubString(1, (int) clob.length()); }
+            catch (Exception e) { return null; }
+        }
+        return v.toString();
+    }
     private static long num(Object v) { return ((Number) v).longValue(); }
 
     private static final String SELECT =
@@ -149,12 +156,12 @@ public class RaceService {
         jdbc.update("INSERT INTO race_event(name,short_name,edition,race_date,start_time,province,city,district,country_region,"
             + "start_point,finish_point,events,scale,level_wa,level_caa,status_override,registration_start,registration_end,"
             + "lottery_date,payment_deadline,entry_fee,official_website,registration_url,route_map_url,status_note,source_url,"
-            + "source_verified_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)",
+            + "image_url,source_verified_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)",
             in.name(), in.shortName(), in.edition(), sqlDate(in.raceDate()), in.startTime(), in.province(), in.city(),
             in.district(), in.countryRegion() == null ? "中国大陆" : in.countryRegion(), in.startPoint(), in.finishPoint(),
             in.events(), in.scale(), in.levelWa(), in.levelCaa(), in.statusOverride(), sqlDate(in.registrationStart()),
             sqlDate(in.registrationEnd()), sqlDate(in.lotteryDate()), sqlDate(in.paymentDeadline()), in.entryFee(),
-            in.officialWebsite(), in.registrationUrl(), in.routeMapUrl(), in.statusNote(), in.sourceUrl());
+            in.officialWebsite(), in.registrationUrl(), in.routeMapUrl(), in.statusNote(), in.sourceUrl(), cleanImage(in.imageUrl()));
         return jdbc.queryForObject("SELECT MAX(id) FROM race_event", Long.class);
     }
 
@@ -164,12 +171,12 @@ public class RaceService {
         int n = jdbc.update("UPDATE race_event SET name=?,short_name=?,edition=?,race_date=?,start_time=?,province=?,city=?,"
             + "district=?,country_region=?,start_point=?,finish_point=?,events=?,scale=?,level_wa=?,level_caa=?,status_override=?,"
             + "registration_start=?,registration_end=?,lottery_date=?,payment_deadline=?,entry_fee=?,official_website=?,"
-            + "registration_url=?,route_map_url=?,status_note=?,source_url=?,source_verified_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+            + "registration_url=?,route_map_url=?,status_note=?,source_url=?,image_url=?,source_verified_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",
             in.name(), in.shortName(), in.edition(), sqlDate(in.raceDate()), in.startTime(), in.province(), in.city(),
             in.district(), in.countryRegion() == null ? "中国大陆" : in.countryRegion(), in.startPoint(), in.finishPoint(),
             in.events(), in.scale(), in.levelWa(), in.levelCaa(), in.statusOverride(), sqlDate(in.registrationStart()),
             sqlDate(in.registrationEnd()), sqlDate(in.lotteryDate()), sqlDate(in.paymentDeadline()), in.entryFee(),
-            in.officialWebsite(), in.registrationUrl(), in.routeMapUrl(), in.statusNote(), in.sourceUrl(), id);
+            in.officialWebsite(), in.registrationUrl(), in.routeMapUrl(), in.statusNote(), in.sourceUrl(), cleanImage(in.imageUrl()), id);
         if (n == 0) throw new ApiException(404, "赛事不存在");
     }
 
@@ -197,6 +204,13 @@ public class RaceService {
     private void validate(RaceInput in) {
         if (in == null || in.name() == null || in.name().isBlank()) throw new ApiException(400, "赛事名称必填");
         checkUrl(in.officialWebsite()); checkUrl(in.registrationUrl()); checkUrl(in.routeMapUrl()); checkUrl(in.sourceUrl());
+    }
+    private String cleanImage(String image) {
+        if (image == null || image.isBlank()) return null;
+        if (image.length() > 600_000) throw new ApiException(400, "赛事图片过大，请压缩后重试");
+        if (!image.startsWith("data:image/") && !image.startsWith("https://") && !image.startsWith("http://"))
+            throw new ApiException(400, "赛事图片只支持图片上传或 http/https 链接");
+        return image;
     }
     private void checkUrl(String url) {
         if (url != null && !url.isBlank() && !url.startsWith("https://") && !url.startsWith("http://"))
