@@ -34,16 +34,17 @@ const percent = computed(() => state.value?.plannedDays
   ? Math.min(100, Math.round((state.value.processedDays ?? 0) / state.value.plannedDays * 100))
   : 0);
 // 当前来源不是高驰、未授权或平台关闭时，整个面板只读并说明原因，不再出现一排灰按钮。
-const canSync = computed(() => props.authorized && props.device.enabled && state.value?.platformEnabled !== false);
+const localEnabled = ref(props.device.enabled);
+watch(() => props.device.enabled, v => { localEnabled.value = v; });
+const canSync = computed(() => props.authorized && state.value?.platformEnabled !== false);
 const running = computed(() => state.value?.status === 'RUNNING' || state.value?.status === 'QUEUED');
 const blockedReason = computed(() => {
-  if (!props.device.enabled) return '高驰不是当前数据来源。在上方列表启用高驰后才能同步，当前来源的记录不受影响。';
   if (!props.authorized) return '尚未完成高驰授权，连接账号后才能同步。';
   if (state.value?.platformEnabled === false) return '高驰平台已由管理员关闭，已保存数据仍可查看。';
   return '';
 });
 const label = computed(() => {
-  if (!props.device.enabled) return '非当前来源';
+  if (!localEnabled.value) return '非当前来源';
   if (!props.authorized) return '等待授权';
   if (state.value?.platformEnabled === false) return '平台已关闭';
   return ({
@@ -128,8 +129,8 @@ watch(() => props.authorized, load);
 
     <div class="coros-controls">
       <span>自动同步</span>
-      <Switch v-model:checked="auto" :disabled="busy || !canSync" @change="save" />
-      <span class="form-note">{{ auto ? '开启后定时同步，进入工作台/运动记录也会自动补同步' : '已暂停自动同步，仍可手动同步' }}</span>
+      <Switch v-model:checked="auto" :disabled="busy || !canSync || !localEnabled" @change="save" />
+      <span class="form-note">{{ !localEnabled ? '自动同步只跑当前启用的来源；手动同步随时可点' : auto ? '开启后定时同步，进入工作台/运动记录也会自动补同步' : '已暂停自动同步，仍可手动同步' }}</span>
     </div>
     <div class="coros-controls">
       <span>同步间隔</span>

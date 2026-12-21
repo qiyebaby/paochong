@@ -21,7 +21,7 @@ public class XiaomiProvider implements RunningDataProvider {
     public List<String> validateSyncPrerequisites(ProviderContext context) {
         return context.enabled()
             ? List.of("小米为非官方实验同步，请在卡片上扫码连接后手动同步")
-            : List.of("此来源未启用，请先打开启用开关");
+            : List.of("已连接即可手动同步；自动同步只跑当前启用的来源");
     }
     public void requestSync(ProviderContext context) {
         throw new ApiException(409, "请在小米卡片上点击「小米连接 / 同步」手动同步");

@@ -73,8 +73,7 @@ onMounted(loadStatus);
     </div>
     <div class="garmin-controls">
       <SyncScopeSelect v-model="syncScopeKey" :disabled="syncing"/>
-      <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials||!device.enabled" @click="sync">同步运动记录</Button>
-      <span v-if="!device.enabled" class="form-note">佳明不是当前数据来源，启用后才能同步</span>
+      <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials" @click="sync">同步运动记录</Button>
       <span v-if="syncing" class="form-note">同步中…已用 {{syncElapsed}} 秒，正在拉取{{scopeLabel}}并补齐 FIT 轨迹/采样/分圈，请勿重复点击</span>
     </div>
     <p class="form-note">同步会拉取{{scopeLabel}}运动记录并去重入库，同时补齐已有记录的指标、轨迹、采样与分圈；已保存的 FIT 会复用，下载失败会在下次同步重试。密钥最长 365 天有效，到期同步会提示更新密钥。</p>
