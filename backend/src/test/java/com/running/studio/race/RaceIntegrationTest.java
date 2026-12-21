@@ -108,6 +108,10 @@ class RaceIntegrationTest {
 
     @Test void seedRacesPresent() {
         Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM race_event WHERE source_verified_at IS NOT NULL", Integer.class);
-        assertTrue(count != null && count >= 10, "种子赛事应至少10场，实际" + count);
+        assertTrue(count != null && count >= 130, "种子赛事应至少130场，实际" + count);
+        assertEquals(1, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM race_event WHERE name LIKE '%横琴马拉松%' AND race_date=DATE '2026-12-27'", Integer.class));
+        assertEquals(1, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM race_event WHERE name='2027南京半程马拉松' AND race_date=DATE '2027-03-14'", Integer.class));
     }
 }

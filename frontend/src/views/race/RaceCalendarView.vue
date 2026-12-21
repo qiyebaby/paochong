@@ -112,7 +112,7 @@ onMounted(load);
           <select v-model="status" class="filter-select" @change="load"><option value="">报名状态</option><option v-for="s in ['未开始','报名中','抽签中','待缴费','已截止','已完赛','待官方确认']" :key="s" :value="s">{{ s }}</option></select>
         </header>
         <a-spin :spinning="loading">
-          <div v-if="!shown.length && !loading" class="empty">{{ tab === 'my' ? '还没有收藏赛事，在全部赛事里点「收藏」。' : '暂无符合条件的赛事。' }}</div>
+          <div v-if="!shown.length && !loading" class="empty">{{ tab === 'my' ? '还没有收藏赛事，在全部赛事里点星标收藏。' : '暂无符合条件的赛事。' }}</div>
           <article v-for="race in shown" :key="race.id" class="race-card" @click="router.push('/races/' + race.id)">
             <div class="race-main">
               <h3>{{ race.name }}
@@ -133,7 +133,7 @@ onMounted(load);
             </div>
             <div class="race-side" @click.stop>
               <a-tag :color="statusColor[race.status] ?? 'default'">{{ race.status }}</a-tag>
-              <a-button size="small" :type="race.favorite ? 'primary' : 'default'" @click="toggleFavorite(race)">{{ race.favorite ? '已收藏' : '收藏' }}</a-button>
+              <button type="button" class="fav-btn" :class="{ active: race.favorite }" :title="race.favorite ? '取消收藏' : '收藏'" :aria-label="race.favorite ? '取消收藏' : '收藏'" @click="toggleFavorite(race)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5L2.6 9.4l6.5-.9z" :fill="race.favorite ? '#f5a623' : 'none'" stroke="#f5a623" stroke-width="1.6" stroke-linejoin="round"/></svg></button>
             </div>
           </article>
         </a-spin>
@@ -180,4 +180,7 @@ onMounted(load);
 .race-side{display:flex;flex-direction:column;align-items:flex-end;gap:8px;flex-shrink:0}
 .empty{padding:36px 0;text-align:center;color:var(--muted,#84938a)}
 @media(max-width:900px){.race-layout{grid-template-columns:1fr}.race-hero{flex-direction:column;align-items:flex-start}}
+.fav-btn{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border:0;border-radius:50%;background:transparent;cursor:pointer;padding:0}
+.fav-btn:hover{background:rgba(245,166,35,.14)}
+.fav-btn svg{width:20px!important;height:20px!important}
 </style>
