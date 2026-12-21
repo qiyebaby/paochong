@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.running.studio.activity.entity.RunningActivity;
 import com.running.studio.activity.mapper.RunningActivityMapper;
 import com.running.studio.activity.route.ActivityRouteService;
+import com.running.studio.activity.route.Coordinates;
 import com.running.studio.activity.route.FitRouteParser;
 import com.running.studio.common.ApiException;
 import com.running.studio.device.entity.ProviderSyncLog;
@@ -79,6 +80,9 @@ public class HuaweiTrainingCampService {
         return connectCredentials(pairing.user(), pairing.deviceId(), cred);
     }
 
+    public boolean hasCredentials(Long user, Long deviceId) {
+        return settings.selectOne(new QueryWrapper<SystemSetting>().eq("setting_key", key(user, deviceId))) != null;
+    }
     public Map<String, Object> status(Long user, Long deviceId) {
         requireHuawei(user, deviceId);
         boolean has = settings.selectOne(new QueryWrapper<SystemSetting>().eq("setting_key", key(user, deviceId))) != null;
@@ -219,6 +223,9 @@ public class HuaweiTrainingCampService {
                 .set("average_heart_rate", r.avgHr()).set("max_heart_rate", r.maxHr())
                 .set("average_cadence", cadence)
                 .set("total_ascent", r.ascentM() == null ? null : BigDecimal.valueOf(r.ascentM()))
+                .set("vo2max", r.vo2Max() == null ? null : BigDecimal.valueOf(r.vo2Max()))
+                .set("training_load_value", r.trainingLoad() == null ? null : BigDecimal.valueOf(r.trainingLoad()))
+                .set("moving_duration_s", duration)
                 .set("calories", calories)
                 .setSql("version=version+1").set("updated_at", DeviceService.now()));
             activityId = prior.getId(); result = 0;
@@ -233,6 +240,9 @@ public class HuaweiTrainingCampService {
             row.setAverageCadence(cadence);
             if (r.ascentM() != null) row.setTotalAscent(BigDecimal.valueOf(r.ascentM()));
             row.setCalories(calories);
+            if (r.vo2Max() != null) row.setVo2max(BigDecimal.valueOf(r.vo2Max()));
+            if (r.trainingLoad() != null) row.setTrainingLoadValue(BigDecimal.valueOf(r.trainingLoad()));
+            row.setMovingDurationS(duration);
             row.setRouteStatus("NOT_FETCHED");
             row.setVersion(0); row.setDeleted(false);
             row.setCreatedAt(DeviceService.now()); row.setUpdatedAt(row.getCreatedAt());
@@ -265,6 +275,7 @@ public class HuaweiTrainingCampService {
         var alts = detail.getOrDefault("com.huawei.instantaneous.altitude", List.of());
         var speeds = detail.getOrDefault("com.huawei.instantaneous.speed", List.of());
         var powers = detail.getOrDefault("com.huawei.analog_power", List.of());
+        var postures = detail.getOrDefault("com.huawei.continuous.run.posture", List.of());
         List<FitRouteParser.Sample> samples = new ArrayList<>();
         if (!locations.isEmpty()) {
             double cum = 0; Double prevLat = null, prevLng = null;
@@ -279,12 +290,15 @@ public class HuaweiTrainingCampService {
             for (int i = 0; i < locations.size(); i++) {
                 var p = locations.get(i);
                 Double speed = nearest(speeds, p.timeMs());
+                // 华为大陆坐标已是 GCJ-02，入库统一转回 WGS84，避免前端画高德时二次偏移
+                Double lat = p.values().get("latitude"), lng = p.values().get("longitude");
+                if (lat != null && lng != null) { double[] w = Coordinates.gcj02ToWgs84(lat, lng); lat = w[0]; lng = w[1]; }
                 samples.add(new FitRouteParser.Sample(Instant.ofEpochMilli(p.timeMs()), cums.get(i) * scale,
                     speed != null && speed > 0.5 ? 1000.0 / speed : null,
                     intOrNull(nearest(hrs, p.timeMs())), intOrNull(nearest(cads, p.timeMs())),
                     p.values().getOrDefault("altitude", nearest(alts, p.timeMs())),
-                    p.values().get("latitude"), p.values().get("longitude"),
-                    intOrNull(nearest(powers, p.timeMs())), null));
+                    lat, lng,
+                    intOrNull(nearest(powers, p.timeMs())), nearestField(postures, p.timeMs(), "ground_contact_time")));
             }
         } else if (!hrs.isEmpty() || !speeds.isEmpty()) {
             var base = !speeds.isEmpty() ? speeds : hrs;
@@ -297,7 +311,7 @@ public class HuaweiTrainingCampService {
                     r.distanceM() != null && cum > r.distanceM() ? r.distanceM() : cum,
                     speed != null && speed > 0.5 ? 1000.0 / speed : null,
                     intOrNull(nearest(hrs, p.timeMs())), intOrNull(nearest(cads, p.timeMs())),
-                    nearest(alts, p.timeMs()), null, null, intOrNull(nearest(powers, p.timeMs())), null));
+                    nearest(alts, p.timeMs()), null, null, intOrNull(nearest(powers, p.timeMs())), nearestField(postures, p.timeMs(), "ground_contact_time")));
             }
         }
         var summary = new LinkedHashMap<String, Double>();
@@ -309,7 +323,19 @@ public class HuaweiTrainingCampService {
         if (r.trainingLoad() != null) summary.put("trainingLoad", r.trainingLoad());
         if (r.steps() != null && r.distanceM() != null && r.steps() > 0)
             summary.put("averageStrideLengthM", Math.round(r.distanceM() / r.steps() * 100) / 100.0);
-        routes.persistExternal(user, activityId, "华为训练营", samples, buildLaps(r, samples), summary,
+        if (r.descentM() != null) summary.put("totalDescentM", r.descentM());
+        var powerValues = powers.stream().map(p -> firstValue(p)).filter(v -> v != null && v > 0 && v <= 2000).toList();
+        if (!powerValues.isEmpty()) summary.put("averagePowerW",
+            (double) Math.round(powerValues.stream().mapToDouble(Double::doubleValue).average().orElse(0)));
+        putPostureAvg(summary, postures, "ground_contact_time", "averageGroundContactTimeMs", 100, 600);
+        putPostureAvg(summary, postures, "vertical_oscillation", "averageVerticalOscillationCm", 1, 30);
+        putPostureAvg(summary, postures, "vertical_ratio", "averageVerticalRatio", 1, 30);
+        putPostureAvg(summary, postures, "gc_time_balance", "averageGroundContactBalance", 30, 70);
+        var laps = buildLaps(r, samples);
+        laps.stream().filter(l -> l.distanceM() >= 900 && l.seconds() > 0)
+            .mapToDouble(l -> l.seconds() * 1000 / l.distanceM()).min()
+            .ifPresent(v -> summary.put("bestKilometerPaceSeconds", v));
+        routes.persistExternal(user, activityId, "华为训练营", samples, laps, summary,
             locations.isEmpty() ? "训练营未返回GPS轨迹，已补齐心率/步频/分圈" : null);
     }
 
@@ -348,12 +374,21 @@ public class HuaweiTrainingCampService {
         var inside = samples.stream().filter(x -> x.distanceM() != null && x.distanceM() > fromD && x.distanceM() <= toD + 1).toList();
         var hrs = inside.stream().map(FitRouteParser.Sample::heartRate).filter(Objects::nonNull).toList();
         var cads = inside.stream().map(FitRouteParser.Sample::cadence).filter(Objects::nonNull).toList();
+        var pows = inside.stream().map(FitRouteParser.Sample::powerW).filter(Objects::nonNull).toList();
+        double ascent = 0, descent = 0; Double prevAlt = null; boolean hasAlt = false;
+        for (var x : inside) {
+            if (x.altitudeM() == null) continue;
+            hasAlt = true;
+            if (prevAlt != null) { double d = x.altitudeM() - prevAlt; if (d > 0) ascent += d; else descent -= d; }
+            prevAlt = x.altitudeM();
+        }
         return new FitRouteParser.Lap(index, Instant.ofEpochMilli(startMs), Instant.ofEpochMilli(endMs),
             distM, (endMs - startMs) / 1000.0, 0,
             hrs.isEmpty() ? null : (int) Math.round(hrs.stream().mapToInt(Integer::intValue).average().orElse(0)),
             hrs.isEmpty() ? null : hrs.stream().mapToInt(Integer::intValue).max().orElse(0),
             cads.isEmpty() ? null : (int) Math.round(cads.stream().mapToInt(Integer::intValue).average().orElse(0)),
-            null, null, null);
+            pows.isEmpty() ? null : pows.stream().mapToInt(Integer::intValue).average().orElse(0),
+            hasAlt ? Math.round(ascent * 10) / 10.0 : null, hasAlt ? Math.round(descent * 10) / 10.0 : null);
     }
     private static Double nearest(List<HuaweiTrainingCampClient.Point> points, long timeMs) {
         Double best = null; long bestDiff = Long.MAX_VALUE;
@@ -363,6 +398,22 @@ public class HuaweiTrainingCampService {
             if (p.timeMs() > timeMs && diff > bestDiff) break;
         }
         return bestDiff <= 30_000 ? best : null;
+    }
+    private static Double nearestField(List<HuaweiTrainingCampClient.Point> points, long timeMs, String field) {
+        Double best = null; long bestDiff = Long.MAX_VALUE;
+        for (var p : points) {
+            Double v = p.values().get(field); if (v == null) continue;
+            long diff = Math.abs(p.timeMs() - timeMs);
+            if (diff < bestDiff) { bestDiff = diff; best = v; }
+        }
+        return bestDiff <= 60_000 ? best : null;
+    }
+    private static void putPostureAvg(Map<String, Double> summary, List<HuaweiTrainingCampClient.Point> postures,
+                                      String field, String key, double min, double max) {
+        var values = postures.stream().map(p -> p.values().get(field))
+            .filter(v -> v != null && v >= min && v <= max).toList();
+        if (!values.isEmpty()) summary.put(key,
+            Math.round(values.stream().mapToDouble(Double::doubleValue).average().orElse(0) * 10) / 10.0);
     }
     private static Integer intOrNull(Double v) { return v == null ? null : (int) Math.round(v); }
     private static double haversine(double lat1, double lng1, double lat2, double lng2) {

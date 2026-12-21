@@ -29,11 +29,11 @@ public class ActivityRouteService {
     private final Map<Long,Object> locks=new ConcurrentHashMap<>();
     public ActivityRouteService(ActivityService activities,LocalAccountService accounts,PlatformPolicyService platforms,ObjectMapper json,StudioProperties properties,ActivityRouteRepository repository,CorosService coros,CorosRepository snapshots,CorosFitLinks links){this.activities=activities;this.accounts=accounts;this.platforms=platforms;this.json=json;this.repository=repository;this.coros=coros;this.snapshots=snapshots;this.links=links;root=properties.dataDirectory().toAbsolutePath().normalize().resolve("activity-routes");}
     /** UI reads only persisted data; never invokes a provider or parses a file here. */
-    public View get(Long user,Long id){var record=activities.owned(user,id);if(!"COROS".equals(record.getProviderCode())&&!"GARMIN".equals(record.getProviderCode())&&!"HUAWEI".equals(record.getProviderCode())&&!"FIT_FILE".equals(record.getProviderCode()))return state("NOT_SUPPORTED","此来源尚未提供轨迹同步",null);View saved=repository.get(user,id);return saved==null?state("NOT_FETCHED","轨迹由设备同步任务自动补齐",null):saved;}
+    public View get(Long user,Long id){var record=activities.owned(user,id);repairHuaweiTrainingCampCoordinates(user,record);if(!"COROS".equals(record.getProviderCode())&&!"GARMIN".equals(record.getProviderCode())&&!"HUAWEI".equals(record.getProviderCode())&&!"FIT_FILE".equals(record.getProviderCode()))return state("NOT_SUPPORTED","此来源尚未提供轨迹同步",null);View saved=repository.get(user,id);return saved==null?state("NOT_FETCHED","轨迹由设备同步任务自动补齐",null):saved;}
     public Path original(Long user,Long id){activities.owned(user,id);for(String ext:List.of(".fit",".tcx",".gpx")){Path path=directory(user).resolve(id+ext);if(Files.isRegularFile(path))return path;}throw new ApiException(404,"原始轨迹文件尚未同步到本地");}
     public boolean hasOriginal(Long user,Long id){for(String ext:List.of(".fit",".tcx",".gpx"))if(Files.isRegularFile(directory(user).resolve(id+ext)))return true;return false;}
     public boolean hasFitOriginal(Long user,Long id){return Files.isRegularFile(directory(user).resolve(id+".fit"));}
-    public Samples samples(Long user,Long id){var row=activities.owned(user,id);if(!"COROS".equals(row.getProviderCode())&&!"GARMIN".equals(row.getProviderCode())&&!"HUAWEI".equals(row.getProviderCode())&&!"FIT_FILE".equals(row.getProviderCode()))return new Samples("NOT_SUPPORTED","此来源未提供FIT采样","FIT",List.of(),0,null,null,null,6,List.of(),Map.of());Path path=directory(user).resolve(id+".samples.json");if(!Files.isRegularFile(path))return new Samples("NOT_FETCHED",hasOriginal(user,id)?"已保存原始轨迹文件，后台将补齐采样缓存":"尚未同步采样，可先查看基础指标与分圈","FIT",List.of(),0,null,null,null,6,List.of(),Map.of());try{if(Files.size(path)>2*1024*1024)throw new IllegalArgumentException();Samples cached=json.readValue(Files.readAllBytes(path),Samples.class);
+    public Samples samples(Long user,Long id){var row=activities.owned(user,id);repairHuaweiTrainingCampCoordinates(user,row);if(!"COROS".equals(row.getProviderCode())&&!"GARMIN".equals(row.getProviderCode())&&!"HUAWEI".equals(row.getProviderCode())&&!"FIT_FILE".equals(row.getProviderCode()))return new Samples("NOT_SUPPORTED","此来源未提供FIT采样","FIT",List.of(),0,null,null,null,6,List.of(),Map.of());Path path=directory(user).resolve(id+".samples.json");if(!Files.isRegularFile(path))return new Samples("NOT_FETCHED",hasOriginal(user,id)?"已保存原始轨迹文件，后台将补齐采样缓存":"尚未同步采样，可先查看基础指标与分圈","FIT",List.of(),0,null,null,null,6,List.of(),Map.of());try{if(Files.size(path)>2*1024*1024)throw new IllegalArgumentException();Samples cached=json.readValue(Files.readAllBytes(path),Samples.class);
         // Older caches predate session summaries; reparse the local FIT once without a cloud request.
         if((cached.cacheVersion()==null||cached.cacheVersion()<6)&&hasFitOriginal(user,id)){synchronized(locks.computeIfAbsent(id,key->new Object())){Path fit=directory(user).resolve(id+".fit");if(Files.size(fit)<=MAX_FILE){byte[] bytes=Files.readAllBytes(fit);persist(user,row,bytes,parser.parse(bytes));return json.readValue(Files.readAllBytes(path),Samples.class);}}}
         return cached;}catch(ApiException e){throw e;}catch(Exception e){throw new ApiException(503,"采样缓存暂时无法读取，请稍后重试");}}
@@ -57,13 +57,35 @@ public class ActivityRouteService {
     private View local(Long user,Long id)throws Exception{View saved=repository.get(user,id);Path fit=directory(user).resolve(id+".fit");if(complete(saved)&&(!Files.isRegularFile(fit)||Files.isRegularFile(directory(user).resolve(id+".samples.json"))))return saved;if(Files.isRegularFile(fit)){if(Files.size(fit)>MAX_FILE)throw new IllegalArgumentException("FIT文件过大");byte[] bytes=Files.readAllBytes(fit);return persist(user,activities.owned(user,id),bytes,parser.parse(bytes));}
         Path legacy=directory(user).resolve(id+".json");if(Files.isRegularFile(legacy)&&Files.size(legacy)<2*1024*1024){View value=json.readValue(Files.readAllBytes(legacy),View.class);if(complete(value))return save(user,id,value);}return null;
     }
+    /** 存量纠正：修复前训练营轨迹以 GCJ-02 原样入库并标 WGS84，前端再转一次偏移几百米。
+     *  旧缓存（cacheVersion<7 且来源华为训练营）读时把采样与轨迹坐标反转回 WGS84 并升版本，只执行一次。 */
+    private void repairHuaweiTrainingCampCoordinates(Long user,RunningActivity row){
+        if(!"HUAWEI".equals(row.getProviderCode()))return;
+        Path path=directory(user).resolve(row.getId()+".samples.json");
+        if(!Files.isRegularFile(path))return;
+        synchronized(locks.computeIfAbsent(row.getId(),key->new Object())){try{
+            Samples cached=json.readValue(Files.readAllBytes(path),Samples.class);
+            if(!"华为训练营".equals(cached.source())||(cached.cacheVersion()!=null&&cached.cacheVersion()>=7))return;
+            var fixed=cached.samples().stream().map(x->{
+                if(x.latitude()==null||x.longitude()==null)return x;
+                double[] w=Coordinates.gcj02ToWgs84(x.latitude(),x.longitude());
+                return new FitRouteParser.Sample(x.timestamp(),x.distanceM(),x.paceSeconds(),x.heartRate(),x.cadence(),x.altitudeM(),w[0],w[1],x.powerW(),x.stanceTimeMs());
+            }).toList();
+            atomic(path,json.writeValueAsBytes(new Samples(cached.status(),cached.message(),cached.source(),fixed,cached.originalCount(),cached.bestPaceSeconds(),cached.maxHeartRate(),cached.fetchedAt(),7,cached.laps(),cached.summary())));
+            View view=repository.get(user,row.getId());
+            if(view!=null&&!view.segments().isEmpty()){
+                var segments=view.segments().stream().map(seg->seg.stream().map(pt->{double[] w=Coordinates.gcj02ToWgs84(pt.latitude(),pt.longitude());return new FitRouteParser.Point(w[0],w[1]);}).toList()).toList();
+                save(user,row.getId(),new View(view.status(),view.message(),"WGS84",segments,view.pointCount(),view.fetchedAt(),view.retryAfter()));
+            }
+        }catch(Exception ignored){/* 纠正失败不阻断读取，下次再试 */}}
+    }
     /** 非 FIT 来源（华为分钟分段）同步后调用：保存采样/分圈缓存与轨迹（无 GPS 时明确 NO_GPS）。 */
     public void persistExternal(Long user,Long id,String source,List<FitRouteParser.Sample> samples,List<FitRouteParser.Lap> laps,Map<String,Double> summary,String noGpsMessage){
         synchronized(locks.computeIfAbsent(id,key->new Object())){try{
             activities.owned(user,id);Files.createDirectories(directory(user));
             Double best=bestPace(samples);
             Integer max=samples.stream().map(FitRouteParser.Sample::heartRate).filter(Objects::nonNull).max(Integer::compare).orElse(null);
-            atomic(directory(user).resolve(id+".samples.json"),json.writeValueAsBytes(new Samples(samples.isEmpty()?"NO_SAMPLES":"AVAILABLE",samples.isEmpty()?"来源未提供采样":source+"分钟分段采样",source,samples,samples.size(),best,max,Instant.now(),6,laps,summary)));
+            atomic(directory(user).resolve(id+".samples.json"),json.writeValueAsBytes(new Samples(samples.isEmpty()?"NO_SAMPLES":"AVAILABLE",samples.isEmpty()?"来源未提供采样":source+"分钟分段采样",source,samples,samples.size(),best,max,Instant.now(),7,laps,summary)));
             List<FitRouteParser.Point> points=samples.stream().filter(x->x.latitude()!=null&&x.longitude()!=null&&Math.abs(x.latitude())<=90&&Math.abs(x.longitude())<=180&&(x.latitude()!=0||x.longitude()!=0)).map(x->new FitRouteParser.Point(x.latitude(),x.longitude())).toList();
             save(user,id,new View(points.size()<2?"NO_GPS":"AVAILABLE",points.size()<2?noGpsMessage:source+"同步的GPS轨迹","WGS84",points.size()<2?List.of():List.of(points),points.size(),Instant.now(),null));
         }catch(ApiException e){throw e;}catch(Exception e){throw new ApiException(502,"采样缓存保存失败");}}}

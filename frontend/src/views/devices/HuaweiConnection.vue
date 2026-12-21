@@ -10,7 +10,7 @@ const emit=defineEmits<{(e:'updated'):void}>();
 const status=ref<{authorizationStatus:string;accountLabel:string;hasCredentials:boolean}>();
 const authUrl=ref('');const answer=ref('');const busy=ref(false);const connecting=ref(false);const syncing=ref(false);
 const result=ref<{ok:boolean;message:string}>();watch(result,value=>{if(value){if(value.ok)message.success(value.message);else message.warning(value.message);result.value=undefined;}});
-const mode=ref<'cloud'|'trainingcamp'>('cloud');
+const mode=ref<'cloud'|'trainingcamp'>('trainingcamp');
 const tcStatus=ref<{hasCredentials:boolean;loginUrl:string}>();
 const tcHeaders=ref('');const tcConnecting=ref(false);const tcSyncing=ref(false);
 function openTrainingCamp(){window.open('https://health.cloud.huawei.com/TrainingCamp','_blank');}
@@ -135,8 +135,8 @@ onMounted(()=>{loadStatus();loadTcStatus();});
     <div class="huawei-controls">
       <span class="form-note">拉取方式：</span>
       <Radio.Group v-model:value="mode">
-        <Radio value="cloud">华为云同步（现有）</Radio>
-        <Radio value="trainingcamp">训练营网页（新，含GPS）</Radio>
+        <Radio value="cloud">华为云同步（旧）</Radio>
+        <Radio value="trainingcamp">训练营网页（含GPS，默认）</Radio>
       </Radio.Group>
     </div>
     <template v-if="mode==='trainingcamp'">
