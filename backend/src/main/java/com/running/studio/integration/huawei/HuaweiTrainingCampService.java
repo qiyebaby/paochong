@@ -276,7 +276,7 @@ public class HuaweiTrainingCampService {
         BigDecimal distance = r.distanceM() != null && r.distanceM() > 0 ? BigDecimal.valueOf(r.distanceM()) : null;
         BigDecimal calories = r.calories() != null && r.calories() > 0 ? BigDecimal.valueOf(Math.round(r.calories() * 10) / 10.0) : null;
         Integer cadence = avgCadence(detail, r);
-        var training = deriveTraining(user, r, duration);
+        var training = "OTHER".equals(sportType) ? null : HuaweiTrainingDeriver.derive(r.avgHr(), r.maxHr(), duration, r.distanceM(), HuaweiTrainingDeriver.baseMaxHeartRate(jdbc, user));
         var prior = activities.selectOne(new QueryWrapper<RunningActivity>()
             .eq("user_id", user).eq("provider_code", HuaweiService.PROVIDER).eq("external_activity_id", externalId));
         if (prior == null) {
@@ -295,8 +295,8 @@ public class HuaweiTrainingCampService {
             // 重新同步补训练类型；不覆盖已有显式类型（仅补空缺或此前推导值）
             if (training != null && (prior.getTrainingCode() == null
                     || prior.getTrainingCode().startsWith("DERIVED_")))
-                update.set("training_code", training[0]).set("training_kind", "focus")
-                    .set("training_label", training[1]).set("training_label_en", training[2]);
+                update.set("training_code", training.code()).set("training_kind", "focus")
+                    .set("training_label", training.label()).set("training_label_en", training.english());
             activities.update(null, update
                 .eq("id", prior.getId()).eq("user_id", user)
                 .set("device_config_id", deviceId)
@@ -324,8 +324,8 @@ public class HuaweiTrainingCampService {
             if (r.vo2Max() != null) row.setVo2max(BigDecimal.valueOf(r.vo2Max()));
             if (r.trainingLoad() != null) row.setTrainingLoadValue(BigDecimal.valueOf(r.trainingLoad()));
             row.setMovingDurationS(duration);
-            if (training != null) { row.setTrainingCode(training[0]); row.setTrainingKind("focus");
-                row.setTrainingLabel(training[1]); row.setTrainingLabelEn(training[2]); }
+            if (training != null) { row.setTrainingCode(training.code()); row.setTrainingKind("focus");
+                row.setTrainingLabel(training.label()); row.setTrainingLabelEn(training.english()); }
             row.setRouteStatus("NOT_FETCHED");
             row.setVersion(0); row.setDeleted(false);
             row.setCreatedAt(DeviceService.now()); row.setUpdatedAt(row.getCreatedAt());
@@ -336,31 +336,6 @@ public class HuaweiTrainingCampService {
         return result;
     }
 
-    /**
-     * 训练营无训练类型/训练重点真实字段（只有有氧训练压力 aerobicTrainingStress 与 VO2max），
-     * 按平均心率强度（相对个人资料最大心率）+ 时长/距离推导训练重点，口径与高驰/佳明一致；
-     * code 以 DERIVED_ 前缀标注来源为推导，无心率不推导（不编造）。
-     */
-    String[] deriveTraining(Long user, HuaweiTrainingCampClient.TcRecord r, Integer duration) {
-        if (r.avgHr() == null || r.avgHr() <= 0) return null;
-        Integer profileMax = null;
-        try { profileMax = jdbc.queryForObject(
-            "SELECT max_heart_rate FROM user_profile WHERE user_id=?", Integer.class, user); }
-        catch (Exception ignored) { }
-        double pct = profileMax != null && profileMax >= 120
-            ? (double) r.avgHr() / profileMax
-            : r.avgHr() / 185.0; // 无个人最大心率时用保守基准，仅作强度分档
-        long minutes = duration == null ? 0 : duration / 60;
-        double km = r.distanceM() == null ? 0 : r.distanceM() / 1000.0;
-        if ((minutes >= 90 || km >= 18) && pct < 0.92)
-            return new String[]{"DERIVED_LONG", "长距离跑", "LSD"};
-        if (pct < 0.70) return new String[]{"DERIVED_RECOVERY", "恢复", "Recovery"};
-        if (pct < 0.78) return new String[]{"DERIVED_EASY", "放松跑", "Easy"};
-        if (pct < 0.85) return new String[]{"DERIVED_BASE", "基础", "Base"};
-        if (pct < 0.90) return new String[]{"DERIVED_TEMPO", "节奏跑", "Tempo"};
-        if (pct < 0.95) return new String[]{"DERIVED_THRESHOLD", "乳酸阈值", "Threshold"};
-        return new String[]{"DERIVED_VO2MAX", "最大摄氧量训练", "VO₂max"};
-    }
     private Integer avgCadence(Map<String, List<HuaweiTrainingCampClient.Point>> detail,
                                HuaweiTrainingCampClient.TcRecord r) {
         var points = detail.getOrDefault("com.huawei.instantaneous.steps.rate", List.of());
@@ -404,7 +379,7 @@ public class HuaweiTrainingCampService {
                 samples.add(new FitRouteParser.Sample(Instant.ofEpochMilli(p.timeMs()), cums.get(i) * scale,
                     speed != null && speed > 0.5 ? 1000.0 / speed : null,
                     intOrNull(nearest(hrs, p.timeMs())), intOrNull(nearest(cads, p.timeMs())),
-                    p.values().getOrDefault("altitude", nearest(alts, p.timeMs())),
+                    altitudeAt(alts, p),
                     lat, lng,
                     intOrNull(nearest(powers, p.timeMs())), nearestField(postures, p.timeMs(), "ground_contact_time")));
             }
@@ -419,7 +394,7 @@ public class HuaweiTrainingCampService {
                     r.distanceM() != null && cum > r.distanceM() ? r.distanceM() : cum,
                     speed != null && speed > 0.5 ? 1000.0 / speed : null,
                     intOrNull(nearest(hrs, p.timeMs())), intOrNull(nearest(cads, p.timeMs())),
-                    nearest(alts, p.timeMs()), null, null, intOrNull(nearest(powers, p.timeMs())), nearestField(postures, p.timeMs(), "ground_contact_time")));
+                    altitudeAt(alts, p), null, null, intOrNull(nearest(powers, p.timeMs())), nearestField(postures, p.timeMs(), "ground_contact_time")));
             }
         }
         var summary = new LinkedHashMap<String, Double>();
@@ -439,6 +414,15 @@ public class HuaweiTrainingCampService {
         putPostureAvg(summary, postures, "vertical_oscillation", "averageVerticalOscillationCm", 1, 30);
         putPostureAvg(summary, postures, "vertical_ratio", "averageVerticalRatio", 1, 30);
         putPostureAvg(summary, postures, "gc_time_balance", "averageGroundContactBalance", 30, 70);
+        // 概要无累计爬升/下降时由海拔采样计算（1m 滞回抗噪），并回写活动列供列表/横幅显示
+        double[] climb = climbFromSamples(samples);
+        if (r.ascentM() == null && climb != null) {
+            summary.put("totalAscentM", climb[0]);
+            activities.update(null, new UpdateWrapper<RunningActivity>()
+                .eq("id", activityId).eq("user_id", user)
+                .set("total_ascent", BigDecimal.valueOf(climb[0])));
+        }
+        if (r.descentM() == null && climb != null) summary.put("totalDescentM", climb[1]);
         var laps = buildLaps(r, samples);
         laps.stream().filter(l -> l.distanceM() >= 900 && l.seconds() > 0)
             .mapToDouble(l -> l.seconds() * 1000 / l.distanceM()).min()
@@ -498,6 +482,30 @@ public class HuaweiTrainingCampService {
             pows.isEmpty() ? null : pows.stream().mapToInt(Integer::intValue).average().orElse(0),
             hasAlt ? Math.round(ascent * 10) / 10.0 : null, hasAlt ? Math.round(descent * 10) / 10.0 : null);
     }
+    /**
+     * 海拔取值：优先气压海拔序列（instantaneous.altitude，采样可能稀疏故容差放宽到 180 秒），
+     * 其次 GPS 点自带 altitude；GPS 海拔常为 0/-1 无效哨兵，不能盖掉真实海拔序列
+     * （旧逻辑 getOrDefault 只要 GPS 点带 altitude=0 就整条曲线贴地、海拔图看不到）。
+     */
+    static Double altitudeAt(List<HuaweiTrainingCampClient.Point> alts, HuaweiTrainingCampClient.Point p) {
+        Double series = nearestField(alts, p.timeMs(), "altitude", 180_000);
+        if (series != null && series != -1) return series;
+        Double gps = p.values().get("altitude");
+        return gps == null || gps == -1 ? null : gps;
+    }
+    /** 由采样海拔算累计爬升/下降（1m 滞回）；无海拔采样返回 null。 */
+    static double[] climbFromSamples(List<FitRouteParser.Sample> samples) {
+        Double ref = null; double ascent = 0, descent = 0; boolean any = false;
+        for (var x : samples) {
+            if (x.altitudeM() == null) continue;
+            any = true;
+            if (ref == null) { ref = x.altitudeM(); continue; }
+            double diff = x.altitudeM() - ref;
+            if (diff >= 1) { ascent += diff; ref = x.altitudeM(); }
+            else if (diff <= -1) { descent += -diff; ref = x.altitudeM(); }
+        }
+        return any ? new double[]{Math.round(ascent * 10) / 10.0, Math.round(descent * 10) / 10.0} : null;
+    }
     private static Double nearest(List<HuaweiTrainingCampClient.Point> points, long timeMs) {
         Double best = null; long bestDiff = Long.MAX_VALUE;
         for (var p : points) {
@@ -508,13 +516,16 @@ public class HuaweiTrainingCampService {
         return bestDiff <= 30_000 ? best : null;
     }
     private static Double nearestField(List<HuaweiTrainingCampClient.Point> points, long timeMs, String field) {
+        return nearestField(points, timeMs, field, 60_000);
+    }
+    private static Double nearestField(List<HuaweiTrainingCampClient.Point> points, long timeMs, String field, long toleranceMs) {
         Double best = null; long bestDiff = Long.MAX_VALUE;
         for (var p : points) {
             Double v = p.values().get(field); if (v == null) continue;
             long diff = Math.abs(p.timeMs() - timeMs);
             if (diff < bestDiff) { bestDiff = diff; best = v; }
         }
-        return bestDiff <= 60_000 ? best : null;
+        return bestDiff <= toleranceMs ? best : null;
     }
     private static void putPostureAvg(Map<String, Double> summary, List<HuaweiTrainingCampClient.Point> postures,
                                       String field, String key, double min, double max) {

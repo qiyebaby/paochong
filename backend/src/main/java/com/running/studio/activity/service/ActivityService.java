@@ -25,6 +25,10 @@ public class ActivityService {
     private final org.springframework.context.ApplicationEventPublisher events;
     private final ActivityRecordFiles files;
     private final ActivityHardDelete hardDelete;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+    // 华为推导基准缓存（用户 -> [基准, 过期毫秒]），列表逐行推导不重复查库
+    private final java.util.concurrent.ConcurrentHashMap<Long,long[]> huaweiBaseCache=new java.util.concurrent.ConcurrentHashMap<>();
     public record Deleted(Long user,Long id,Long device,String externalId) {}
     @org.springframework.beans.factory.annotation.Autowired
     public ActivityService(RunningActivityMapper mapper,org.springframework.context.ApplicationEventPublisher events,ActivityRecordFiles files,ActivityHardDelete hardDelete) { this.mapper=mapper;this.events=events;this.files=files;this.hardDelete=hardDelete; }
@@ -72,7 +76,26 @@ public class ActivityService {
     public View view(RunningActivity row) {
         Integer effective=row.getDurationS(); // 平均配速统一按总用时口径，与详情一致；移动平均配速单独展示
         BigDecimal pace=java.util.List.of("OUTDOOR_RUN","INDOOR_RUN","TRAIL_RUN").contains(row.getSportType())&&row.getDistanceM()!=null&&row.getDistanceM().signum()>0&&effective!=null&&effective>0?BigDecimal.valueOf(effective).multiply(BigDecimal.valueOf(1000)).divide(row.getDistanceM(),3,RoundingMode.HALF_UP):null;
-        return new View(row.getId().toString(),row.getActivityName(),row.getSportType(),row.getProviderCode(),SOURCES.getOrDefault(row.getProviderCode(),row.getProviderCode()),instant(row.getStartTime()),row.getDistanceM(),row.getDurationS(),row.getMovingDurationS(),pace,pace==null?"UNKNOWN":"RECORDED_TIME",row.getAverageHeartRate(),row.getMaxHeartRate(),row.getAverageCadence(),row.getTotalAscent(),row.getCalories(),row.getVo2max(),row.getTrainingLoadValue(),row.getNotes(),row.getVersion(),"MANUAL".equals(row.getProviderCode()),"AVAILABLE".equals(row.getRouteStatus()),files!=null&&files.hasSamples(row.getUserId(),row.getId()),instant(row.getCreatedAt()),instant(row.getUpdatedAt()),row.getTrainingCode(),row.getTrainingKind(),row.getTrainingLabel(),row.getTrainingLabelEn(),row.getRouteStatus()==null?"NOT_FETCHED":row.getRouteStatus());
+        // 华为存量记录（推导上线前同步、或旧云同步路径入库）库里没有训练标签，
+        // 读时按同一口径推导补齐，刷新列表即显示，不必重新同步；已有显式标签不覆盖
+        String trainingCode=row.getTrainingCode(),trainingKind=row.getTrainingKind(),
+            trainingLabel=row.getTrainingLabel(),trainingLabelEn=row.getTrainingLabelEn();
+        if("HUAWEI".equals(row.getProviderCode())&&jdbc!=null&&row.getAverageHeartRate()!=null
+                &&java.util.List.of("OUTDOOR_RUN","INDOOR_RUN","TRAIL_RUN").contains(row.getSportType())
+                &&(trainingCode==null||trainingCode.startsWith("DERIVED_"))){
+            long nowMs=System.currentTimeMillis();
+            long[] cached=huaweiBaseCache.get(row.getUserId());
+            int base;
+            if(cached!=null&&cached[1]>nowMs) base=(int)cached[0];
+            else { base=com.running.studio.integration.huawei.HuaweiTrainingDeriver.baseMaxHeartRate(jdbc,row.getUserId());
+                huaweiBaseCache.put(row.getUserId(),new long[]{base,nowMs+60_000}); }
+            var derived=com.running.studio.integration.huawei.HuaweiTrainingDeriver.derive(
+                row.getAverageHeartRate(),row.getMaxHeartRate(),row.getDurationS(),
+                row.getDistanceM()==null?null:row.getDistanceM().doubleValue(),base);
+            if(derived!=null){trainingCode=derived.code();trainingKind="focus";
+                trainingLabel=derived.label();trainingLabelEn=derived.english();}
+        }
+        return new View(row.getId().toString(),row.getActivityName(),row.getSportType(),row.getProviderCode(),SOURCES.getOrDefault(row.getProviderCode(),row.getProviderCode()),instant(row.getStartTime()),row.getDistanceM(),row.getDurationS(),row.getMovingDurationS(),pace,pace==null?"UNKNOWN":"RECORDED_TIME",row.getAverageHeartRate(),row.getMaxHeartRate(),row.getAverageCadence(),row.getTotalAscent(),row.getCalories(),row.getVo2max(),row.getTrainingLoadValue(),row.getNotes(),row.getVersion(),"MANUAL".equals(row.getProviderCode()),"AVAILABLE".equals(row.getRouteStatus()),files!=null&&files.hasSamples(row.getUserId(),row.getId()),instant(row.getCreatedAt()),instant(row.getUpdatedAt()),trainingCode,trainingKind,trainingLabel,trainingLabelEn,row.getRouteStatus()==null?"NOT_FETCHED":row.getRouteStatus());
     }
     private void fill(RunningActivity row,Write input) {
         if(input.movingDurationS()!=null&&input.movingDurationS()>input.durationS()) throw new ApiException(400,"移动时长不能大于计时时长");

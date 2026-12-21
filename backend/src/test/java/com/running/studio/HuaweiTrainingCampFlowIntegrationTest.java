@@ -107,8 +107,16 @@ class HuaweiTrainingCampFlowIntegrationTest {
         // 重复同步去重
         assertEquals(2,data(write(post(base+"/sync"),session,Map.of("limit",5),200)).get("existing").asInt());
 
-        assertEquals("基础",jdbc.queryForObject(
+        assertEquals("乳酸阈值",jdbc.queryForObject(
             "SELECT training_label FROM running_activity WHERE external_activity_id='hwtc-a1'",String.class));
+        // 存量记录库里无标签（推导上线前同步）时，列表读时推导补齐，不必重新同步
+        jdbc.update("UPDATE running_activity SET training_code=NULL,training_kind=NULL,"
+            +"training_label=NULL,training_label_en=NULL WHERE external_activity_id='hwtc-a1'");
+        var list=getData(session,"/api/activities?provider=HUAWEI");
+        boolean labeled=false;
+        for(var item:list.get("records"))
+            if("乳酸阈值".equals(item.path("trainingLabel").asText())) labeled=true;
+        assertTrue(labeled,"列表应读时推导华为训练标签");
         write(post(base+"/disconnect"),session,Map.of(),200);
         var cleared=getData(session,base+"/status");
         assertFalse(cleared.get("hasCredentials").asBoolean());
