@@ -46,4 +46,30 @@ class MultiUserSecurityIntegrationTest {
   write(post("/api/auth/logout").cookie(fresh),session(relogin),null,200);
   mvc.perform(get("/api/auth/status").cookie(fresh)).andExpect(jsonPath("$.data.authenticated").value(false));
  }
+
+ @Test void adminCanImpersonateNormalUserWithIsolatedTokenAndAudit()throws Exception{
+  var created=register("runner_a");String id=data(created).path("user").path("id").asText();
+  var manager=admin();
+  var issued=write(post("/api/admin/users/"+id+"/impersonate"),manager,null,200);
+  String token=data(issued).path("token").asText();assertFalse(token.isBlank());
+  // 令牌以该用户身份访问用户端
+  mvc.perform(get("/api/auth/status").session(manager).header("X-Paochong-Impersonate",token))
+   .andExpect(jsonPath("$.data.user.username").value("runner_a"));
+  // 令牌不能进管理端，管理端会话身份不被覆盖
+  mvc.perform(get("/api/admin/users").header("X-Paochong-Impersonate",token)).andExpect(status().isUnauthorized());
+  mvc.perform(get("/api/auth/status").session(manager)).andExpect(jsonPath("$.data.user.username").value("admin"));
+  // 普通用户不能签发
+  write(post("/api/admin/users/"+id+"/impersonate"),session(created),null,403);
+  // 自身/管理员目标拦截（admin 自身即管理员）
+  String adminId=jdbc.queryForObject("SELECT id FROM sys_user WHERE username='admin'",Long.class).toString();
+  write(post("/api/admin/users/"+adminId+"/impersonate"),manager,null,409);
+  // 停用账号拦截
+  jdbc.update("UPDATE sys_user SET enabled=FALSE WHERE id=?",Long.valueOf(id));
+  write(post("/api/admin/users/"+id+"/impersonate"),manager,null,409);
+  // 停用后已签发令牌也失效
+  mvc.perform(get("/api/auth/status").header("X-Paochong-Impersonate",token))
+   .andExpect(jsonPath("$.data.authenticated").value(false));
+  // 审计留痕
+  assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM sys_admin_audit WHERE operation='USER_IMPERSONATE' AND target=?",Integer.class,id));
+ }
 }
