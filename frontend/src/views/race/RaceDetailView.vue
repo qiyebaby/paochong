@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router';
 import { message, Button as AButton, Tag as ATag, Descriptions as ADescriptions, DescriptionsItem as ADescriptionsItem } from 'ant-design-vue';
 import { raceApi, statusColor, weekday, type Race, type RaceAnnouncement } from '../../api/race';
 import { errorMessage } from '../../api/client';
+import defaultRaceImage from '../../assets/images/race-default.svg';
 
 const props = defineProps<{ id: string }>();
 const router = useRouter();
@@ -36,7 +37,8 @@ onMounted(load);
   <div v-if="race" class="race-detail">
     <a-button size="small" @click="router.push('/races')">← 返回赛事日历</a-button>
     <section class="panel hero">
-      <div>
+      <img class="hero-thumb" :src="race.imageUrl || defaultRaceImage" alt="赛事图片" />
+      <div class="hero-main">
         <h1>{{ race.name }}
           <a-tag v-if="race.levelCaa" color="green">田协{{ race.levelCaa }}类</a-tag>
           <a-tag v-if="race.levelWa" color="gold">{{ race.levelWa }}</a-tag>
@@ -48,7 +50,7 @@ onMounted(load);
         <p v-if="race.statusNote" class="warn">{{ race.statusNote }}</p>
       </div>
       <div class="actions">
-        <button type="button" class="fav-btn" :class="{ active: race.favorite }" :title="race.favorite ? '取消收藏' : '收藏'" :aria-label="race.favorite ? '取消收藏' : '收藏'" @click="toggleFavorite"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5L2.6 9.4l6.5-.9z" :fill="race.favorite ? '#f5a623' : 'none'" stroke="#f5a623" stroke-width="1.6" stroke-linejoin="round"/></svg></button>
+        <button type="button" class="fav-btn" :class="{ active: race.favorite }" :title="race.favorite ? '取消收藏' : '收藏'" :aria-label="race.favorite ? '取消收藏' : '收藏'" @click="toggleFavorite"><svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5L2.6 9.4l6.5-.9z" :fill="race.favorite ? '#f5a623' : 'none'" stroke="#f5a623" stroke-width="1.6" stroke-linejoin="round"/></svg></button>
         <a-button v-if="race.registrationUrl" type="primary" :href="race.registrationUrl" target="_blank">官方报名</a-button>
       </div>
     </section>
@@ -108,7 +110,9 @@ h2{margin:0 0 12px;font-size:17px}
 .ann-group strong{min-width:76px}
 .none{color:var(--muted,#84938a)}
 .ann-link{margin-right:10px}
-.fav-btn{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border:0;border-radius:50%;background:transparent;cursor:pointer;padding:0}
+.hero-thumb{width:220px;aspect-ratio:16/9;object-fit:cover;border-radius:12px;flex-shrink:0}
+.hero-main{flex:1;min-width:0}
+.fav-btn{display:inline-flex;align-items:center;justify-content:center;width:46px;height:46px;border:0;border-radius:50%;background:transparent;cursor:pointer;padding:0}
 .fav-btn:hover{background:rgba(245,166,35,.14)}
-.fav-btn svg{width:20px!important;height:20px!important}
+.fav-btn svg{width:28px!important;height:28px!important}
 </style>

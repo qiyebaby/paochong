@@ -37,7 +37,7 @@ class RaceIntegrationTest {
     private RaceService.RaceInput input(String name, LocalDate date, LocalDate rs, LocalDate re) {
         return new RaceService.RaceInput(name, null, null, date, "07:30", "江苏省", "无锡", null, null,
             null, null, "全程马拉松、半程马拉松", 35000, "金标", "A", null, rs, re, null, null,
-            "全马200元", "https://example.com", "https://example.com/reg", null, null, "https://example.com/src");
+            "全马200元", "https://example.com", "https://example.com/reg", null, null, "https://example.com/src", null);
     }
 
     @Test void statusDerivationAndFavoriteReminder() {
@@ -113,5 +113,14 @@ class RaceIntegrationTest {
             "SELECT COUNT(*) FROM race_event WHERE name LIKE '%横琴马拉松%' AND race_date=DATE '2026-12-27'", Integer.class));
         assertEquals(1, jdbc.queryForObject(
             "SELECT COUNT(*) FROM race_event WHERE name='2027南京半程马拉松' AND race_date=DATE '2027-03-14'", Integer.class));
+    }
+
+    @Test void adminImageRoundTrip() {
+        long id = races.adminCreate(new RaceService.RaceInput("测试图片马拉松", null, null,
+            RaceService.today().plusDays(30), "07:30", "海南省", "海口", null, null, null, null,
+            "全程马拉松", 10000, null, "A", null, null, null, null, null, null, null, null, null, null, null,
+            "data:image/jpeg;base64,/9j/2Q=="));
+        org.junit.jupiter.api.Assertions.assertEquals("data:image/jpeg;base64,/9j/2Q==",
+            races.detail(7, id).race().imageUrl());
     }
 }
