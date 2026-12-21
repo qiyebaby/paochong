@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,onMounted,ref,watch} from 'vue';
+import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue';
 import {Alert,Button,Input,QRCode,Radio,message} from 'ant-design-vue';
 import {send,get,errorMessage} from '../../api/client';
 import type {DeviceConfig} from '../../types/device';
@@ -35,6 +35,58 @@ async function tcSync(){
   }catch(cause){result.value={ok:false,message:errorMessage(cause)};}
   finally{tcSyncing.value=false;}
 }
+
+// 一键书签：脚本在训练营页面上下文运行，先扫描 local/sessionStorage 与 cookie 里的
+// 会话凭证；找不到则拦截页面自身发出的 activityRecord 请求头（用户点一次运动记录触发），
+// 再凭一次性配对码把凭证直接发回本机跑虫，全程不用手动复制。
+const bookmarklet=ref('');const pairingBusy=ref(false);let pollTimer:number|undefined;
+function buildBookmarklet(code:string){
+  const target=window.location.origin+'/api/huawei/trainingcamp/bookmark-connect';
+  const script=`(function(){var CODE=${JSON.stringify(code)},TARGET=${JSON.stringify(target)};
+if(location.hostname!=='health.cloud.huawei.com'){alert('请先打开华为训练营并登录，再点这个书签');return;}
+function box(t){var d=document.getElementById('pc-hw-box');if(!d){d=document.createElement('div');d.id='pc-hw-box';d.style.cssText='position:fixed;z-index:999999;top:16px;right:16px;max-width:340px;background:#fff;color:#222;border:2px solid #269B65;border-radius:10px;padding:14px 16px;font:14px/1.6 sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.25)';document.body.appendChild(d);}d.textContent=t;}
+var sent=false;
+function send(auth,cid,ver){if(sent||!auth||!cid)return;sent=true;box('已捕获训练营凭证，正在连接跑虫…');
+fetch(TARGET,{method:'POST',targetAddressSpace:'loopback',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:CODE,authorization:auth,clientId:cid,version:ver||'',cookie:document.cookie||''})})
+.then(function(r){return r.json();}).then(function(j){box(j&&j.code===0?'✅ 连接成功！回到跑虫页面即可同步运动记录。':'连接失败：'+((j&&j.message)||'未知错误')+'（配对码可能已过期，回跑虫重新生成书签）');})
+.catch(function(){box('连接失败：没连上本机跑虫，请确认跑虫后端正在运行，再回跑虫重新生成书签重试。');});}
+function scan(){var auth='',cid='',ver='';
+function eat(k,v){if(!v||typeof v!=='string')return;var m=v.match(/Bearer\\s+[A-Za-z0-9._~+\\/-]+/);if(m&&!auth)auth=m[0];
+if(!auth&&/token|auth/i.test(k)){var j=v.match(/eyJ[A-Za-z0-9._-]+/);if(j)auth='Bearer '+j[0];}
+if(!cid&&/client.?id/i.test(k)&&v.length>4&&v.length<200&&!/\\s/.test(v))cid=v;
+if(!ver&&/version/i.test(k)&&/HealthKit/i.test(v))ver=v;}
+[localStorage,sessionStorage].forEach(function(st){try{for(var i=0;i<st.length;i++){var k=st.key(i),v=st.getItem(k);eat(k,v);
+try{var o=JSON.parse(v);(function walk(x,key){if(!x)return;if(typeof x==='string')eat(key,x);else if(typeof x==='object')Object.keys(x).forEach(function(kk){walk(x[kk],kk);});})(o,k);}catch(e){}}}catch(e){}});
+eat('cookie',document.cookie);return[auth,cid,ver];}
+var f=scan();if(f[0]&&f[1]){send(f[0],f[1],f[2]);return;}
+box('跑虫：正在等待训练营请求…请在本页点击「运动记录」（或切换月份/刷新记录列表，不要刷新整个页面），捕获后会自动连接。');
+var of=window.fetch;window.fetch=function(input,init){try{var url=typeof input==='string'?input:(input&&input.url)||'';
+var h=new Headers((init&&init.headers)||(input&&input.headers)||{});var a=h.get('authorization'),c=h.get('x-client-id');
+if(a&&c&&(url.indexOf('activityRecord')>-1||url.indexOf('dbankcloud')>-1))setTimeout(function(){send(a,c,h.get('x-version'));},0);}catch(e){}
+return of.apply(this,arguments);};
+var oo=XMLHttpRequest.prototype.open,os=XMLHttpRequest.prototype.setRequestHeader,od=XMLHttpRequest.prototype.send;
+XMLHttpRequest.prototype.open=function(m,u){this.__pcUrl=u;this.__pcH={};return oo.apply(this,arguments);};
+XMLHttpRequest.prototype.setRequestHeader=function(k,v){if(this.__pcH)this.__pcH[k.toLowerCase()]=v;return os.apply(this,arguments);};
+XMLHttpRequest.prototype.send=function(){var h=this.__pcH||{};if(h.authorization&&h['x-client-id'])setTimeout(function(){send(h.authorization,h['x-client-id'],h['x-version']);},0);return od.apply(this,arguments);};
+})();`;
+  return 'javascript:'+encodeURIComponent(script);
+}
+async function genBookmarklet(){
+  if(pairingBusy.value)return;pairingBusy.value=true;
+  try{
+    const data=await send<{code:string}>('POST','/devices/'+props.device.id+'/huawei/trainingcamp/pairing',{});
+    bookmarklet.value=buildBookmarklet(data.code);
+    message.success('书签已生成（10 分钟内有效），拖到书签栏后去训练营点它');
+    window.clearInterval(pollTimer);
+    pollTimer=window.setInterval(async()=>{await loadTcStatus();if(tcStatus.value?.hasCredentials){window.clearInterval(pollTimer);message.success('训练营连接成功，可以同步了');emit('updated');}},3000);
+  }catch(cause){result.value={ok:false,message:errorMessage(cause)};}
+  finally{pairingBusy.value=false;}
+}
+async function copyBookmarklet(){
+  try{await navigator.clipboard.writeText(bookmarklet.value);message.success('书签脚本已复制，可在书签管理器里新建书签粘贴为网址');}
+  catch{message.warning('自动复制失败，请直接拖动按钮到书签栏');}
+}
+onBeforeUnmount(()=>window.clearInterval(pollTimer));
 const syncScopeKey=ref(DEFAULT_SYNC_SCOPE);const scopeLabel=computed(()=>syncScopeLabel(syncScopeKey.value));
 async function loadStatus(){
   try{status.value=await get('/devices/'+props.device.id+'/huawei/status');}
@@ -92,14 +144,18 @@ onMounted(()=>{loadStatus();loadTcStatus();});
         message="实验功能（非官方）：用华为训练营网页端接口读取你自己账号的运动记录，含 GPS 轨迹、心率、步频、海拔。登录凭证加密保存在本机，与现有云同步凭证互不影响；两种方式拉到的同一条记录会自动去重合并。凭证失效时重新登录粘贴即可。" />
       <p class="form-note" v-if="tcStatus?.hasCredentials">训练营已连接，可以同步运动记录了。</p>
       <ol class="steps">
-        <li>点击下方按钮，在新标签打开华为训练营并登录你的华为账号，进入运动记录页面确认能看到记录。</li>
-        <li>在该页面按 F12 打开开发者工具，切到「网络/Network」，刷新页面，找到名为 activityRecord:query 的请求。</li>
-        <li>点开该请求，在「请求标头/Request Headers」里复制整段（至少含 Authorization 和 x-client-id 两行），粘贴到下面输入框。</li>
-        <li>点「完成连接」——系统会先验证凭证有效再加密保存。不要把这段内容发给任何人。</li>
+        <li>点「生成一键连接书签」，把出现的绿色按钮拖到浏览器书签栏（书签含 10 分钟有效的一次性配对码，过期重新生成）。</li>
+        <li>点「打开华为训练营登录」，登录后进入运动记录页面确认能看到记录。</li>
+        <li>在训练营页面点一下书签栏里的「连接跑虫」——浏览器若弹窗询问是否允许访问本地网络，点「允许」；凭证会自动发回本机跑虫并验证保存，不用复制任何东西。若提示等待，点击页面里的「运动记录」或切换月份触发一次请求即可（不要刷新整个页面）。</li>
+        <li>回到本页看到「训练营已连接」即可同步。书签用不上时，下方手动粘贴方式仍可兜底。</li>
       </ol>
       <div class="huawei-controls">
+        <Button type="primary" :loading="pairingBusy" @click="genBookmarklet">生成一键连接书签</Button>
+        <a v-if="bookmarklet" :href="bookmarklet" class="bookmarklet" @click.prevent="message.info('把这个按钮拖到书签栏，再去训练营页面点它')">🔖 连接跑虫（拖到书签栏）</a>
+        <Button v-if="bookmarklet" @click="copyBookmarklet">复制书签脚本</Button>
         <Button @click="openTrainingCamp">打开华为训练营登录</Button>
       </div>
+      <p class="form-note">手动兜底（书签失效时）：训练营页面按 F12 → 网络/Network → 刷新 → 点 activityRecord:query 请求，复制请求标头整段粘贴到下面。</p>
       <Input.TextArea v-model:value="tcHeaders" :rows="4" placeholder="粘贴 activityRecord:query 的请求标头（Authorization: Bearer ... 与 x-client-id: ...）"/>
       <div class="huawei-controls">
         <Button type="primary" :loading="tcConnecting" :disabled="!tcHeaders.trim()" @click="tcConnect">完成连接</Button>
@@ -146,5 +202,6 @@ onMounted(()=>{loadStatus();loadTcStatus();});
 <style scoped>
 .steps{margin:12px 0;padding-left:20px;line-height:1.9}
 .huawei-controls{display:flex;gap:10px;margin:14px 0;flex-wrap:wrap}
+.bookmarklet{display:inline-flex;align-items:center;height:32px;padding:0 14px;border-radius:6px;background:#269B65;color:#fff;font-weight:600;cursor:grab;text-decoration:none}
 .auth-qr{display:flex;flex-direction:column;align-items:flex-start;gap:10px;margin:14px 0}
 </style>

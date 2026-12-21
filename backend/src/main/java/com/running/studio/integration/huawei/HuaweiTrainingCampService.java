@@ -54,6 +54,31 @@ public class HuaweiTrainingCampService {
     }
     private String key(Long user, Long deviceId) { return "huawei.trainingcamp." + user + "." + deviceId; }
 
+    // 一键书签配对码：内存保存、10 分钟过期、单次使用；书签脚本在训练营页面
+    // 捕获凭证后凭配对码回传，避免用户手动复制请求头。配对码本身即凭证，不落日志。
+    private record Pairing(Long user, Long deviceId, long expiresAt) {}
+    private final java.util.concurrent.ConcurrentHashMap<String, Pairing> pairings = new java.util.concurrent.ConcurrentHashMap<>();
+    private static String hashCode(String code) {
+        try { return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+            .digest(code.getBytes(java.nio.charset.StandardCharsets.UTF_8))); }
+        catch (Exception e) { throw new IllegalStateException(e); }
+    }
+    public Map<String, Object> createPairing(Long user, Long deviceId) {
+        requireHuawei(user, deviceId);
+        pairings.values().removeIf(v -> v.expiresAt() < System.currentTimeMillis());
+        byte[] raw = new byte[24]; new java.security.SecureRandom().nextBytes(raw);
+        String code = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+        pairings.put(hashCode(code), new Pairing(user, deviceId, System.currentTimeMillis() + 600_000L));
+        return Map.of("code", code, "expiresInSeconds", 600);
+    }
+    public Map<String, Object> bookmarkConnect(String code, HuaweiTrainingCampClient.Credentials cred) {
+        if (code == null || code.isBlank()) throw new ApiException(400, "配对码缺失，请回到跑虫重新生成书签");
+        Pairing pairing = pairings.remove(hashCode(code.trim()));
+        if (pairing == null || pairing.expiresAt() < System.currentTimeMillis())
+            throw new ApiException(409, "配对码已过期或已使用，请回到跑虫重新生成书签后再点一次");
+        return connectCredentials(pairing.user(), pairing.deviceId(), cred);
+    }
+
     public Map<String, Object> status(Long user, Long deviceId) {
         requireHuawei(user, deviceId);
         boolean has = settings.selectOne(new QueryWrapper<SystemSetting>().eq("setting_key", key(user, deviceId))) != null;
@@ -61,10 +86,13 @@ public class HuaweiTrainingCampService {
     }
 
     public Map<String, Object> connect(Long user, Long deviceId, String headersText) {
+        return connectCredentials(user, deviceId, HuaweiTrainingCampClient.parseHeaders(headersText));
+    }
+    private Map<String, Object> connectCredentials(Long user, Long deviceId, HuaweiTrainingCampClient.Credentials cred) {
         requireHuawei(user, deviceId);
         cipher.requireConfigured();
-        var cred = HuaweiTrainingCampClient.parseHeaders(headersText);
-        if (cred.authorization() == null || cred.clientId() == null)
+        if (cred == null || cred.authorization() == null || cred.authorization().isBlank()
+                || cred.clientId() == null || cred.clientId().isBlank())
             throw new ApiException(400, "没有识别到 Authorization 和 x-client-id，请按步骤复制 activityRecord:query 请求的请求头整段粘贴");
         // 先真实验证一次（查最近 1 天）再保存，避免存下无效凭证
         try {
