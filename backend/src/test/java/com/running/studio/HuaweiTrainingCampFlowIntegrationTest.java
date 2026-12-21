@@ -65,7 +65,15 @@ class HuaweiTrainingCampFlowIntegrationTest {
         long now=System.currentTimeMillis();
         var record=new HuaweiTrainingCampClient.TcRecord("a1",56,now-3600_000,now-1800_000,1800L,
             5000.0,300.0,20.0,18.0,5200L,150,170,360.0,48.0,80.0);
-        when(client.queryRecords(any(),anyLong(),anyLong(),anyInt())).thenReturn(List.of(record));
+        var oldRecord=new HuaweiTrainingCampClient.TcRecord("a0",56,now-10L*86_400_000,now-10L*86_400_000+1800_000,1800L,
+            5000.0,300.0,20.0,18.0,5200L,150,170,360.0,48.0,80.0);
+        // 模拟真实接口：limit>100 返回空（此前按天传 500 拉 0 条），且按时间窗过滤
+        when(client.queryRecords(any(),anyLong(),anyLong(),anyInt())).thenAnswer(inv->{
+            long start=inv.getArgument(1), end=inv.getArgument(2); int limit=inv.getArgument(3);
+            if(limit>100) return List.of();
+            return List.of(record,oldRecord).stream()
+                .filter(r->r.startMs()>=start&&r.startMs()<=end).limit(limit).toList();
+        });
         when(client.queryDetail(any(),any())).thenReturn(Map.of());
 
         var session=(MockHttpSession)write(post("/api/auth/setup"),null,Map.of("password",PASSWORD),200)
@@ -84,12 +92,23 @@ class HuaweiTrainingCampFlowIntegrationTest {
         assertTrue(status.get("hasCredentials").asBoolean());
         assertEquals("CONNECTED",status.get("state").asText());
 
+        // 外层设备卡状态须认训练营凭证：已连接/已授权
+        var devices=getData(session,"/api/devices?page=1&pageSize=20");
+        var card=devices.get("records").get(0);
+        assertEquals("CONNECTED",card.get("connectionStatus").asText());
+        assertEquals("AUTHORIZED",card.get("authorizationStatus").asText());
+        // 按天拉取：最近 7 天只应拉到 1 天前的记录，10 天前的不在范围内
+        var byDays=data(write(post(base+"/sync"),session,Map.of("days",7),200));
+        assertEquals(1,byDays.get("received").asInt());
         var synced=data(write(post(base+"/sync"),session,Map.of("limit",5),200));
-        assertEquals(1,synced.get("received").asInt());
+        assertEquals(2,synced.get("received").asInt());
         assertEquals(1,synced.get("created").asInt());
+        assertEquals(1,synced.get("existing").asInt());
         // 重复同步去重
-        assertEquals(1,data(write(post(base+"/sync"),session,Map.of("limit",5),200)).get("existing").asInt());
+        assertEquals(2,data(write(post(base+"/sync"),session,Map.of("limit",5),200)).get("existing").asInt());
 
+        assertEquals("基础",jdbc.queryForObject(
+            "SELECT training_label FROM running_activity WHERE external_activity_id='hwtc-a1'",String.class));
         write(post(base+"/disconnect"),session,Map.of(),200);
         var cleared=getData(session,base+"/status");
         assertFalse(cleared.get("hasCredentials").asBoolean());
