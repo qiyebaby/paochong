@@ -35,7 +35,7 @@ class ClubIntegrationTest {
     @Autowired JdbcTemplate jdbc;@Autowired ObjectMapper json;@Autowired ClubService club;@Autowired ClubManagementService clubs;@Autowired ClubMemberService members;@Autowired ClubActivityService clubActivities;@Autowired ClubStatsService stats;@Autowired RunnerFriendService friends;@Autowired LocalAccountService accounts;@Autowired MockMvc mvc;@Autowired PasswordEncoder passwords;
 
     @BeforeEach void clean(){
-        for(String table:List.of("running_runner_friend","running_club_operation_log","running_club_invitation","running_club_application","running_club_member","running_club","running_activity_visibility","running_activity_route","running_data_sharing","running_activity","user_profile"))
+        for(String table:List.of("running_runner_friend","running_club_read_state","running_club_operation_log","running_club_invitation","running_club_application","running_club_member","running_club","running_activity_visibility","running_activity_route","running_data_sharing","running_activity","user_profile"))
             jdbc.update("DELETE FROM "+table);
         jdbc.update("INSERT INTO sys_user(id,username,nickname) SELECT 2,'club-other','晨跑者' WHERE NOT EXISTS(SELECT 1 FROM sys_user WHERE id=2)");
         jdbc.update("UPDATE sys_user SET nickname='跑虫',password_hash=?,enabled=TRUE,role='USER',permissions_custom=FALSE WHERE id=1",passwords.encode("club-password"));
@@ -305,6 +305,31 @@ class ClubIntegrationTest {
         assertTrue(logs.stream().anyMatch(l->l.operationType().equals("INVITATION_ACCEPTED")));
         assertTrue(logs.stream().anyMatch(l->l.operationType().equals("MEMBER_REMOVED")));
         assertTrue(logs.stream().anyMatch(l->l.operationType().equals("ROLE_CHANGED")));
+    }
+
+    @Test void dissolveOnlyOwnerWithNameConfirmAndCascade(){
+        long clubId=createClubForOwner();
+        String code2=club.ensureRunnerCode(2L); String code3=club.ensureRunnerCode(3L);
+        clubs.update(1L,clubId,new ClubManagementService.ClubInput("清晨跑团",null,null,null,"GENERAL","PUBLIC",null));
+        members.apply(2L,clubId,null);
+        members.changeRole(1L,clubId,2L,new ClubMemberService.RoleInput("ADMIN"));
+        members.invite(1L,clubId,new ClubMemberService.InviteInput(code3));
+        clubs.markRead(1L,clubId);
+        insertActivity(402,2,"OUTDOOR_RUN",Instant.now().minusSeconds(7200),10000);
+        // 副团长、普通成员（此处为被邀请人）与名称输错都拒绝。
+        assertThrows(com.running.studio.common.ApiException.class,()->members.dissolve(2L,clubId,new ClubMemberService.DissolveInput("清晨跑团")));
+        assertThrows(com.running.studio.common.ApiException.class,()->members.dissolve(3L,clubId,new ClubMemberService.DissolveInput("清晨跑团")));
+        assertThrows(com.running.studio.common.ApiException.class,()->members.dissolve(1L,clubId,new ClubMemberService.DissolveInput("清晨")));
+        assertThrows(com.running.studio.common.ApiException.class,()->members.dissolve(1L,clubId,null));
+        assertEquals("DISSOLVED",members.dissolve(1L,clubId,new ClubMemberService.DissolveInput(" 清晨跑团 ")).status());
+        for(String table:List.of("running_club","running_club_member","running_club_application","running_club_invitation","running_club_operation_log","running_club_read_state"))
+            assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM "+table+" WHERE "+(table.equals("running_club")?"id":"club_id")+"=?",Long.class,clubId).longValue(),table);
+        assertThrows(com.running.studio.common.ApiException.class,()->clubs.detail(1L,clubId));
+        assertTrue(clubs.mine(1L).created().isEmpty());
+        assertTrue(members.myInvitations(3L).isEmpty());
+        // 成员运动记录不删。
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM running_activity WHERE id=402 AND user_id=2",Long.class).longValue());
+        assertNotNull(code2);
     }
 
     @Test void publicJoinInviteOnlyAndRejectFlows(){
