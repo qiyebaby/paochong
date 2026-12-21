@@ -49,3 +49,6 @@ UPDATE sys_setting SET setting_value='15',updated_at=CURRENT_TIMESTAMP WHERE set
 UPDATE running_data_sharing SET share_history_days=30 WHERE share_history_days=0 AND user_id IN (SELECT id FROM sys_user WHERE is_ai=TRUE) AND (SELECT setting_value FROM sys_setting WHERE setting_key='schema.version')='15';
 UPDATE sys_setting SET setting_value='16',updated_at=CURRENT_TIMESTAMP WHERE setting_key='schema.version' AND setting_value='15';
 UPDATE sys_setting SET setting_value='17',updated_at=CURRENT_TIMESTAMP WHERE setting_key='schema.version' AND setting_value='16';
+-- 管理端跑团管理权限 club:admin：默认授予管理员角色，存量自定义权限管理员需在后台手动勾选。
+INSERT INTO sys_role_permission(role_code,permission_code) SELECT 'ADMIN','club:admin' WHERE NOT EXISTS(SELECT 1 FROM sys_role_permission WHERE role_code='ADMIN' AND permission_code='club:admin') AND (SELECT setting_value FROM sys_setting WHERE setting_key='schema.version')IN ('1','2','3','4','5','6','7','8','9','10','11','12','13','14','15','16','17');
+UPDATE sys_setting SET setting_value='18',updated_at=CURRENT_TIMESTAMP WHERE setting_key='schema.version' AND setting_value='17';

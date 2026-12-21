@@ -18,7 +18,7 @@ function open(){void router.push('/club/'+props.club.id);}
    <div v-else class="club-logo fallback">{{initial}}</div>
    <div class="club-title">
     <h3>{{club.name}}</h3>
-    <div class="club-tags"><span>{{clubTypeLabels[club.clubType]??club.clubType}}</span><span>{{joinTypeLabels[club.joinType]??club.joinType}}</span><span v-if="club.region">{{club.region}}</span></div>
+    <div class="club-tags"><span v-if="club.pinned" class="pinned-tag">置顶</span><span>{{clubTypeLabels[club.clubType]??club.clubType}}</span><span>{{joinTypeLabels[club.joinType]??club.joinType}}</span><span v-if="club.region">{{club.region}}</span></div>
    </div>
    <span class="join-status" :class="{joined:!!club.myRole}">{{status}}</span>
   </div>
@@ -42,7 +42,7 @@ function open(){void router.push('/club/'+props.club.id);}
 .club-head{display:flex;align-items:center;gap:14px}.club-logo{width:56px;height:56px;border-radius:14px;object-fit:cover;flex-shrink:0;background:var(--blue-soft)}
 .club-logo.fallback{display:grid;place-items:center;font-size:24px;font-weight:700;color:#fff;background:linear-gradient(135deg,#2563eb,#38bdf8)}
 .club-title{flex:1;min-width:0}.club-title h3{margin:0;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.club-tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.club-tags span{padding:2px 8px;border-radius:999px;background:var(--blue-soft);color:var(--blue-text);font-size:11px}
+.club-tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.club-tags span.pinned-tag{background:#fef3c7;color:#b45309;font-weight:600}.club-tags span{padding:2px 8px;border-radius:999px;background:var(--blue-soft);color:var(--blue-text);font-size:11px}
 .join-status{flex-shrink:0;padding:3px 10px;border-radius:999px;background:var(--surface-muted,var(--blue-soft));color:var(--muted);font-size:12px}
 .join-status.joined{background:#dcfce7;color:#15803d}
 .club-desc{margin:0;color:var(--muted);font-size:13px;line-height:1.6;min-height:42px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}

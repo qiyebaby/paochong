@@ -124,7 +124,7 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
      <article v-for="(club,index) in recommended" :key="club.id" class="recommend-card">
       <img class="cover" :src="covers[index%covers.length]" alt="" @click="open(club)"/>
       <div class="recommend-body">
-       <span class="type-tag">{{clubTypeLabels[club.clubType]??club.clubType}}</span>
+       <span class="tag-row"><span v-if="club.pinned" class="pinned-tag">置顶</span><span class="type-tag">{{clubTypeLabels[club.clubType]??club.clubType}}</span></span>
        <h3 @click="open(club)">{{club.name}}</h3>
        <div class="card-meta"><span><StudioIcon name="users"/>{{club.memberCount}}人</span><span><StudioIcon name="footprints"/>{{km(club.last30DistanceM)}} km</span></div>
        <p>{{club.description||'这个跑团还没有填写简介。'}}</p>
@@ -146,7 +146,7 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
        <h3 @click="open(club)">{{club.name}} <small>#{{club.clubCode}}</small></h3>
        <p>{{club.description||'这个跑团还没有填写简介。'}}</p>
       </div>
-      <span class="type-tag">{{clubTypeLabels[club.clubType]??club.clubType}}</span>
+      <span class="tag-row"><span v-if="club.pinned" class="pinned-tag">置顶</span><span class="type-tag">{{clubTypeLabels[club.clubType]??club.clubType}}</span></span>
      </div>
      <div class="club-foot">
       <span class="card-meta"><span><StudioIcon name="users"/>{{club.memberCount}}人</span><span><StudioIcon name="footprints"/>{{km(club.last30DistanceM)}} km</span></span>
@@ -212,6 +212,7 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
 .recommend-body h3{margin:0;font-size:19px;color:var(--eco-text);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .recommend-body p{margin:0;font-size:13px;color:var(--eco-muted);line-height:1.55;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .type-tag{padding:3px 10px;border-radius:999px;background:var(--plaza-tag-bg);color:var(--plaza-tag-text);font-size:11px;white-space:nowrap}
+.tag-row{display:inline-flex;gap:6px;align-items:center;flex-shrink:0}.pinned-tag{padding:2px 8px;border-radius:999px;background:#fef3c7;color:#b45309;font-size:11px;font-weight:700}
 .card-meta{display:flex;gap:16px;font-size:13px;color:var(--eco-text);font-weight:600}
 .card-meta span{display:inline-flex;align-items:center;gap:5px}
 .card-meta svg{width:15px;height:15px;color:var(--eco)}
