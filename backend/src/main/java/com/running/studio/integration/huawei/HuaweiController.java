@@ -66,8 +66,14 @@ public class HuaweiController {
             throw new com.running.studio.common.ApiException(403, "来源不被接受，请在华为训练营页面点击书签");
         var cred = new HuaweiTrainingCampClient.Credentials(
             body.getOrDefault("authorization", ""), body.getOrDefault("clientId", ""),
-            body.getOrDefault("version", ""), body.getOrDefault("cookie", ""));
+            body.getOrDefault("version", ""), body.getOrDefault("cookie", ""),
+            body.getOrDefault("refreshToken", ""));
         return ApiResponse.success(trainingCamp.bookmarkConnect(body.getOrDefault("code", ""), cred));
+    }
+
+    @PostMapping("/api/devices/{id}/huawei/trainingcamp/keepalive")
+    public ApiResponse<Map<String, Object>> tcKeepalive(Authentication auth, @PathVariable Long id) {
+        return ApiResponse.success(trainingCamp.keepalive(CurrentUser.id(auth), id));
     }
 
     @PostMapping("/api/devices/{id}/huawei/trainingcamp/sync")

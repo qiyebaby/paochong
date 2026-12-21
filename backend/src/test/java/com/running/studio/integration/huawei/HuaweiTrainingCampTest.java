@@ -12,6 +12,9 @@ class HuaweiTrainingCampTest {
         assertEquals("Bearer abc.def", cred.authorization());
         assertEquals("client-1", cred.clientId());
         assertNull(HuaweiTrainingCampClient.parseHeaders("hello").authorization());
+        var withRefresh = HuaweiTrainingCampClient.parseHeaders(
+            "Authorization: Bearer x\nx-client-id: c\nX-Refresh-Token: refresh-abc");
+        assertEquals("refresh-abc", withRefresh.refreshToken());
     }
 
     @Test void errorBodyRejectedDespiteHttp200() throws Exception {
@@ -22,6 +25,13 @@ class HuaweiTrainingCampTest {
             () -> HuaweiTrainingCampClient.validateBody(json.readTree("{\"resultCode\":\"500\",\"message\":\"boom\"}")));
         HuaweiTrainingCampClient.validateBody(json.readTree("{\"code\":0,\"list\":[]}"));
         HuaweiTrainingCampClient.validateBody(json.readTree("[]"));
+    }
+
+    @Test void jwtExpiryParsed() {
+        String payload = java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("{\"exp\":1893456000}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals(1893456000000L, HuaweiTrainingCampClient.jwtExpiresAtMs("Bearer a." + payload + ".c"));
+        assertNull(HuaweiTrainingCampClient.jwtExpiresAtMs("Bearer not-a-jwt"));
     }
 
     @Test void huaweiGcj02ConvertedBackToWgs84() {
@@ -47,12 +57,14 @@ class HuaweiTrainingCampTest {
                 "com.huawei.continuous.heart_rate.statistics":{"value":[
                   {"fieldName":"averageHeartRate","floatValue":150.0},{"fieldName":"maxHeartRate","floatValue":172.0}]},
                 "com.huawei.continuous.altitude.statistics":{"value":[{"fieldName":"ascent_total","floatValue":42.0},{"fieldName":"descent_total","floatValue":38.0}]},
-                "com.huawei.continuous.steps.total":{"value":[{"fieldName":"steps","integerValue":5200}]}},
+                "com.huawei.continuous.steps.total":{"value":[{"fieldName":"steps","integerValue":5200}]},
+                "com.huawei.analog_power.statistics":{"value":[{"fieldName":"avgAnalogPower","integerValue":231}]}},
               "performanceSummary":{"vo2Max":48.5},"paceSummary":{"avgPace":360.0}}}]"""
             .formatted(start, start + 1_800_000)));
         assertEquals(1, records.size());
         var r = records.get(0);
         assertEquals(5000.0, r.distanceM()); assertEquals(150, r.avgHr()); assertEquals(1800, r.activeSeconds());
+        assertEquals(231.0, r.avgPowerW());
         assertEquals(42.0, r.ascentM()); assertEquals(38.0, r.descentM());
         var detail = HuaweiTrainingCampClient.parseDetail(json.readTree("""
             [{"id":"a1","details":[

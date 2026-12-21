@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.running.studio.activity.dto.ActivityDtos.*;
 import com.running.studio.activity.entity.RunningActivity;
 import com.running.studio.activity.mapper.RunningActivityMapper;
+import com.running.studio.activity.TrainingLabelDeriver;
 import com.running.studio.common.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -31,8 +32,8 @@ public class ActivityService {
     private final java.util.concurrent.ConcurrentHashMap<Long,long[]> huaweiBaseCache=new java.util.concurrent.ConcurrentHashMap<>();
     public record Deleted(Long user,Long id,Long device,String externalId) {}
     @org.springframework.beans.factory.annotation.Autowired
-    public ActivityService(RunningActivityMapper mapper,org.springframework.context.ApplicationEventPublisher events,ActivityRecordFiles files,ActivityHardDelete hardDelete) { this.mapper=mapper;this.events=events;this.files=files;this.hardDelete=hardDelete; }
-    public ActivityService(RunningActivityMapper mapper) { this(mapper,null,null,null); }
+    public ActivityService(RunningActivityMapper mapper,org.springframework.context.ApplicationEventPublisher events,ActivityRecordFiles files,ActivityHardDelete hardDelete,org.springframework.jdbc.core.JdbcTemplate jdbc) { this.mapper=mapper;this.events=events;this.files=files;this.hardDelete=hardDelete;this.jdbc=jdbc; }
+    public ActivityService(RunningActivityMapper mapper) { this(mapper,null,null,null,null); }
     private static LocalDateTime now() { return LocalDateTime.now(Clock.systemUTC()).truncatedTo(ChronoUnit.MILLIS); }
     private static Instant instant(LocalDateTime value) { return value==null?null:value.toInstant(ZoneOffset.UTC); }
     private void validate(Filter input) {
@@ -76,11 +77,11 @@ public class ActivityService {
     public View view(RunningActivity row) {
         Integer effective=row.getDurationS(); // 平均配速统一按总用时口径，与详情一致；移动平均配速单独展示
         BigDecimal pace=java.util.List.of("OUTDOOR_RUN","INDOOR_RUN","TRAIL_RUN").contains(row.getSportType())&&row.getDistanceM()!=null&&row.getDistanceM().signum()>0&&effective!=null&&effective>0?BigDecimal.valueOf(effective).multiply(BigDecimal.valueOf(1000)).divide(row.getDistanceM(),3,RoundingMode.HALF_UP):null;
-        // 华为存量记录（推导上线前同步、或旧云同步路径入库）库里没有训练标签，
+        // 华为/佳明存量记录无显式训练标签（佳明部分记录无 trainingEffectLabel），
         // 读时按同一口径推导补齐，刷新列表即显示，不必重新同步；已有显式标签不覆盖
         String trainingCode=row.getTrainingCode(),trainingKind=row.getTrainingKind(),
             trainingLabel=row.getTrainingLabel(),trainingLabelEn=row.getTrainingLabelEn();
-        if("HUAWEI".equals(row.getProviderCode())&&jdbc!=null&&row.getAverageHeartRate()!=null
+        if(java.util.List.of("HUAWEI","GARMIN").contains(row.getProviderCode())&&jdbc!=null&&row.getAverageHeartRate()!=null
                 &&java.util.List.of("OUTDOOR_RUN","INDOOR_RUN","TRAIL_RUN").contains(row.getSportType())
                 &&(trainingCode==null||trainingCode.startsWith("DERIVED_"))){
             long nowMs=System.currentTimeMillis();

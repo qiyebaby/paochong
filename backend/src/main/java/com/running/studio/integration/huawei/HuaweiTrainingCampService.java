@@ -96,15 +96,29 @@ public class HuaweiTrainingCampService {
         boolean has = settings.selectOne(new QueryWrapper<SystemSetting>().eq("setting_key", key(user, deviceId))) != null;
         boolean expired = has && settings.selectOne(new QueryWrapper<SystemSetting>()
             .eq("setting_key", key(user, deviceId) + ".expired")) != null;
-        return Map.of("hasCredentials", has, "expired", expired,
-            "state", !has ? "NONE" : expired ? "EXPIRED" : "CONNECTED",
-            "loginUrl", "https://health.cloud.huawei.com/TrainingCamp");
+        var result = new LinkedHashMap<String, Object>();
+        result.put("hasCredentials", has); result.put("expired", expired);
+        result.put("state", !has ? "NONE" : expired ? "EXPIRED" : "CONNECTED");
+        result.put("loginUrl", "https://health.cloud.huawei.com/TrainingCamp");
+        if (has) {
+            try {
+                var cred = load(user, deviceId);
+                result.put("hasRefreshToken", cred.refreshToken() != null && !cred.refreshToken().isBlank());
+                Long exp = HuaweiTrainingCampClient.jwtExpiresAtMs(cred.authorization());
+                if (exp != null) result.put("expiresAtMs", exp);
+            } catch (Exception ignored) { }
+            var keep = settings.selectOne(new QueryWrapper<SystemSetting>()
+                .eq("setting_key", key(user, deviceId) + ".keepalive"));
+            if (keep != null) result.put("lastKeepaliveAt", keep.getSettingValue());
+        }
+        return result;
     }
     /** 断开训练营连接：清除凭证与失效标记，云同步凭证不受影响。 */
     public Map<String, Object> disconnect(Long user, Long deviceId) {
         requireHuawei(user, deviceId);
         settings.delete(new QueryWrapper<SystemSetting>().eq("setting_key", key(user, deviceId)));
         settings.delete(new QueryWrapper<SystemSetting>().eq("setting_key", key(user, deviceId) + ".expired"));
+        settings.delete(new QueryWrapper<SystemSetting>().eq("setting_key", key(user, deviceId) + ".keepalive"));
         return Map.of("hasCredentials", false, "message", "已断开训练营连接，凭证已清除");
     }
     private void markExpired(Long user, Long deviceId) {
@@ -135,8 +149,10 @@ public class HuaweiTrainingCampService {
             payload.put("authorization", cred.authorization());
             payload.put("clientId", cred.clientId());
             payload.put("version", cred.version() == null ? "" : cred.version());
-            // Cookie 不落库：Authorization+x-client-id 已足够，且整段 Cookie 会让密文超长保存失败
-            payload.put("cookie", "");
+            // refresh token（书签从 storage 捕获）加密保存供自动续签尝试；
+            // Cookie 只保留与会话相关的短片段并截断，避免密文超长保存失败
+            payload.put("refreshToken", cred.refreshToken() == null ? "" : cred.refreshToken());
+            payload.put("cookie", trimCookie(cred.cookie()));
             String ciphertext = cipher.encrypt(json.writeValueAsString(payload), user, deviceId, "HUAWEI_TC");
             var row = settings.selectOne(new QueryWrapper<SystemSetting>().eq("setting_key", key(user, deviceId)));
             if (row == null) { row = new SystemSetting(); row.setSettingKey(key(user, deviceId)); }
@@ -160,9 +176,88 @@ public class HuaweiTrainingCampService {
             return new HuaweiTrainingCampClient.Credentials(node.path("authorization").asText(),
                 node.path("clientId").asText(),
                 node.path("version").asText("").isEmpty() ? null : node.path("version").asText(),
-                node.path("cookie").asText("").isEmpty() ? null : node.path("cookie").asText());
+                node.path("cookie").asText("").isEmpty() ? null : node.path("cookie").asText(),
+                node.path("refreshToken").asText("").isEmpty() ? null : node.path("refreshToken").asText());
         } catch (ApiException e) { throw e; }
         catch (Exception e) { throw new ApiException(409, "训练营凭证已损坏，请重新连接"); }
+    }
+
+    static String trimCookie(String cookie) {
+        if (cookie == null || cookie.isBlank()) return "";
+        var kept = new ArrayList<String>();
+        for (String pair : cookie.split(";")) {
+            String t = pair.trim();
+            String name = t.contains("=") ? t.substring(0, t.indexOf('=')).toLowerCase(Locale.ROOT) : "";
+            if (name.contains("token") || name.contains("auth") || name.contains("session")
+                    || name.contains("huawei") || name.contains("login")) kept.add(t);
+        }
+        String joined = String.join("; ", kept);
+        return joined.length() > 1200 ? joined.substring(0, 1200) : joined;
+    }
+    private void saveCredentials(Long user, Long deviceId, HuaweiTrainingCampClient.Credentials cred) throws Exception {
+        var payload = new LinkedHashMap<String, Object>();
+        payload.put("authorization", cred.authorization());
+        payload.put("clientId", cred.clientId());
+        payload.put("version", cred.version() == null ? "" : cred.version());
+        payload.put("refreshToken", cred.refreshToken() == null ? "" : cred.refreshToken());
+        payload.put("cookie", trimCookie(cred.cookie()));
+        String ciphertext = cipher.encrypt(json.writeValueAsString(payload), user, deviceId, "HUAWEI_TC");
+        var row = settings.selectOne(new QueryWrapper<SystemSetting>().eq("setting_key", key(user, deviceId)));
+        if (row == null) { row = new SystemSetting(); row.setSettingKey(key(user, deviceId)); }
+        row.setSettingValue(ciphertext); row.setUpdatedAt(DeviceService.now());
+        if (row.getId() == null) settings.insert(row); else settings.updateById(row);
+        settings.delete(new QueryWrapper<SystemSetting>().eq("setting_key", key(user, deviceId) + ".expired"));
+    }
+    /**
+     * 授权保活/续签（尽力而为）：轻量请求延缓会话空闲失效；401 时若有 refresh token
+     * 尝试 OAuth 刷新并回存新凭证。凭证结构不含可续信息时只能保活+标记失效提醒重连，
+     * 边界明确：不索要账号密码、不绕过验证码。
+     */
+    public Map<String, Object> keepalive(Long user, Long deviceId) {
+        requireHuawei(user, deviceId);
+        var cred = load(user, deviceId);
+        long now = System.currentTimeMillis();
+        try {
+            client.queryRecords(cred, now - 86_400_000L, now, 1);
+            touchKeepalive(user, deviceId);
+            return Map.of("state", "CONNECTED", "message", "训练营连接正常，已保活");
+        } catch (HuaweiTrainingCampClient.AuthExpired e) {
+            var refreshed = client.tryRefresh(cred);
+            if (refreshed != null) {
+                try {
+                    client.queryRecords(refreshed, now - 86_400_000L, now, 1);
+                    saveCredentials(user, deviceId, refreshed);
+                    touchKeepalive(user, deviceId);
+                    return Map.of("state", "CONNECTED", "message", "训练营凭证已自动续签");
+                } catch (Exception ignored) { }
+            }
+            markExpired(user, deviceId);
+            return Map.of("state", "EXPIRED", "message", "训练营登录已失效，请重新点书签连接");
+        }
+    }
+    private void touchKeepalive(Long user, Long deviceId) {
+        String k = key(user, deviceId) + ".keepalive";
+        var row = settings.selectOne(new QueryWrapper<SystemSetting>().eq("setting_key", k));
+        if (row == null) { row = new SystemSetting(); row.setSettingKey(k); }
+        row.setSettingValue(java.time.Instant.now().toString());
+        row.setUpdatedAt(DeviceService.now());
+        if (row.getId() == null) settings.insert(row); else settings.updateById(row);
+    }
+    /** 每 6 小时对所有已连接训练营凭证保活一次（轻量查询），失效自动标记供面板提醒。 */
+    @org.springframework.scheduling.annotation.Scheduled(initialDelay = 600_000, fixedDelay = 6 * 3_600_000)
+    public void keepaliveAll() {
+        try {
+            var rows = settings.selectList(new QueryWrapper<SystemSetting>()
+                .likeRight("setting_key", "huawei.trainingcamp."));
+            for (var row : rows) {
+                String k = row.getSettingKey();
+                if (k.endsWith(".expired") || k.endsWith(".keepalive")) continue;
+                String[] parts = k.split("\\.");
+                if (parts.length != 4) continue;
+                try { keepalive(Long.parseLong(parts[2]), Long.parseLong(parts[3])); }
+                catch (Exception ignored) { }
+            }
+        } catch (Exception ignored) { }
     }
 
     public Map<String, Object> sync(Long user, Long deviceId, SyncScope scopeInput) {
@@ -179,7 +274,16 @@ public class HuaweiTrainingCampService {
         logs.insert(log);
         try {
             var cred = load(user, deviceId);
-            var records = fetchRecords(cred, scope, System.currentTimeMillis());
+            List<HuaweiTrainingCampClient.TcRecord> records;
+            try {
+                records = fetchRecords(cred, scope, System.currentTimeMillis());
+            } catch (HuaweiTrainingCampClient.AuthExpired e) {
+                var refreshed = client.tryRefresh(cred);
+                if (refreshed == null) throw e;
+                records = fetchRecords(refreshed, scope, System.currentTimeMillis());
+                try { saveCredentials(user, deviceId, refreshed); } catch (Exception ignored) { }
+                cred = refreshed;
+            }
             // 详情采样有限并发拉取（此前逐条串行，条数多时像卡住）；入库仍串行避免并发写冲突
             var details = fetchDetails(cred, records);
             int created = 0, existing = 0, withGps = 0, detailFailed = 0;
@@ -357,7 +461,9 @@ public class HuaweiTrainingCampService {
         var cads = detail.getOrDefault("com.huawei.instantaneous.steps.rate", List.of());
         var alts = detail.getOrDefault("com.huawei.instantaneous.altitude", List.of());
         var speeds = detail.getOrDefault("com.huawei.instantaneous.speed", List.of());
-        var powers = detail.getOrDefault("com.huawei.analog_power", List.of());
+        var powers = new ArrayList<>(detail.getOrDefault("com.huawei.analog_power", List.of()));
+        powers.addAll(detail.getOrDefault("com.huawei.instantaneous.power.sample", List.of()));
+        powers.sort(java.util.Comparator.comparingLong(HuaweiTrainingCampClient.Point::timeMs));
         var postures = detail.getOrDefault("com.huawei.continuous.run.posture", List.of());
         List<FitRouteParser.Sample> samples = new ArrayList<>();
         if (!locations.isEmpty()) {
@@ -410,6 +516,15 @@ public class HuaweiTrainingCampService {
         var powerValues = powers.stream().map(p -> firstValue(p)).filter(v -> v != null && v > 0 && v <= 2000).toList();
         if (!powerValues.isEmpty()) summary.put("averagePowerW",
             (double) Math.round(powerValues.stream().mapToDouble(Double::doubleValue).average().orElse(0)));
+        else if (r.avgPowerW() != null) summary.put("averagePowerW", (double) Math.round(r.avgPowerW()));
+        else {
+            // 华为跑步多无功率采样（analog_power 为骑行模拟功率）：有体重时按配速+坡度估算并标注
+            Double estimated = estimatePowerW(user, r, samples);
+            if (estimated != null) {
+                summary.put("averagePowerW", estimated);
+                summary.put("averagePowerEstimated", 1.0);
+            }
+        }
         putPostureAvg(summary, postures, "ground_contact_time", "averageGroundContactTimeMs", 100, 600);
         putPostureAvg(summary, postures, "vertical_oscillation", "averageVerticalOscillationCm", 1, 30);
         putPostureAvg(summary, postures, "vertical_ratio", "averageVerticalRatio", 1, 30);
@@ -431,6 +546,50 @@ public class HuaweiTrainingCampService {
             locations.isEmpty() ? "训练营未返回GPS轨迹，已补齐心率/步频/分圈" : null);
     }
 
+    /**
+     * 跑步功率估算：Minetti 能耗模型 Cr(坡度) J/kg/m × 速度 × 体重 = 代谢功率，
+     * 机械效率约 25% 折算为跑步功率。无体重/无距离时长不估算（前端显示 -）。
+     */
+    Double estimatePowerW(Long user, HuaweiTrainingCampClient.TcRecord r, List<FitRouteParser.Sample> samples) {
+        if (r.distanceM() == null || r.distanceM() <= 0) return null;
+        Double weight = null;
+        try { weight = jdbc.queryForObject("SELECT weight_kg FROM user_profile WHERE user_id=?", Double.class, user); }
+        catch (Exception ignored) { }
+        if (weight == null || weight < 20 || weight > 500) return null;
+        double total = 0, weightedTime = 0;
+        FitRouteParser.Sample prev = null;
+        for (var x : samples) {
+            if (prev != null && x.distanceM() != null && prev.distanceM() != null) {
+                double dd = x.distanceM() - prev.distanceM();
+                double dt = (x.timestamp().toEpochMilli() - prev.timestamp().toEpochMilli()) / 1000.0;
+                if (dd > 0 && dt > 0) {
+                    double speed = dd / dt;
+                    double grade = x.altitudeM() != null && prev.altitudeM() != null
+                        ? Math.max(-0.45, Math.min(0.45, (x.altitudeM() - prev.altitudeM()) / dd)) : 0;
+                    if (speed >= 0.5 && speed <= 8) {
+                        total += minettiCost(grade) * speed * weight / 4.0 * dt;
+                        weightedTime += dt;
+                    }
+                }
+            }
+            prev = x;
+        }
+        if (weightedTime < 60) {
+            long seconds = r.activeSeconds() != null && r.activeSeconds() > 0 ? r.activeSeconds()
+                : Math.max(0, (r.endMs() - r.startMs()) / 1000);
+            if (seconds <= 0) return null;
+            double speed = r.distanceM() / seconds;
+            double grade = r.ascentM() != null && r.descentM() != null
+                ? Math.max(-0.45, Math.min(0.45, (r.ascentM() - r.descentM()) / r.distanceM())) : 0;
+            return (double) Math.round(minettiCost(grade) * speed * weight / 4.0);
+        }
+        return (double) Math.round(total / weightedTime);
+    }
+    static double minettiCost(double grade) {
+        double i = grade;
+        return 155.4 * Math.pow(i, 5) - 30.4 * Math.pow(i, 4) - 43.3 * Math.pow(i, 3)
+            + 46.3 * i * i + 19.5 * i + 3.6;
+    }
     static List<FitRouteParser.Lap> buildLaps(HuaweiTrainingCampClient.TcRecord r, List<FitRouteParser.Sample> samples) {
         if (samples.isEmpty() || r.distanceM() == null || r.distanceM() <= 0) return List.of();
         List<FitRouteParser.Lap> laps = new ArrayList<>();

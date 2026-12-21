@@ -12,7 +12,7 @@ const status=ref<{authorizationStatus:string;accountLabel:string;hasCredentials:
 const authUrl=ref('');const answer=ref('');const busy=ref(false);const connecting=ref(false);const syncing=ref(false);
 const result=ref<{ok:boolean;message:string}>();watch(result,value=>{if(value){if(value.ok)message.success(value.message);else message.warning(value.message);result.value=undefined;}});
 const mode=ref<'cloud'|'trainingcamp'>('trainingcamp');
-const tcStatus=ref<{hasCredentials:boolean;expired?:boolean;state?:string;loginUrl:string}>();const tcDisconnecting=ref(false);
+const tcStatus=ref<{hasCredentials:boolean;expired?:boolean;state?:string;loginUrl:string;hasRefreshToken?:boolean;expiresAtMs?:number;lastKeepaliveAt?:string}>();const tcDisconnecting=ref(false);
 const tcHeaders=ref('');const tcConnecting=ref(false);const tcSyncing=ref(false);
 const accessKind=classifyBookmarkAccess(window.location.origin);
 // 只显示当前访问模式对应的一套操作：本机/https 自动回传；http 公网复制粘贴；
@@ -76,29 +76,30 @@ function buildBookmarklet(code:string,configuredOrigin?:string|null,delivery:'au
 if(location.hostname!=='health.cloud.huawei.com'){alert('请先打开华为训练营并登录，再点这个书签');return;}
 function box(t){var d=document.getElementById('pc-hw-box');if(!d){d=document.createElement('div');d.id='pc-hw-box';d.style.cssText='position:fixed;z-index:999999;top:16px;right:16px;max-width:340px;background:#fff;color:#222;border:2px solid #269B65;border-radius:10px;padding:14px 16px;font:14px/1.6 sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.25)';document.body.appendChild(d);}d.textContent=t;}
 var sent=false;
-function send(auth,cid,ver){if(sent||!auth||!cid)return;sent=true;
+function send(auth,cid,ver,refresh){if(sent||!auth||!cid)return;sent=true;
 ${delivery==='copy'
-?`var text='Authorization: '+auth+'\\nx-client-id: '+cid+(ver?'\\nx-version: '+ver:'')+(document.cookie?'\\nCookie: '+document.cookie:'');
+?`var text='Authorization: '+auth+'\\nx-client-id: '+cid+(ver?'\\nx-version: '+ver:'')+(refresh?'\\nX-Refresh-Token: '+refresh:'')+(document.cookie?'\\nCookie: '+document.cookie:'');
 function done(){box('✅ 连接信息已复制！回到跑虫页面，点「粘贴并连接」（或在输入框 Ctrl+V 后点完成连接）。不要把这段内容发给任何人。');}
 function fallback(){var ta=document.createElement('textarea');ta.value=text;ta.style.cssText='position:fixed;top:70px;right:16px;z-index:999999;width:340px;height:110px';document.body.appendChild(ta);ta.focus();ta.select();try{document.execCommand('copy');done();}catch(e){box('自动复制失败：请手动复制右上角文本框内容，回跑虫粘贴。');}}
 if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(text).then(done,fallback);else fallback();`
 :`box('正在连接跑虫…');
-fetch(TARGET,{method:'POST'${loopbackOpt},headers:{'Content-Type':'application/json'},body:JSON.stringify({code:CODE,authorization:auth,clientId:cid,version:ver||'',cookie:document.cookie||''})})
+fetch(TARGET,{method:'POST'${loopbackOpt},headers:{'Content-Type':'application/json'},body:JSON.stringify({code:CODE,authorization:auth,clientId:cid,version:ver||'',cookie:document.cookie||'',refreshToken:refresh||''})})
 .then(function(r){return r.json();}).then(function(j){box(j&&j.code===0?'✅ 连接成功！回到跑虫页面即可同步运动记录。':'连接失败：'+((j&&j.message)||'未知错误')+'（配对码可能已过期，回跑虫重新生成书签）');})
 .catch(function(){box('连接失败，请回跑虫重新生成书签重试。');});`}}
-function scan(){var auth='',cid='',ver='';
+function scan(){var auth='',cid='',ver='',refresh='';
 function eat(k,v){if(!v||typeof v!=='string')return;var m=v.match(/Bearer\\s+[A-Za-z0-9._~+\\/-]+/);if(m&&!auth)auth=m[0];
 if(!auth&&/token|auth/i.test(k)){var j=v.match(/eyJ[A-Za-z0-9._-]+/);if(j)auth='Bearer '+j[0];}
 if(!cid&&/client.?id/i.test(k)&&v.length>4&&v.length<200&&!/\\s/.test(v))cid=v;
-if(!ver&&/version/i.test(k)&&/HealthKit/i.test(v))ver=v;}
+if(!ver&&/version/i.test(k)&&/HealthKit/i.test(v))ver=v;
+if(!refresh&&/refresh/i.test(k)){var rj=v.match(/[A-Za-z0-9._~+\/-]{20,}/);if(rj)refresh=rj[0];}}
 [localStorage,sessionStorage].forEach(function(st){try{for(var i=0;i<st.length;i++){var k=st.key(i),v=st.getItem(k);eat(k,v);
 try{var o=JSON.parse(v);(function walk(x,key){if(!x)return;if(typeof x==='string')eat(key,x);else if(typeof x==='object')Object.keys(x).forEach(function(kk){walk(x[kk],kk);});})(o,k);}catch(e){}}}catch(e){}});
-eat('cookie',document.cookie);return[auth,cid,ver];}
-var f=scan();if(f[0]&&f[1]){send(f[0],f[1],f[2]);return;}
+eat('cookie',document.cookie);return[auth,cid,ver,refresh];}
+var f=scan();if(f[0]&&f[1]){send(f[0],f[1],f[2],f[3]);return;}
 box('请点击「运动记录」或切换月份，不要刷新整个页面。');
 var of=window.fetch;window.fetch=function(input,init){try{var url=typeof input==='string'?input:(input&&input.url)||'';
 var h=new Headers((init&&init.headers)||(input&&input.headers)||{});var a=h.get('authorization'),c=h.get('x-client-id');
-if(a&&c&&(url.indexOf('activityRecord')>-1||url.indexOf('dbankcloud')>-1))setTimeout(function(){send(a,c,h.get('x-version'));},0);}catch(e){}
+if(a&&c&&(url.indexOf('activityRecord')>-1||url.indexOf('dbankcloud')>-1))setTimeout(function(){var f2=scan();send(a,c,h.get('x-version'),f2[3]);},0);}catch(e){}
 return of.apply(this,arguments);};
 var oo=XMLHttpRequest.prototype.open,os=XMLHttpRequest.prototype.setRequestHeader,od=XMLHttpRequest.prototype.send;
 XMLHttpRequest.prototype.open=function(m,u){this.__pcUrl=u;this.__pcH={};return oo.apply(this,arguments);};
@@ -191,6 +192,7 @@ onMounted(()=>{loadStatus();loadTcStatus();});
       <div v-if="tcStatus?.hasCredentials" class="huawei-controls">
         <Button danger :loading="tcDisconnecting" @click="tcDisconnect">断开连接（清除凭证）</Button>
       </div>
+      <p v-if="tcStatus?.hasCredentials&&!tcStatus?.expired" class="form-note">系统每 6 小时自动保活{{tcStatus.hasRefreshToken?'，并尝试自动续签':''}}；失效时会提示重新连接。<span v-if="tcStatus.expiresAtMs">当前凭证到期 {{new Date(tcStatus.expiresAtMs).toLocaleString()}}。</span></p>
       <a v-if="tcStatus?.hasCredentials&&!tcStatus?.expired" class="manual-toggle" @click.prevent="showReconnect=!showReconnect">{{showReconnect?'收起重新连接':'重新连接'}}</a>
       <template v-if="!tcStatus?.hasCredentials||tcStatus?.expired||showReconnect">
       <div v-if="accessKind==='lan'" class="lan-toggle"><p class="form-note">你在哪台电脑上操作？</p>
