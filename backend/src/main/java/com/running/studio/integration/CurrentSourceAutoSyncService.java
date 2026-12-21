@@ -177,8 +177,11 @@ public class CurrentSourceAutoSyncService {
                 return result(false, "SYNCING", device, last, "正在同步最新运动记录");
             if (status.equals("PAUSED"))
                 return result(false, "PAUSED", device, last, "自动同步已暂停");
-            if (status.equals("FAILED") || status.equals("PARTIAL"))
+            if (status.equals("FAILED") || status.equals("PARTIAL")) {
+                if (last != null && last.isBefore(Instant.now().minus(Duration.ofHours(1))))
+                    return result(false, "SKIPPED", device, last, "上次同步未完成，将自动重试");
                 return result(false, "FAILED", device, last, view.path("message").asText("部分记录暂未同步完成"));
+            }
             return result(false, "SUCCEEDED", device, last, "运动记录已同步");
         }
         var latest = latestLog(user, device.getId());
@@ -187,9 +190,13 @@ public class CurrentSourceAutoSyncService {
             return result(false, "SYNCING", device, lastEnded, "正在同步最新运动记录");
         if (latest == null)
             return result(false, "SKIPPED", device, null, "尚未同步过运动记录");
-        if ("FAILED".equals(latest.getStatus()))
+        if ("FAILED".equals(latest.getStatus())) {
+            // 只提示最近一次失败：超过 1 小时的旧失败不再常驻提示，下次进入页面会重新触发自动同步。
+            if (lastEnded != null && lastEnded.isBefore(Instant.now().minus(Duration.ofHours(1))))
+                return result(false, "SKIPPED", device, lastEnded, "上次同步未完成，将自动重试");
             return result(false, "FAILED", device, lastEnded,
                     latest.getErrorMessage() == null ? "同步失败，请到设备管理查看" : latest.getErrorMessage());
+        }
         return result(false, "SUCCEEDED", device, lastEnded, "运动记录已同步");
     }
 
