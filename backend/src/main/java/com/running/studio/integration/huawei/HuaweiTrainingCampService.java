@@ -70,7 +70,13 @@ public class HuaweiTrainingCampService {
         byte[] raw = new byte[24]; new java.security.SecureRandom().nextBytes(raw);
         String code = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
         pairings.put(hashCode(code), new Pairing(user, deviceId, System.currentTimeMillis() + 600_000L));
-        return Map.of("code", code, "expiresInSeconds", 600);
+        var result = new java.util.HashMap<String, Object>();
+        result.put("code", code); result.put("expiresInSeconds", 600);
+        // 后台可选配置公开访问地址（部署反向代理/域名不一致时覆盖前端自动识别）；空=自动
+        var pub = settings.selectOne(new QueryWrapper<SystemSetting>().eq("setting_key", "studio.public-origin"));
+        if (pub != null && pub.getSettingValue() != null && !pub.getSettingValue().isBlank())
+            result.put("publicOrigin", pub.getSettingValue().trim());
+        return result;
     }
     public Map<String, Object> bookmarkConnect(String code, HuaweiTrainingCampClient.Credentials cred) {
         if (code == null || code.isBlank()) throw new ApiException(400, "配对码缺失，请回到跑虫重新生成书签");

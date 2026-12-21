@@ -4,6 +4,7 @@ import {Alert,Button,Input,QRCode,Radio,message} from 'ant-design-vue';
 import {send,get,errorMessage} from '../../api/client';
 import type {DeviceConfig} from '../../types/device';
 import SyncScopeSelect from './SyncScopeSelect.vue';
+import {resolveBookmarkTarget} from './bookmark-origin';
 import {DEFAULT_SYNC_SCOPE,syncScopeLabel,syncScopePayload} from './sync-scope';
 const props=defineProps<{device:DeviceConfig}>();
 const emit=defineEmits<{(e:'updated'):void}>();
@@ -39,15 +40,19 @@ async function tcSync(){
 // 一键书签：脚本在训练营页面上下文运行，先扫描 local/sessionStorage 与 cookie 里的
 // 会话凭证；找不到则拦截页面自身发出的 activityRecord 请求头（用户点一次运动记录触发），
 // 再凭一次性配对码把凭证直接发回本机跑虫，全程不用手动复制。
-const bookmarklet=ref('');const pairingBusy=ref(false);let pollTimer:number|undefined;
-function buildBookmarklet(code:string){
-  const target=window.location.origin+'/api/huawei/trainingcamp/bookmark-connect';
+const bookmarklet=ref('');const pairingBusy=ref(false);const bookmarkNote=ref('');let pollTimer:number|undefined;
+function buildBookmarklet(code:string,configuredOrigin?:string|null){
+  // 回传地址自动识别：局域网IP改localhost同端口、https域名直用、后台配置优先
+  const resolved=resolveBookmarkTarget(window.location.origin,configuredOrigin);
+  bookmarkNote.value=resolved.note;
+  const target=resolved.origin+'/api/huawei/trainingcamp/bookmark-connect';
+  const loopbackOpt=resolved.loopback?",targetAddressSpace:'loopback'":'';
   const script=`(function(){var CODE=${JSON.stringify(code)},TARGET=${JSON.stringify(target)};
 if(location.hostname!=='health.cloud.huawei.com'){alert('请先打开华为训练营并登录，再点这个书签');return;}
 function box(t){var d=document.getElementById('pc-hw-box');if(!d){d=document.createElement('div');d.id='pc-hw-box';d.style.cssText='position:fixed;z-index:999999;top:16px;right:16px;max-width:340px;background:#fff;color:#222;border:2px solid #269B65;border-radius:10px;padding:14px 16px;font:14px/1.6 sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.25)';document.body.appendChild(d);}d.textContent=t;}
 var sent=false;
 function send(auth,cid,ver){if(sent||!auth||!cid)return;sent=true;box('已捕获训练营凭证，正在连接跑虫…');
-fetch(TARGET,{method:'POST',targetAddressSpace:'loopback',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:CODE,authorization:auth,clientId:cid,version:ver||'',cookie:document.cookie||''})})
+fetch(TARGET,{method:'POST'${loopbackOpt},headers:{'Content-Type':'application/json'},body:JSON.stringify({code:CODE,authorization:auth,clientId:cid,version:ver||'',cookie:document.cookie||''})})
 .then(function(r){return r.json();}).then(function(j){box(j&&j.code===0?'✅ 连接成功！回到跑虫页面即可同步运动记录。':'连接失败：'+((j&&j.message)||'未知错误')+'（配对码可能已过期，回跑虫重新生成书签）');})
 .catch(function(){box('连接失败：没连上本机跑虫，请确认跑虫后端正在运行，再回跑虫重新生成书签重试。');});}
 function scan(){var auth='',cid='',ver='';
@@ -74,8 +79,8 @@ XMLHttpRequest.prototype.send=function(){var h=this.__pcH||{};if(h.authorization
 async function genBookmarklet(){
   if(pairingBusy.value)return;pairingBusy.value=true;
   try{
-    const data=await send<{code:string}>('POST','/devices/'+props.device.id+'/huawei/trainingcamp/pairing',{});
-    bookmarklet.value=buildBookmarklet(data.code);
+    const data=await send<{code:string;publicOrigin?:string}>('POST','/devices/'+props.device.id+'/huawei/trainingcamp/pairing',{});
+    bookmarklet.value=buildBookmarklet(data.code,data.publicOrigin);
     message.success('书签已生成（10 分钟内有效），拖到书签栏后去训练营点它');
     window.clearInterval(pollTimer);
     pollTimer=window.setInterval(async()=>{await loadTcStatus();if(tcStatus.value?.hasCredentials){window.clearInterval(pollTimer);message.success('训练营连接成功，可以同步了');emit('updated');}},3000);
@@ -155,6 +160,7 @@ onMounted(()=>{loadStatus();loadTcStatus();});
         <Button v-if="bookmarklet" @click="copyBookmarklet">复制书签脚本</Button>
         <Button @click="openTrainingCamp">打开华为训练营登录</Button>
       </div>
+      <p class="form-note" v-if="bookmarkNote">{{bookmarkNote}}。本地用 localhost、127.0.0.1 或局域网 IP 访问都能自动识别；部署到 https 域名后也自动用该域名，一般不用配置。</p>
       <p class="form-note">手动兜底（书签失效时）：训练营页面按 F12 → 网络/Network → 刷新 → 点 activityRecord:query 请求，复制请求标头整段粘贴到下面。</p>
       <Input.TextArea v-model:value="tcHeaders" :rows="4" placeholder="粘贴 activityRecord:query 的请求标头（Authorization: Bearer ... 与 x-client-id: ...）"/>
       <div class="huawei-controls">

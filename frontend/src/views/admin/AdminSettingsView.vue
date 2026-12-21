@@ -29,7 +29,10 @@ async function loadDisplay(){if(displayLoading.value)return;displayLoading.value
 async function saveDisplay(){if(!displaySaved.value||displaySaving.value)return;displaySaving.value=true;displayError.value='';displayMessage.value='';try{if(selectedMode.value!==displaySaved.value.mode){const value=await settingsApi.saveDisplay(selectedMode.value,displaySaved.value.revision);displaySaved.value=value;selectedMode.value=value.mode;}if(detailSaved.value&&selectedDetailMode.value!==detailSaved.value.mode){const detail=await settingsApi.saveDetailDisplay(selectedDetailMode.value,detailSaved.value.revision);detailSaved.value=detail;selectedDetailMode.value=detail.mode;}displayMessage.value='显示配置已保存，刷新运动记录页面即可应用。';}catch(cause){displayError.value=errorMessage(cause);}finally{displaySaving.value=false;}}
 async function loadDownloads(){if(downloadsLoading.value)return;downloadsLoading.value=true;downloadsError.value='';try{const value=await settingsApi.downloads();downloadsSaved.value=value;downloadsForm.autoEnabled=value.autoEnabled;downloadsForm.dailyLimit=value.dailyLimit;}catch(cause){downloadsError.value=errorMessage(cause);}finally{downloadsLoading.value=false;}}
 async function saveDownloads(){if(!downloadsSaved.value||downloadsSaving.value)return;const limit=downloadsForm.dailyLimit;if(limit==null||!Number.isInteger(limit)||limit<1||limit>50){downloadsError.value='每日自动获取上限须为1–50的整数';return;}downloadsSaving.value=true;downloadsError.value='';downloadsMessage.value='';try{const value=await settingsApi.saveDownloads(downloadsForm.autoEnabled,limit,downloadsSaved.value.revision);downloadsSaved.value=value;downloadsForm.autoEnabled=value.autoEnabled;downloadsForm.dailyLimit=value.dailyLimit;downloadsMessage.value='配置已保存。新请求按此设置执行，今日已用次数保留；刷新运动记录标签可重新检查额度。';}catch(cause){downloadsError.value=errorMessage(cause);}finally{downloadsSaving.value=false;}}
-onMounted(()=>{void load();void loadDisplay();void loadDownloads();});onActivated(()=>{if(saved.value&&!dirty.value)void load();if(displaySaved.value&&!displayDirty.value)void loadDisplay();if(downloadsSaved.value&&!downloadsDirty.value)void loadDownloads();});
+const publicOrigin=ref('');const publicOriginSaved=ref('');const publicOriginMsg=ref('');const publicOriginSaving=ref(false);
+async function loadPublicOrigin(){try{const v=await settingsApi.publicOrigin();publicOrigin.value=v.publicOrigin;publicOriginSaved.value=v.publicOrigin;}catch{/* 旧后端无此接口 */}}
+async function savePublicOrigin(){if(publicOriginSaving.value)return;publicOriginSaving.value=true;publicOriginMsg.value='';try{const v=await settingsApi.savePublicOrigin(publicOrigin.value.trim());publicOrigin.value=v.publicOrigin;publicOriginSaved.value=v.publicOrigin;publicOriginMsg.value=v.publicOrigin?'已保存，华为书签将回传到 '+v.publicOrigin:'已清空，华为书签回传地址自动识别';}catch(cause){publicOriginMsg.value=errorMessage(cause);}finally{publicOriginSaving.value=false;}}
+onMounted(()=>{void load();void loadDisplay();void loadDownloads();void loadPublicOrigin();});onActivated(()=>{if(saved.value&&!dirty.value)void load();if(displaySaved.value&&!displayDirty.value)void loadDisplay();if(downloadsSaved.value&&!downloadsDirty.value)void loadDownloads();});
 </script>
 
 <template>
@@ -37,15 +40,22 @@ onMounted(()=>{void load();void loadDisplay();void loadDownloads();});onActivate
   <div class="admin-heading"><div><h1>系统配置</h1><p>统一管理平台服务配置，修改后由系统直接读取。</p></div><span class="tag neutral">{{canWrite?'可维护配置':'只读权限'}}</span></div>
   <div class="settings-layout">
    <aside class="panel settings-nav">
-    <button class="settings-tab" :class="{on:activeTab==='basic'}" @click="activeTab='basic'"><span class="tab-title">基础配置<em>规划中</em></span><small>站点信息与注册策略</small></button>
+    <button class="settings-tab" :class="{on:activeTab==='basic'}" @click="activeTab='basic'"><span class="tab-title">基础配置</span><small>公开访问地址等</small></button>
     <button class="settings-tab" :class="{on:activeTab==='map'}" @click="activeTab='map'"><span class="tab-title">地图配置</span><small>高德授权与底图显示</small></button>
     <button class="settings-tab" :class="{on:activeTab==='sync'}" @click="activeTab='sync'"><span class="tab-title">轨迹与同步</span><small>自动获取额度与频率</small></button>
     <button class="settings-tab" :class="{on:activeTab==='security'}" @click="activeTab='security'"><span class="tab-title">安全与凭证<em>规划中</em></span><small>密钥状态与会话策略</small></button>
    </aside>
    <div class="settings-content">
-    <section v-if="activeTab==='basic'||activeTab==='security'" class="panel settings-card settings-placeholder">
-     <h2>{{activeTab==='basic'?'基础配置':'安全与凭证'}}</h2>
-     <p>{{activeTab==='basic'?'站点信息、注册策略等基础配置规划中，后续统一在此维护。':'密钥状态、会话策略等安全配置规划中，后续统一在此维护。'}}</p>
+    <section v-if="activeTab==='security'" class="panel settings-card settings-placeholder">
+     <h2>安全与凭证</h2><p>密钥状态、会话策略等安全配置规划中，后续统一在此维护。</p>
+    </section>
+    <section v-if="activeTab==='basic'" class="panel settings-card">
+     <div class="settings-card-heading"><div><h2>公开访问地址（可选）</h2><p>默认留空自动识别：本地 localhost/127.0.0.1/局域网 IP 访问时，华为训练营书签自动回传本机；部署 https 域名后自动用该域名。只有反向代理后访问地址与对外地址不一致时才需要填，如 https://run.example.com。</p></div></div>
+     <Alert v-if="publicOriginMsg" type="info" show-icon :message="publicOriginMsg" class="settings-verification"/>
+     <form @submit.prevent="savePublicOrigin">
+      <div class="settings-row"><div><strong>公开访问地址</strong><p>留空 = 自动识别（推荐）</p></div><Input class="settings-input" v-model:value="publicOrigin" :disabled="!canWrite||publicOriginSaving" placeholder="留空自动识别，或填 https://你的域名"/></div>
+      <div class="settings-savebar"><small>{{publicOrigin!==publicOriginSaved?'有未保存的修改':'所有修改已保存'}}</small><div><Button v-if="canWrite" type="primary" html-type="submit" :loading="publicOriginSaving" :disabled="publicOrigin===publicOriginSaved">保存配置</Button></div></div>
+     </form>
     </section>
     <template v-if="activeTab==='map'">
     <Alert v-if="error" type="error" show-icon :message="error" class="page-alert"/><Alert v-if="message" type="success" show-icon :message="message" closable class="page-alert" @close="message=''"/>
