@@ -74,9 +74,26 @@ public class HuaweiTrainingCampClient {
                 throw new AuthExpired("训练营登录已失效（HTTP " + response.statusCode() + "），请重新登录训练营并粘贴新的请求头");
             if (response.statusCode() >= 400)
                 throw new TcError("训练营接口返回 HTTP " + response.statusCode() + "：" + truncate(response.body()));
-            return json.readTree(response.body());
+            var root = json.readTree(response.body());
+            validateBody(root);
+            return root;
         } catch (AuthExpired | TcError e) { throw e; }
         catch (Exception e) { throw new TcError("训练营接口请求失败：" + e.getMessage()); }
+    }
+    /** 华为接口常以 HTTP 200 + 业务错误码返回，须校验否则无效凭证也会误报连接成功。 */
+    static void validateBody(JsonNode root) {
+        if (root == null || !root.isObject()) return;
+        for (String field : List.of("code", "resultCode", "errorCode", "retCode", "statusCode")) {
+            JsonNode v = root.get(field);
+            if (v == null || v.isNull()) continue;
+            String code = v.asText("").trim();
+            if (code.isEmpty() || code.equals("0") || code.equalsIgnoreCase("success") || code.equals("200")) continue;
+            String msg = root.path("message").asText(root.path("errorMessage").asText(root.path("msg").asText("")));
+            if (code.equals("401") || code.equals("403") || msg.toLowerCase(Locale.ROOT).contains("token")
+                    || msg.contains("失效") || msg.contains("未登录") || msg.contains("授权"))
+                throw new AuthExpired("训练营登录已失效，请重新登录训练营后再连接" + (msg.isBlank() ? "" : "：" + msg));
+            throw new TcError("训练营接口返回错误 " + code + (msg.isBlank() ? "" : "：" + msg));
+        }
     }
     private static String truncate(String s) { return s == null ? "" : s.substring(0, Math.min(200, s.length())); }
 

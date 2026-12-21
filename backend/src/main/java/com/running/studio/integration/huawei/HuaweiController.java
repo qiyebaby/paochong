@@ -47,6 +47,11 @@ public class HuaweiController {
         return ApiResponse.success(trainingCamp.connect(CurrentUser.id(auth), id, body.getOrDefault("headers", "")));
     }
 
+    @PostMapping("/api/devices/{id}/huawei/trainingcamp/disconnect")
+    public ApiResponse<Map<String, Object>> tcDisconnect(Authentication auth, @PathVariable Long id) {
+        return ApiResponse.success(trainingCamp.disconnect(CurrentUser.id(auth), id));
+    }
+
     @PostMapping("/api/devices/{id}/huawei/trainingcamp/pairing")
     public ApiResponse<Map<String, Object>> tcPairing(Authentication auth, @PathVariable Long id) {
         return ApiResponse.success(trainingCamp.createPairing(CurrentUser.id(auth), id));

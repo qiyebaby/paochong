@@ -14,6 +14,16 @@ class HuaweiTrainingCampTest {
         assertNull(HuaweiTrainingCampClient.parseHeaders("hello").authorization());
     }
 
+    @Test void errorBodyRejectedDespiteHttp200() throws Exception {
+        var json = new ObjectMapper();
+        assertThrows(HuaweiTrainingCampClient.AuthExpired.class,
+            () -> HuaweiTrainingCampClient.validateBody(json.readTree("{\"code\":401,\"message\":\"token expired\"}")));
+        assertThrows(HuaweiTrainingCampClient.TcError.class,
+            () -> HuaweiTrainingCampClient.validateBody(json.readTree("{\"resultCode\":\"500\",\"message\":\"boom\"}")));
+        HuaweiTrainingCampClient.validateBody(json.readTree("{\"code\":0,\"list\":[]}"));
+        HuaweiTrainingCampClient.validateBody(json.readTree("[]"));
+    }
+
     @Test void huaweiGcj02ConvertedBackToWgs84() {
         // 汕头海滨路一带 GCJ-02 坐标：反转 WGS84 后再正转应回到原点，且偏移量级为几百米
         double lat = 23.354, lng = 116.681;
