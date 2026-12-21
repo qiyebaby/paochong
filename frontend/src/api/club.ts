@@ -29,7 +29,7 @@ export interface ClubCard {
   id:string;clubCode:string;name:string;logo:string|null;description:string|null;region:string|null;
   clubType:string;joinType:string;announcement:string|null;ownerNickname:string;ownerAvatar:string|null;memberCount:number;
   weekDistanceM:number;monthDistanceM:number;last30DistanceM:number;totalDistanceM:number;monthAverageDistanceM:number;
-  monthActiveMembers:number;last30ActiveMembers:number;unreadCount:number;weekGoalDistanceM:number;myRole:string|null;joinStatus:string;joinedAt:string|null;createdAt:string;
+  monthActiveMembers:number;last30ActiveMembers:number;unreadCount:number;weekGoalDistanceM:number;myRole:string|null;joinStatus:string;joinedAt:string|null;createdAt:string;pinned:boolean;heatValue:number;
 }
 export interface ClubPage {records:ClubCard[];total:number;page:number;pageSize:number;}
 export interface MyClubs {created:ClubCard[];joined:ClubCard[];}
@@ -96,7 +96,7 @@ export const clubMemberApi={
   visibility:(id:string)=>get<ClubVisibility>('/club/clubs/'+encodeURIComponent(id)+'/visibility'),
   updateVisibility:(id:string,input:ClubVisibility)=>send<ClubVisibility>('PUT','/club/clubs/'+encodeURIComponent(id)+'/visibility',input),
 };
-export const operationLabels:Record<string,string>={CLUB_CREATED:'创建跑团',CLUB_UPDATED:'修改资料',MEMBER_JOINED:'公开加入',APPLICATION_SUBMITTED:'提交申请',APPLICATION_CANCELLED:'撤回申请',APPLICATION_APPROVED:'同意申请',APPLICATION_REJECTED:'拒绝申请',INVITATION_SENT:'发出邀请',INVITATION_ACCEPTED:'接受邀请',INVITATION_REJECTED:'拒绝邀请',MEMBER_LEFT:'退出跑团',MEMBER_REMOVED:'移除成员',ROLE_CHANGED:'角色变更',VISIBILITY_UPDATED:'修改可见范围'};
+export const operationLabels:Record<string,string>={CLUB_CREATED:'创建跑团',CLUB_UPDATED:'修改资料',MEMBER_JOINED:'公开加入',APPLICATION_SUBMITTED:'提交申请',APPLICATION_CANCELLED:'撤回申请',APPLICATION_APPROVED:'同意申请',APPLICATION_REJECTED:'拒绝申请',INVITATION_SENT:'发出邀请',INVITATION_ACCEPTED:'接受邀请',INVITATION_REJECTED:'拒绝邀请',MEMBER_LEFT:'退出跑团',MEMBER_REMOVED:'移除成员',ROLE_CHANGED:'角色变更',VISIBILITY_UPDATED:'修改可见范围',ADMIN_CLUB_PINNED:'管理员置顶',ADMIN_CLUB_UNPINNED:'管理员取消置顶',ADMIN_CLUB_HEAT:'管理员设置热度',ADMIN_CLUB_DISSOLVED:'管理员解散跑团'};
 
 export interface ClubFeedItem {
   activityId:string;userId:string;nickname:string;avatar:string|null;runnerCode:string|null;

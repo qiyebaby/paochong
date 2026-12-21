@@ -26,6 +26,7 @@ export const router = createRouter({
     { path: '/analytics', component: ()=>import('../views/analytics/RunningAnalyticsView.vue'), meta: { title: '跑步数据分析',requiresAuth:true } },
     {path:'/admin/users',component:()=>import('../views/admin/AdminUsersView.vue'),meta:{title:'用户管理',requiresAuth:true}},
     {path:'/admin/ai-users',component:()=>import('../views/admin/AdminAiUsersView.vue'),meta:{title:'AI 用户管理',requiresAuth:true}},
+    {path:'/admin/clubs',component:()=>import('../views/admin/AdminClubsView.vue'),meta:{title:'跑团管理',requiresAuth:true}},
     {path:'/admin/platforms',component:()=>import('../views/admin/AdminPlatformsView.vue'),meta:{title:'设备平台',requiresAuth:true}},
     {path:'/admin/permissions',component:()=>import('../views/admin/AdminPermissionsView.vue'),meta:{title:'权限管理',requiresAuth:true}},
     {path:'/admin/settings',component:()=>import('../views/admin/AdminSettingsView.vue'),meta:{title:'系统配置',requiresAuth:true}},

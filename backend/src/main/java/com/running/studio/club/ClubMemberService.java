@@ -325,15 +325,45 @@ public class ClubMemberService {
         requireUser(user); ClubRow club = club(clubId);
         if (club.ownerId() != user || !"OWNER".equals(myRole(user, clubId)))
             throw new ApiException(403, "只有团长可以解散跑团");
+        requireConfirmName(input, club);
+        dissolveCascade(clubId);
+        return new JoinResult("DISSOLVED", "跑团「" + club.name() + "」已解散");
+    }
+
+    private void requireConfirmName(DissolveInput input, ClubRow club) {
         String confirm = input == null || input.confirmName() == null ? "" : input.confirmName().trim();
         if (!confirm.equals(club.name()))
             throw new ApiException(400, "请输入完整的跑团名称确认解散");
+    }
+
+    /** 级联清理：成员/申请/邀请/操作日志/已读状态与跑团本身；不删成员运动记录。 */
+    private void dissolveCascade(long clubId) {
         jdbc.update("DELETE FROM running_club_read_state WHERE club_id=?", clubId);
         jdbc.update("DELETE FROM running_club_operation_log WHERE club_id=?", clubId);
         jdbc.update("DELETE FROM running_club_invitation WHERE club_id=?", clubId);
         jdbc.update("DELETE FROM running_club_application WHERE club_id=?", clubId);
         jdbc.update("DELETE FROM running_club_member WHERE club_id=?", clubId);
         jdbc.update("DELETE FROM running_club WHERE id=?", clubId);
+    }
+
+    /**
+     * 管理端解散跑团：管理员身份（后端校验 sys_user 角色）+ 输入名称二次确认，
+     * 复用团长解散的级联清理；跑团删除后操作日志以 club_id 为空留痕（详情含名称/编码/成员数）。
+     */
+    @Transactional
+    public JoinResult dissolveAsAdmin(Long adminId, long clubId, DissolveInput input) {
+        var admins = jdbc.queryForList("SELECT role,enabled FROM sys_user WHERE id=?", adminId);
+        if (admins.isEmpty() || !Boolean.TRUE.equals(admins.get(0).get("enabled"))
+                || !"ADMIN".equals(admins.get(0).get("role")))
+            throw new ApiException(403, "只有管理员可以解散跑团");
+        ClubRow club = club(clubId);
+        requireConfirmName(input, club);
+        var codes = jdbc.queryForList("SELECT club_code FROM running_club WHERE id=?", clubId);
+        String code = codes.isEmpty() ? "" : String.valueOf(codes.get(0).get("club_code"));
+        long memberCount = count("SELECT COUNT(*) FROM running_club_member WHERE club_id=? AND status='ACTIVE'", clubId);
+        dissolveCascade(clubId);
+        jdbc.update("INSERT INTO running_club_operation_log(club_id,operator_user_id,operation_type,operation_detail) VALUES(NULL,?,'ADMIN_CLUB_DISSOLVED',?)",
+                adminId, "管理员解散跑团：「" + club.name() + "」（" + code + "，成员 " + memberCount + " 人）");
         return new JoinResult("DISSOLVED", "跑团「" + club.name() + "」已解散");
     }
 

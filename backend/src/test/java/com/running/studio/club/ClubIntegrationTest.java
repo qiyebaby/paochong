@@ -32,7 +32,7 @@ import org.springframework.test.web.servlet.MockMvc;
 class ClubIntegrationTest {
     static final Path DIRECTORY=TestDatabase.directory();
     @DynamicPropertySource static void properties(DynamicPropertyRegistry values){values.add("studio.data-directory",()->DIRECTORY.toString().replace('\\','/'));values.add("spring.datasource.password",()->"isolated-club-tests");}
-    @Autowired JdbcTemplate jdbc;@Autowired ObjectMapper json;@Autowired ClubService club;@Autowired ClubManagementService clubs;@Autowired ClubMemberService members;@Autowired ClubActivityService clubActivities;@Autowired ClubStatsService stats;@Autowired RunnerFriendService friends;@Autowired LocalAccountService accounts;@Autowired MockMvc mvc;@Autowired PasswordEncoder passwords;
+    @Autowired JdbcTemplate jdbc;@Autowired ObjectMapper json;@Autowired ClubService club;@Autowired ClubManagementService clubs;@Autowired ClubMemberService members;@Autowired ClubActivityService clubActivities;@Autowired ClubStatsService stats;@Autowired RunnerFriendService friends;@Autowired com.running.studio.admin.club.AdminClubService adminClubs;@Autowired LocalAccountService accounts;@Autowired MockMvc mvc;@Autowired PasswordEncoder passwords;
 
     @BeforeEach void clean(){
         for(String table:List.of("running_runner_friend","running_club_read_state","running_club_operation_log","running_club_invitation","running_club_application","running_club_member","running_club","running_activity_visibility","running_activity_route","running_data_sharing","running_activity","user_profile"))
@@ -601,5 +601,55 @@ class ClubIntegrationTest {
             ()->members.updateVisibility(1L,clubId,new ClubMemberService.Visibility("ALL","MEMBER","MEMBER","MEMBER")));
         members.updateVisibility(1L,clubId,new ClubMemberService.Visibility("MEMBER","MEMBER","MEMBER","MEMBER"));
         assertEquals(3,members.members(2L,clubId,"").size());
+    }
+
+    @Test void adminClubPinHeatMembersAndDissolve()throws Exception{
+        long clubId=createClubForOwner();
+        insertActivity(501,2,"OUTDOOR_RUN",Instant.now().minusSeconds(3600),120000);
+        long otherId=Long.parseLong(clubs.create(2L,input("夜跑团")).id());
+        jdbc.update("INSERT INTO sys_user(id,username,nickname) SELECT 99,'club-admin','管理员' WHERE NOT EXISTS(SELECT 1 FROM sys_user WHERE id=99)");
+        jdbc.update("UPDATE sys_user SET nickname='管理员',password_hash=?,enabled=TRUE,role='ADMIN',permissions_custom=FALSE WHERE id=99",passwords.encode("club-password"));
+        jdbc.update("INSERT INTO sys_role_permission(role_code,permission_code) SELECT 'ADMIN','club:admin' WHERE NOT EXISTS(SELECT 1 FROM sys_role_permission WHERE role_code='ADMIN' AND permission_code='club:admin')");
+        assertTrue(com.running.studio.security.PermissionCatalog.ADMIN.containsKey("club:admin"));
+        // 管理端列表搜索/筛选与成员查看。
+        assertEquals(2,adminClubs.list(null,null,null,null,1,10).total());
+        assertEquals(1,adminClubs.list("夜跑",null,null,null,1,10).total());
+        assertEquals(1,adminClubs.list("晨跑者",null,null,null,1,10).total());
+        assertEquals(0,adminClubs.list(null,null,true,null,1,10).total());
+        var detail=adminClubs.detailWithMembers(clubId);
+        assertEquals("清晨跑团",detail.club().name());
+        assertEquals(1,detail.members().size());
+        assertEquals("OWNER",detail.members().get(0).role());
+        // 热度影响广场推荐排序；置顶优先于热度；取消置顶后恢复热度序。
+        adminClubs.setHeat(99L,otherId,100);
+        assertEquals("夜跑团",clubs.browse(3L,null,"RECOMMEND",null,null,1,12).records().get(0).name());
+        var pinned=adminClubs.setPinned(99L,clubId,true);
+        assertTrue(pinned.pinned());
+        var recommend=clubs.browse(3L,null,"RECOMMEND",null,null,1,12).records();
+        assertEquals("清晨跑团",recommend.get(0).name());
+        assertTrue(recommend.get(0).pinned());
+        assertEquals(100,recommend.get(1).heatValue());
+        assertEquals(1,adminClubs.list(null,null,true,null,1,10).total());
+        adminClubs.setPinned(99L,clubId,false);
+        assertEquals("夜跑团",clubs.browse(3L,null,"RECOMMEND",null,null,1,12).records().get(0).name());
+        assertThrows(com.running.studio.common.ApiException.class,()->adminClubs.setHeat(99L,clubId,-1));
+        assertTrue(members.logs(1L,clubId).stream().anyMatch(l->l.operationType().equals("ADMIN_CLUB_PINNED")));
+        // 接口层：管理员可访问，普通用户拒绝。
+        var admin=login("club-admin");
+        mvc.perform(get("/api/admin/clubs").session(admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(2));
+        var normal=login("club-third");
+        mvc.perform(get("/api/admin/clubs").session(normal)).andExpect(status().isForbidden());
+        // 管理员解散：非管理员与名称输错拒绝；确认后级联清理并留痕，运动记录保留。
+        assertThrows(com.running.studio.common.ApiException.class,
+            ()->members.dissolveAsAdmin(1L,otherId,new ClubMemberService.DissolveInput("夜跑团")));
+        assertThrows(com.running.studio.common.ApiException.class,
+            ()->members.dissolveAsAdmin(99L,otherId,new ClubMemberService.DissolveInput("夜跑")));
+        assertEquals("DISSOLVED",members.dissolveAsAdmin(99L,otherId,new ClubMemberService.DissolveInput("夜跑团")).status());
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM running_club WHERE id=?",Long.class,otherId).longValue());
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM running_club_member WHERE club_id=?",Long.class,otherId).longValue());
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM running_club_operation_log WHERE club_id IS NULL AND operator_user_id=99 AND operation_type='ADMIN_CLUB_DISSOLVED'",Long.class).longValue());
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM running_activity WHERE id=501 AND user_id=2",Long.class).longValue());
+        assertEquals(1,adminClubs.list(null,null,null,null,1,10).total());
     }
 }

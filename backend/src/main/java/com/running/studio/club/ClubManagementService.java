@@ -51,7 +51,7 @@ public class ClubManagementService {
                            long memberCount, BigDecimal weekDistanceM, BigDecimal monthDistanceM, BigDecimal last30DistanceM,
                            BigDecimal totalDistanceM, BigDecimal monthAverageDistanceM, long monthActiveMembers, long last30ActiveMembers,
                            long unreadCount, BigDecimal weekGoalDistanceM,
-                           String myRole, String joinStatus, Instant joinedAt, Instant createdAt) {}
+                           String myRole, String joinStatus, Instant joinedAt, Instant createdAt, boolean pinned, int heatValue) {}
     public record ClubPage(List<ClubCard> records, long total, int page, int pageSize) {}
     public record MyClubs(List<ClubCard> created, List<ClubCard> joined) {}
     public record PlazaStats(long clubCount, long memberCount) {}
@@ -251,7 +251,7 @@ public class ClubManagementService {
      */
     private String cardSelect() {
         return """
-                SELECT c.id,c.club_code,c.club_name,c.club_logo,c.description,c.region,c.club_type,c.join_type,c.announcement,
+                SELECT c.id,c.club_code,c.club_name,c.club_logo,c.description,c.region,c.club_type,c.join_type,c.announcement,COALESCE(c.pinned,FALSE) AS pinned,COALESCE(c.heat_value,0) AS heat_value,c.pinned_at,
                   owner.nickname AS owner_nickname,owner_profile.avatar AS owner_avatar,c.created_at,
                   (SELECT COUNT(*) FROM running_club_member m WHERE m.club_id=c.id AND m.status='ACTIVE') AS member_count,
                   COALESCE(SUM(CASE WHEN a.start_time>=? THEN a.distance_m ELSE 0 END),0) AS week_distance,
@@ -282,7 +282,7 @@ public class ClubManagementService {
 
     private String cardGroup() {
         return " GROUP BY c.id,c.club_code,c.club_name,c.club_logo,c.description,c.region,c.club_type,c.join_type,"
-                + "c.announcement,owner.nickname,owner_profile.avatar,c.created_at,mine.role,mine.joined_at,mine.user_id ";
+                + "c.announcement,c.pinned,c.heat_value,c.pinned_at,owner.nickname,owner_profile.avatar,c.created_at,mine.role,mine.joined_at,mine.user_id ";
     }
 
     private ClubCard mapCard(ResultSet row) throws SQLException {
@@ -301,7 +301,8 @@ public class ClubManagementService {
                 row.getLong("unread_count"),
                 decimalSetting("club.weekly-goal-per-member-km", "5").multiply(BigDecimal.valueOf(1000L * Math.max(1, members))),
                 row.getString("my_role"), row.getString("join_status"),
-                joined == null ? null : joined.toInstant(), created == null ? null : created.toInstant());
+                joined == null ? null : joined.toInstant(), created == null ? null : created.toInstant(),
+                row.getBoolean("pinned"), row.getInt("heat_value"));
     }
 
     private List<Object> cardArgs(Long user) {
@@ -326,7 +327,7 @@ public class ClubManagementService {
             case "NEW" -> "c.created_at DESC,c.id DESC";
             case "ACTIVE" -> "month_active DESC,month_distance DESC,c.id DESC";
             case "MONTH_DISTANCE" -> "month_distance DESC,member_count DESC,c.id DESC";
-            case "RECOMMEND" -> "month_active DESC,last30_distance DESC,member_count DESC,c.id DESC";
+            case "RECOMMEND" -> "pinned DESC,pinned_at DESC,heat_value DESC,month_active DESC,last30_distance DESC,member_count DESC,c.id DESC";
             case "MEMBERS" -> "member_count DESC,last30_distance DESC,c.id DESC";
             case "ALL" -> "c.id DESC";
             default -> throw new ApiException(400, "筛选方式不支持");
@@ -402,7 +403,7 @@ public class ClubManagementService {
                     card.memberCount(), card.weekDistanceM(), card.monthDistanceM(), card.last30DistanceM(),
                     card.totalDistanceM(), card.monthAverageDistanceM(), card.monthActiveMembers(),
                     card.last30ActiveMembers(), unread, card.weekGoalDistanceM(), card.myRole(), card.joinStatus(),
-                    card.joinedAt(), card.createdAt());
+                    card.joinedAt(), card.createdAt(), card.pinned(), card.heatValue());
         }).toList();
     }
 
