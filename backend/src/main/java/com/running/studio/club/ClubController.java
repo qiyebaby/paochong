@@ -106,6 +106,17 @@ public class ClubController {
         return ApiResponse.success(members.members(CurrentUser.id(auth), id, keyword));
     }
 
+    @GetMapping("/clubs/{id}/visibility")
+    public ApiResponse<ClubMemberService.Visibility> visibility(Authentication auth, @PathVariable long id) {
+        return ApiResponse.success(members.visibility(CurrentUser.id(auth), id));
+    }
+
+    @PutMapping("/clubs/{id}/visibility")
+    public ApiResponse<ClubMemberService.Visibility> updateVisibility(Authentication auth, @PathVariable long id,
+            @RequestBody ClubMemberService.Visibility input) {
+        return ApiResponse.success(members.updateVisibility(CurrentUser.id(auth), id, input));
+    }
+
     @GetMapping("/clubs/{id}/applications")
     public ApiResponse<List<ClubMemberService.Application>> applications(Authentication auth, @PathVariable long id) {
         return ApiResponse.success(members.applications(CurrentUser.id(auth), id));

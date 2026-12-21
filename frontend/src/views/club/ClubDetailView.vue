@@ -2,7 +2,7 @@
 import {computed,onActivated,onBeforeUnmount,onDeactivated,onMounted,ref,watch} from 'vue';
 import {useRoute,useRouter} from 'vue-router';
 import {Empty,Input,Modal,Spin,Tabs,message} from 'ant-design-vue';
-import {clubManageApi,clubMemberApi,clubStatsApi,clubTypeLabels,joinTypeLabels,roleLabels,type ClubCard as Club,type ClubRankRow} from '../../api/club';
+import {clubManageApi,clubMemberApi,clubStatsApi,clubTypeLabels,joinTypeLabels,roleLabels,type ClubCard as Club,type ClubRankRow,type ClubVisibility} from '../../api/club';
 import {errorMessage} from '../../api/client';
 import {toastOnError} from '../../error-toast';
 import StudioIcon from '../../components/StudioIcon.vue';
@@ -16,7 +16,14 @@ const props=defineProps<{clubId?:string;embedded?:boolean}>();
 const emit=defineEmits<{(e:'changed'):void}>();
 const route=useRoute();const router=useRouter();
 const effectiveId=computed(()=>props.clubId??(route.params.id?String(route.params.id):''));
-const club=ref<Club>();const loading=ref(false);const editorOpen=ref(false);const tab=ref('activity');
+const club=ref<Club>();const loading=ref(false);const editorOpen=ref(false);
+const tab=ref(['activity','members','ranking','compare','settings'].includes(String(route.query.tab))?String(route.query.tab):'activity');
+const visibility=ref<ClubVisibility|null>(null);
+function canSee(item:keyof ClubVisibility){
+ if(!club.value?.myRole)return false;
+ if(club.value.myRole==='OWNER'||club.value.myRole==='ADMIN')return true;
+ return !visibility.value||visibility.value[item]!=='MANAGER';
+}
 const logoFailed=ref(false);
 const activeMembers=ref<ClubRankRow[]>([]);
 const error=ref('');toastOnError(error);
@@ -42,6 +49,7 @@ async function load(){
   if(id!==request)return;
   club.value=result;logoFailed.value=false;error.value='';
   if(result.myRole){
+   try{visibility.value=await clubMemberApi.visibility(result.id);}catch{visibility.value=null;}
    try{activeMembers.value=(await clubStatsApi.leaderboard(result.id,'MONTH','DISTANCE')).rows.slice(0,6);}
    catch{activeMembers.value=[];}
   }else activeMembers.value=[];
@@ -77,7 +85,7 @@ async function copyCode(){
 }
 function start(){if(active)return;active=true;void load();}
 function stop(){active=false;++request;}
-watch(effectiveId,()=>{tab.value='activity';if(active)void load();});
+watch(effectiveId,()=>{if(!route.query.tab)tab.value='activity';if(active)void load();});
 onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
 </script>
 <template>
@@ -128,7 +136,8 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
    <section class="panel tab-panel">
     <Tabs v-model:active-key="tab" :destroy-inactive-tab-pane="true">
      <Tabs.TabPane key="activity" tab="跑团动态">
-      <div v-if="isMember" class="activity-layout">
+      <Empty v-if="isMember&&!canSee('feed')" description="团长已设置跑团动态仅团长和副团长可见"/>
+      <div v-else-if="isMember" class="activity-layout">
        <div class="feed-col"><ClubFeedPanel :club-id="club.id" :club-name="club.name"/></div>
        <aside class="rail">
         <section class="rail-card">
@@ -163,14 +172,17 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
       <Empty v-else description="加入跑团后可查看成员授权共享的跑步记录"/>
      </Tabs.TabPane>
      <Tabs.TabPane v-if="isMember" key="members" tab="成员列表">
-      <ClubMembersPanel :club-id="club.id" :my-role="club.myRole" mode="members" @changed="load"/>
+      <ClubMembersPanel v-if="canSee('memberList')" :club-id="club.id" :my-role="club.myRole" mode="members" @changed="load"/>
+      <Empty v-else description="团长已设置成员列表仅团长和副团长可见"/>
      </Tabs.TabPane>
      <Tabs.TabPane key="ranking" tab="跑团排行榜">
-      <ClubLeaderboardPanel v-if="isMember" :club-id="club.id"/>
+      <ClubLeaderboardPanel v-if="isMember&&canSee('leaderboard')" :club-id="club.id"/>
+      <Empty v-else-if="isMember" description="团长已设置跑团排行榜仅团长和副团长可见"/>
       <Empty v-else description="加入跑团后可查看成员排行榜"/>
      </Tabs.TabPane>
      <Tabs.TabPane key="compare" tab="数据对比">
-      <ClubComparePanel v-if="isMember" :club-id="club.id"/>
+      <ClubComparePanel v-if="isMember&&canSee('compare')" :club-id="club.id"/>
+      <Empty v-else-if="isMember" description="团长已设置数据对比仅团长和副团长可见"/>
       <Empty v-else description="加入跑团后可对比成员数据"/>
      </Tabs.TabPane>
      <Tabs.TabPane v-if="isMember" key="settings" :tab="isManager?'跑团设置':'退出跑团'">

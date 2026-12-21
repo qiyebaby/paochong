@@ -25,9 +25,13 @@ public class ClubService {
     /** shareHistoryDays：历史共享范围天数，3/7/30/90/180/365，0=全部，默认30；shareHistory 为兼容旧客户端的布尔位。 */
     public record Sharing(@NotNull Boolean shareActivity, @NotNull Boolean shareDetail,
                           @NotNull Boolean shareHeartRate, @NotNull Boolean shareRunningDynamics,
-                          @NotNull Boolean shareGps, @NotNull Boolean shareHistory, Integer shareHistoryDays) {
+                          @NotNull Boolean shareGps, @NotNull Boolean shareHistory, Integer shareHistoryDays,
+                          Boolean homepageVisible) {
         public Sharing(Boolean a, Boolean d, Boolean h, Boolean dyn, Boolean gps, Boolean history) {
-            this(a, d, h, dyn, gps, history, null);
+            this(a, d, h, dyn, gps, history, null, null);
+        }
+        public Sharing(Boolean a, Boolean d, Boolean h, Boolean dyn, Boolean gps, Boolean history, Integer days) {
+            this(a, d, h, dyn, gps, history, days, null);
         }
     }
     public static final java.util.Set<Integer> HISTORY_DAY_OPTIONS = java.util.Set.of(0, 3, 7, 30, 90, 180, 365);
@@ -146,8 +150,8 @@ public class ClubService {
         try {
             jdbc.update("INSERT INTO running_data_sharing(user_id,share_activity,share_detail,share_heart_rate,share_running_dynamics,share_gps,share_history,share_history_days) SELECT ?,TRUE,FALSE,FALSE,FALSE,FALSE,TRUE,30 WHERE NOT EXISTS(SELECT 1 FROM running_data_sharing WHERE user_id=?)", user, user);
         } catch (DuplicateKeyException ignored) { /* 并发建行 */ }
-        return jdbc.queryForObject("SELECT share_activity,share_detail,share_heart_rate,share_running_dynamics,share_gps,share_history,COALESCE(share_history_days,30) FROM running_data_sharing WHERE user_id=?",
-                (row, index) -> new Sharing(row.getBoolean(1), row.getBoolean(2), row.getBoolean(3), row.getBoolean(4), row.getBoolean(5), row.getBoolean(6), row.getInt(7)), user);
+        return jdbc.queryForObject("SELECT share_activity,share_detail,share_heart_rate,share_running_dynamics,share_gps,share_history,COALESCE(share_history_days,30),COALESCE(homepage_visible,TRUE) FROM running_data_sharing WHERE user_id=?",
+                (row, index) -> new Sharing(row.getBoolean(1), row.getBoolean(2), row.getBoolean(3), row.getBoolean(4), row.getBoolean(5), row.getBoolean(6), row.getInt(7), row.getBoolean(8)), user);
     }
 
     @Transactional
@@ -158,8 +162,11 @@ public class ClubService {
                 ? (current.shareHistoryDays() == null ? 30 : current.shareHistoryDays()) : input.shareHistoryDays();
         if (!HISTORY_DAY_OPTIONS.contains(days))
             throw new ApiException(400, "历史共享范围只能选择 3天、7天、30天、90天、半年、1年或全部");
-        jdbc.update("UPDATE running_data_sharing SET share_activity=?,share_detail=?,share_heart_rate=?,share_running_dynamics=?,share_gps=?,share_history=TRUE,share_history_days=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?",
-                input.shareActivity(), input.shareDetail(), input.shareHeartRate(), input.shareRunningDynamics(), input.shareGps(), days, user);
+        // 旧客户端不传 homepageVisible 时保持当前值（默认开启）。
+        boolean homepageVisible = input.homepageVisible() == null
+                ? !Boolean.FALSE.equals(current.homepageVisible()) : input.homepageVisible();
+        jdbc.update("UPDATE running_data_sharing SET share_activity=?,share_detail=?,share_heart_rate=?,share_running_dynamics=?,share_gps=?,share_history=TRUE,share_history_days=?,homepage_visible=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?",
+                input.shareActivity(), input.shareDetail(), input.shareHeartRate(), input.shareRunningDynamics(), input.shareGps(), days, homepageVisible, user);
         return sharing(user);
     }
 }

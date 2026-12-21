@@ -533,4 +533,48 @@ class ClubIntegrationTest {
         assertTrue(clubActivities.feed(1L,clubId,Integer.MAX_VALUE,20).records().isEmpty());
         assertEquals(1,clubs.browse(1L,"","ALL","","",-5,0).page());
     }
+
+    @Test void homepageVisibilitySwitchAndClubVisibilitySettings(){
+        club.ensureRunnerCode(1L);club.ensureRunnerCode(2L);club.ensureRunnerCode(3L);
+        // 主页默认开启；关闭后搜索标记不可见、他人直达主页被拒、本人可看；旧客户端不传保持关闭。
+        assertTrue(club.sharing(2L).homepageVisible());
+        assertTrue(friends.search(1L,"晨跑").get(0).homepageVisible());
+        club.updateSharing(2L,new ClubService.Sharing(true,true,false,false,false,true,30,false));
+        assertFalse(friends.search(1L,"晨跑").get(0).homepageVisible());
+        var denied=assertThrows(com.running.studio.common.ApiException.class,()->friends.homepage(1L,2L));
+        assertTrue(denied.getMessage().contains("关闭跑友主页"));
+        assertNotNull(friends.homepage(2L,2L));
+        club.updateSharing(2L,new ClubService.Sharing(true,true,false,false,false,true));
+        assertFalse(club.sharing(2L).homepageVisible());
+        club.updateSharing(2L,new ClubService.Sharing(true,true,false,false,false,true,30,true));
+        assertNotNull(friends.homepage(1L,2L));
+        // 跑团可见范围：默认全部成员；团长改仅管理层后普通成员四项全拒、管理层可看；普通成员不能改设置。
+        long clubId=createClubForOwner();
+        jdbc.update("UPDATE running_club SET join_type='PUBLIC' WHERE id=?",clubId);
+        members.apply(2L,clubId,null);members.apply(3L,clubId,null);
+        members.changeRole(1L,clubId,3L,new ClubMemberService.RoleInput("ADMIN"));
+        var defaults=members.visibility(2L,clubId);
+        assertEquals("MEMBER",defaults.memberList());assertEquals("MEMBER",defaults.feed());
+        assertEquals(3,members.members(2L,clubId,"").size());
+        assertThrows(com.running.studio.common.ApiException.class,
+            ()->members.updateVisibility(2L,clubId,new ClubMemberService.Visibility("MANAGER","MANAGER","MANAGER","MANAGER")));
+        members.updateVisibility(1L,clubId,new ClubMemberService.Visibility("MANAGER","MANAGER","MANAGER","MANAGER"));
+        assertThrows(com.running.studio.common.ApiException.class,()->members.members(2L,clubId,""));
+        assertThrows(com.running.studio.common.ApiException.class,()->clubActivities.feed(2L,clubId,1,20));
+        assertThrows(com.running.studio.common.ApiException.class,()->stats.leaderboard(2L,clubId,"WEEK","DISTANCE"));
+        assertThrows(com.running.studio.common.ApiException.class,
+            ()->stats.compare(2L,clubId,new ClubStatsService.CompareInput(List.of("1","2"),"MONTH",null,null,Map.of())));
+        assertEquals(3,members.members(3L,clubId,"").size());
+        assertNotNull(clubActivities.feed(3L,clubId,1,20));
+        assertNotNull(stats.leaderboard(3L,clubId,"WEEK","DISTANCE"));
+        // 成员列表带主页开关标记（成员3关闭主页）。
+        club.updateSharing(3L,new ClubService.Sharing(true,true,false,false,false,true,30,false));
+        var row=members.members(1L,clubId,"").stream().filter(m->m.userId().equals("3")).findFirst().orElseThrow();
+        assertFalse(row.homepageVisible());
+        // 非法取值拒绝；恢复全部成员后普通成员可看。
+        assertThrows(com.running.studio.common.ApiException.class,
+            ()->members.updateVisibility(1L,clubId,new ClubMemberService.Visibility("ALL","MEMBER","MEMBER","MEMBER")));
+        members.updateVisibility(1L,clubId,new ClubMemberService.Visibility("MEMBER","MEMBER","MEMBER","MEMBER"));
+        assertEquals(3,members.members(2L,clubId,"").size());
+    }
 }

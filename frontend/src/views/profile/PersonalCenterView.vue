@@ -40,7 +40,7 @@ async function loadOverview(){
     profile.value=await profileApi.get();
     if(hasClub.value){const loaded=await clubApi.me();
       const days=loaded.sharing?.shareHistoryDays;
-      me.value={...loaded,sharing:{...loaded.sharing,shareHistoryDays:[0,3,7,30,90,180,365].includes(days)?days:30}};}
+      me.value={...loaded,sharing:{...loaded.sharing,homepageVisible:loaded.sharing?.homepageVisible!==false,shareHistoryDays:[0,3,7,30,90,180,365].includes(days)?days:30}};}
     avatarFailed.value=false;error.value='';
   }catch(cause){error.value=errorMessage(cause);}
   finally{loading.value=false;}
@@ -96,7 +96,7 @@ function removeFriend(friend:RunnerFriend){
 }
 
 // ---- 查看主页：独立页面，记录分页 ----
-function openHomepage(friend:RunnerFriend){void router.push('/profile/friend/'+friend.userId);}
+function openHomepage(friend:RunnerFriend){void router.push({path:'/profile/friend/'+friend.userId,query:{from:tab.value}});}
 
 // ---- 添加跑友 ----
 const addKeyword=ref('');const searching=ref(false);const searched=ref(false);
@@ -117,8 +117,9 @@ async function searchRunners(){
 async function refreshAdd(){await Promise.all([loadIncoming(),searched.value?searchRunners():Promise.resolve()]);}
 
 // ---- 数据共享 ----
-type SharingSwitchKey='shareActivity'|'shareDetail'|'shareHeartRate'|'shareRunningDynamics'|'shareGps';
+type SharingSwitchKey='homepageVisible'|'shareActivity'|'shareDetail'|'shareHeartRate'|'shareRunningDynamics'|'shareGps';
 const sharingItems:{key:SharingSwitchKey;label:string;hint:string}[]=[
+  {key:'homepageVisible',label:'开放跑友主页',hint:'默认开启；关闭后别人搜索到你也看不了你的主页和运动记录（本人可看）'},
   {key:'shareActivity',label:'共享基础运动记录',hint:'距离、时长、配速等基础数据，跑友与跑团成员可见'},
   {key:'shareDetail',label:'共享详细运动指标',hint:'分圈、步频等详细指标'},
   {key:'shareHeartRate',label:'共享心率',hint:'平均与最大心率、心率区间'},
@@ -218,7 +219,8 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
          <div class="friend-stat"><span>近30天跑量</span><strong>{{km(friend.last30DistanceM)}} 公里</strong></div>
          <div class="friend-stat"><span>累计跑量</span><strong>{{km(friend.totalDistanceM)}} 公里</strong></div>
          <div class="friend-actions">
-          <Button @click="openHomepage(friend)">查看主页</Button>
+          <Button v-if="friend.homepageVisible!==false" @click="openHomepage(friend)">查看主页</Button>
+          <Button v-else disabled title="对方已关闭跑友主页">主页已关闭</Button>
           <Button danger :loading="acting==='remove-'+friend.userId" @click="removeFriend(friend)">删除</Button>
          </div>
         </li>
@@ -287,7 +289,8 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
          </template>
          <Button v-else type="primary" :loading="acting==='request-'+friend.userId"
           @click="runAction('request-'+friend.userId,()=>friendApi.request(friend.userId),refreshAdd)">添加跑友</Button>
-         <Button v-if="friend.relation!=='SELF'" @click="openHomepage(friend)">查看主页</Button>
+         <Button v-if="friend.relation!=='SELF'&&friend.homepageVisible!==false" @click="openHomepage(friend)">查看主页</Button>
+         <Button v-else-if="friend.relation!=='SELF'" disabled title="对方已关闭跑友主页">主页已关闭</Button>
         </div>
        </li>
       </ul>

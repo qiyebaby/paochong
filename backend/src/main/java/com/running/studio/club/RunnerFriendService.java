@@ -22,7 +22,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class RunnerFriendService {
     public record Friend(String userId, String nickname, String avatar, String runnerCode,
                          String signature, String city, BigDecimal last30DistanceM, BigDecimal totalDistanceM,
-                         long clubCount, String relation, String requestId, String since) {}
+                         long clubCount, String relation, String requestId, String since,
+                         boolean homepageVisible) {}
     public record FriendPage(List<Friend> records, long total, int page, int pageSize) {}
     public record FriendResult(String status, String message) {}
     public record RecentActivity(String activityId, String name, String sportType, String startTime,
@@ -72,8 +73,10 @@ public class RunnerFriendService {
                      AND (COALESCE(s.share_history_days,30)=0 OR a.start_time>=DATEADD('DAY',-COALESCE(s.share_history_days,30),CURRENT_TIMESTAMP))))
                    AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')) AS total,
               (SELECT COUNT(*) FROM running_club_member m WHERE m.user_id=u.id AND m.status='ACTIVE') AS clubs,
-              f.id AS friend_id,f.requester_id,f.status AS friend_status,f.updated_at AS friend_since
+              f.id AS friend_id,f.requester_id,f.status AS friend_status,f.updated_at AS friend_since,
+              COALESCE(sh.homepage_visible,TRUE) AS homepage_visible
             FROM sys_user u JOIN user_profile p ON p.user_id=u.id
+            LEFT JOIN running_data_sharing sh ON sh.user_id=u.id
             LEFT JOIN running_runner_friend f
               ON (f.requester_id=? AND f.addressee_id=u.id) OR (f.requester_id=u.id AND f.addressee_id=?)
             WHERE u.role='USER' AND u.enabled=TRUE AND p.runner_code IS NOT NULL
@@ -94,7 +97,7 @@ public class RunnerFriendService {
                 row.getString("runner_code"), row.getString("signature"), row.getString("city"),
                 row.getBigDecimal("last30"), row.getBigDecimal("total"), row.getLong("clubs"),
                 relation, friendId == 0 ? null : String.valueOf(friendId),
-                since == null ? null : since.toInstant().toString());
+                since == null ? null : since.toInstant().toString(), row.getBoolean("homepage_visible"));
     }
 
     private Object[] baseArgs(Long user) {
@@ -233,6 +236,8 @@ public class RunnerFriendService {
         if (cards.isEmpty()) throw new ApiException(404, "跑友不存在");
         Friend card = cards.get(0);
         boolean self = target.equals(user);
+        // 跑友主页开关关闭时他人直达接口也拒绝（本人可看）。
+        if (!self && !card.homepageVisible()) throw new ApiException(403, "对方已关闭跑友主页");
         var sharing = jdbc.queryForList(
                 "SELECT share_activity,share_detail,share_heart_rate,share_running_dynamics,COALESCE(share_history_days,30) AS days FROM running_data_sharing WHERE user_id=?", target);
         boolean shareActivity = sharing.isEmpty() || Boolean.TRUE.equals(sharing.get(0).get("share_activity"));

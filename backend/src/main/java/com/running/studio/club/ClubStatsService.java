@@ -80,15 +80,16 @@ public class ClubStatsService {
         } catch (Exception e) { return Map.of(); }
     }
 
-    private void requireMember(Long user, long clubId) {
+    private String requireMember(Long user, long clubId) {
         var rows = jdbc.queryForList("SELECT role,enabled FROM sys_user WHERE id=?", user);
         if (rows.isEmpty() || !Boolean.TRUE.equals(rows.get(0).get("enabled")) || !"USER".equals(rows.get(0).get("role")))
             throw new ApiException(403, "当前账号不能使用跑团中心");
         var club = jdbc.queryForList("SELECT id FROM running_club WHERE id=? AND status='ACTIVE' AND deleted=FALSE", clubId);
         if (club.isEmpty()) throw new ApiException(404, "跑团不存在");
         var member = jdbc.queryForList(
-                "SELECT id FROM running_club_member WHERE club_id=? AND user_id=? AND status='ACTIVE'", clubId, user);
+                "SELECT role FROM running_club_member WHERE club_id=? AND user_id=? AND status='ACTIVE'", clubId, user);
         if (member.isEmpty()) throw new ApiException(403, "只有跑团成员可以查看排行榜与数据对比");
+        return String.valueOf(member.get(0).get("role"));
     }
 
     private List<Member> members(long clubId) {
@@ -182,7 +183,7 @@ public class ClubStatsService {
 
     /** 排行榜：周/月/累计，多指标排序；无共享记录成员也上榜（跑量 0）。 */
     public Leaderboard leaderboard(Long user, long clubId, String period, String metric) {
-        requireMember(user, clubId);
+        ClubVisibility.require(jdbc, clubId, "leaderboard", requireMember(user, clubId));
         String safePeriod = period == null ? "WEEK" : period.toUpperCase();
         String safeMetric = metric == null ? "DISTANCE" : metric.toUpperCase();
         if (!List.of("DISTANCE", "COUNT", "PACE", "LONGEST", "DURATION").contains(safeMetric))
@@ -273,7 +274,7 @@ public class ClubStatsService {
 
     /** 数据对比：2～4 名成员，单次/周/月/累计/自定义区间；单次可自由选各自记录。 */
     public CompareResult compare(Long user, long clubId, CompareInput input) {
-        requireMember(user, clubId);
+        ClubVisibility.require(jdbc, clubId, "compare", requireMember(user, clubId));
         if (input == null || input.userIds() == null) throw new ApiException(400, "请选择要对比的成员");
         List<Long> ids;
         try {
