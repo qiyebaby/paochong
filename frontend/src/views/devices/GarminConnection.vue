@@ -14,7 +14,7 @@ const emit=defineEmits<{(e:'updated'):void}>();
 const apiKey=ref('');const region=ref('CN');const busy=ref(false);const syncing=ref(false);
 const result=ref<{ok:boolean;message:string}>();watch(result,value=>{if(value){if(value.ok)message.success(value.message);else message.warning(value.message);result.value=undefined;}});
 const status=ref<{authorizationStatus:string;accountLabel:string;hasCredentials:boolean;region:string}>();
-const regionLabel=computed(()=>region.value==='CN'?'中国区':'全球');
+const regionLabel=computed(()=>region.value==='CN'?'佳明中国':'佳明国际');
 const host=computed(()=>region.value==='CN'?'connect.garmin.cn':'connect.garmin.com');
 const loginUrl=computed(()=>'https://'+host.value);
 const keyUrl=computed(()=>'https://'+host.value+'/app/settings/personalApiToken');
@@ -51,20 +51,20 @@ onMounted(loadStatus);
     <p class="form-note" v-if="status?.hasCredentials">已连接{{status.accountLabel?'：'+status.accountLabel:''}}<span v-if="status.authorizationStatus==='EXPIRED'">（密钥已失效，请重新创建密钥后在下方更新）</span></p>
     <div class="garmin-controls">
       <Radio.Group v-model:value="region">
-        <Radio.Button value="CN">中国区</Radio.Button>
-        <Radio.Button value="GLOBAL">全球</Radio.Button>
+        <Radio.Button value="CN">佳明中国</Radio.Button>
+        <Radio.Button value="GLOBAL">佳明国际</Radio.Button>
       </Radio.Group>
       <span class="form-note">先选账号区域，密钥不跨区通用</span>
     </div>
     <ol class="garmin-steps">
-      <li>点下方「打开{{regionLabel}}佳明登录」在新标签登录佳明网页版（{{host}}，手机 App 里没有密钥页面）</li>
+      <li>点下方「打开{{regionLabel}}登录」在新标签登录佳明网页版（{{host}}，手机 App 里没有密钥页面）</li>
       <li>点「打开{{regionLabel}}生成 KEY 页面」直达 Personal API Key 设置（或手动：头像 → 设置 → Personal API Key）</li>
       <li>点 Create Key，阅读并同意条款，有效期选 365 天，再点 Create</li>
       <li>密钥只显示一次，当场复制保存；丢了只能删除旧密钥重新创建</li>
       <li>回到这里确认区域为{{regionLabel}}，粘贴密钥点「保存并连接」</li>
     </ol>
     <div class="garmin-controls">
-      <Button @click="openExternal(loginUrl)">打开{{regionLabel}}佳明登录 ↗</Button>
+      <Button @click="openExternal(loginUrl)">打开{{regionLabel}}登录 ↗</Button>
       <Button type="primary" @click="openExternal(keyUrl)">打开{{regionLabel}}生成 KEY 页面 ↗</Button>
     </div>
     <div class="garmin-controls">

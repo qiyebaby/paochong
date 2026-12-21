@@ -20,7 +20,7 @@ import org.springframework.stereotype.Component;
 /**
  * Garmin Connect Personal API 官方客户端。
  * key 在 Garmin Connect Web 自助创建（30/90/180/365 天），POST token 接口换 24h Bearer JWT（纯文本）。
- * 区域不互通：中国区 personal.connectapi.garmin.cn，全球 personal.connectapi.garmin.com。
+ * 区域不互通：佳明中国 personal.connectapi.garmin.cn，佳明国际 personal.connectapi.garmin.com。
  * 活动：GET /activitylist-service/activities/search/activities?start&limit&startDate&endDate
  * FIT：GET /download-service/files/activity/{id} 返回 ZIP，内含 .fit。
  */
@@ -51,7 +51,7 @@ public class GarminClient {
                 .POST(HttpRequest.BodyPublishers.noBody()).build();
             var resp = http.send(req, HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() == 401 || resp.statusCode() == 403)
-                throw new AuthFailed("佳明密钥验证失败：请确认密钥未过期、复制完整，且区域与账号一致（中国区账号选中国区，全球账号选全球）");
+                throw new AuthFailed("佳明密钥验证失败：请确认密钥未过期、复制完整，且区域与账号一致（佳明中国账号选佳明中国，佳明国际账号选佳明国际）");
             if (resp.statusCode() < 200 || resp.statusCode() >= 300)
                 throw new ApiException(502, "佳明服务器暂时不可用（HTTP " + resp.statusCode() + "），请稍后重试");
             String body = resp.body() == null ? "" : resp.body().trim();

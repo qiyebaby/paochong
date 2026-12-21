@@ -97,7 +97,7 @@ public class GarminService {
             auth.setAccessTokenCiphertext(cipher.encrypt(json.writeValueAsString(payload), user, deviceId, PROVIDER));
             auth.setKeyId(cipher.keyId());
             auth.setCryptoVersion(1);
-            auth.setAccountLabel("佳明 Personal API（" + ("CN".equals(normalized) ? "中国区" : "全球") + "）");
+            auth.setAccountLabel("佳明 Personal API（" + ("CN".equals(normalized) ? "佳明中国" : "佳明国际") + "）");
             auth.setAuthorizationStatus("AUTHORIZED");
             auth.setUpdatedAt(DeviceService.now());
             authorizations.updateById(auth);
