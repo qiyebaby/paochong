@@ -100,7 +100,7 @@ onMounted(()=>{ void loadSources(); start(); }); onActivated(()=>{ void loadSour
         <section class="records-results" aria-label="运动记录列表">
             <div class="records-list-toolbar">
                 <div><strong>{{ hasFilters ? '筛选结果' : '全部运动' }}</strong><span aria-live="polite">{{ data?.total ?? 0 }}
-                        条记录</span><AutoSyncStatus/><span class="records-updated" v-if="updatedAt">{{ error ? '上次成功更新' : '更新于' }}
+                        条记录</span><AutoSyncStatus :provider-filter="form.provider"/><span class="records-updated" v-if="updatedAt">{{ error ? '上次成功更新' : '更新于' }}
                         {{ updatedAt }}</span></div>
                 <div class="records-list-options"><Button size="small" :aria-pressed="compact"
                         @click="compact = !compact">{{ compact ? '舒适视图' : '紧凑视图' }}</Button><Select :value="sortValue"

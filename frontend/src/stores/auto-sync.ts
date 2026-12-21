@@ -11,6 +11,7 @@ export const useAutoSyncStore = defineStore('auto-sync', () => {
   const checking = ref(false);
   const finishedCount = ref(0);
   let lastCheckAt = 0;
+  const dismissedKey = ref('');
   let pending: Promise<void> | undefined;
 
   async function pollUntilDone() {
@@ -51,5 +52,16 @@ export const useAutoSyncStore = defineStore('auto-sync', () => {
     return pending;
   }
 
-  return { result, checking, finishedCount, ensure };
+  // 手动关闭某次失败提示：同一来源同一次失败不再显示，下一次新失败仍会提示。
+  function dismiss() {
+    if (result.value) dismissedKey.value = `${result.value.providerCode ?? ''}:${result.value.lastSyncAt ?? ''}`;
+  }
+  // 切换启用来源/手动同步/连接断开后调用：清掉旧来源的缓存状态，下次进入页面按当前来源重新判断。
+  function invalidate() {
+    result.value = undefined;
+    dismissedKey.value = '';
+    lastCheckAt = 0;
+  }
+
+  return { result, checking, finishedCount, dismissedKey, ensure, dismiss, invalidate };
 });

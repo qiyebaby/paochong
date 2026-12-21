@@ -38,14 +38,16 @@ public class HuaweiTrainingCampService {
     private final ActivityRouteService routes;
     private final ObjectMapper json;
     private final com.running.studio.activity.service.ActivityHardDelete hardDelete;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     public HuaweiTrainingCampService(DeviceService devices, SystemSettingMapper settings, CredentialCipher cipher,
                                      HuaweiTrainingCampClient client, RunningActivityMapper activities,
                                      ProviderSyncLogMapper logs, ActivityRouteService routes, ObjectMapper json,
-                                     com.running.studio.activity.service.ActivityHardDelete hardDelete) {
+                                     com.running.studio.activity.service.ActivityHardDelete hardDelete,
+                                     org.springframework.jdbc.core.JdbcTemplate jdbc) {
         this.devices = devices; this.settings = settings; this.cipher = cipher; this.client = client;
         this.activities = activities; this.logs = logs; this.routes = routes; this.json = json;
-        this.hardDelete = hardDelete;
+        this.hardDelete = hardDelete; this.jdbc = jdbc;
     }
 
     private void requireHuawei(Long user, Long deviceId) {
@@ -177,21 +179,15 @@ public class HuaweiTrainingCampService {
         logs.insert(log);
         try {
             var cred = load(user, deviceId);
-            long now = System.currentTimeMillis();
-            long start = (scope.isAll() || scope.hasLimit()) ? now - 3L * 365 * 86_400_000L
-                : now - (long) scope.daysOrDefault() * 86_400_000L;
-            var records = new ArrayList<>(client.queryRecords(cred, start, now, scope.hasLimit() ? scope.limit() : 500));
-            records.sort((a, b) -> Long.compare(b.startMs(), a.startMs()));
-            if (scope.hasLimit() && records.size() > scope.limit()) records = new ArrayList<>(records.subList(0, scope.limit()));
+            var records = fetchRecords(cred, scope, System.currentTimeMillis());
+            // 详情采样有限并发拉取（此前逐条串行，条数多时像卡住）；入库仍串行避免并发写冲突
+            var details = fetchDetails(cred, records);
             int created = 0, existing = 0, withGps = 0, detailFailed = 0;
-            for (var record : records) {
-                Map<String, List<HuaweiTrainingCampClient.Point>> detail = Map.of();
-                try { detail = client.queryDetail(cred, record); }
-                catch (HuaweiTrainingCampClient.AuthExpired e) { throw e; }
-                catch (RuntimeException e) { detailFailed++; }
-                boolean gps = detail.getOrDefault("com.huawei.instantaneous.location.sample", List.of()).size() > 1;
-                if (gps) withGps++;
-                int r = upsert(user, deviceId, record, detail);
+            for (int i = 0; i < records.size(); i++) {
+                var detail = details.get(i);
+                if (detail == null) { detailFailed++; detail = Map.of(); }
+                if (detail.getOrDefault("com.huawei.instantaneous.location.sample", List.of()).size() > 1) withGps++;
+                int r = upsert(user, deviceId, records.get(i), detail);
                 if (r > 0) created++; else if (r == 0) existing++;
             }
             String message = "训练营同步完成（" + scope.label() + "）：拉取 " + records.size() + " 条，新增 " + created
@@ -211,6 +207,54 @@ public class HuaweiTrainingCampService {
             failLog(log, e.getMessage());
             throw new ApiException(502, "训练营同步失败：" + e.getMessage());
         } catch (ApiException e) { failLog(log, e.getMessage()); throw e; }
+    }
+    // 训练营列表接口 limit 上限 100（开源连接器实测），此前按天传 500 被服务端
+    // 返回空列表，导致“按条可拉、按天拉 0 条”。按天/全部改为分窗查询（每窗≤31天、
+    // limit=100），再按开始时间客户端过滤去重；按条保持单查。
+    static final int MAX_LIST_LIMIT = 100;
+    List<HuaweiTrainingCampClient.TcRecord> fetchRecords(HuaweiTrainingCampClient.Credentials cred,
+                                                         SyncScope scope, long now) {
+        if (scope.hasLimit()) {
+            var records = new ArrayList<>(client.queryRecords(cred,
+                now - 3L * 365 * 86_400_000L, now, Math.min(scope.limit(), MAX_LIST_LIMIT)));
+            records.sort((a, b) -> Long.compare(b.startMs(), a.startMs()));
+            return records.size() > scope.limit() ? new ArrayList<>(records.subList(0, scope.limit())) : records;
+        }
+        long rangeStart = scope.isAll() ? now - 3L * 365 * 86_400_000L
+            : now - (long) scope.daysOrDefault() * 86_400_000L;
+        var byKey = new LinkedHashMap<String, HuaweiTrainingCampClient.TcRecord>();
+        long windowEnd = now;
+        while (windowEnd > rangeStart) {
+            long windowStart = Math.max(rangeStart, windowEnd - 31L * 86_400_000L);
+            for (var record : client.queryRecords(cred, windowStart, windowEnd, MAX_LIST_LIMIT)) {
+                if (record.startMs() < rangeStart || record.startMs() > now) continue;
+                byKey.putIfAbsent(record.activityId() != null ? record.activityId()
+                    : record.startMs() + "-" + record.activityType(), record);
+            }
+            windowEnd = windowStart;
+        }
+        var records = new ArrayList<>(byKey.values());
+        records.sort((a, b) -> Long.compare(b.startMs(), a.startMs()));
+        return records;
+    }
+    /** 详情采样 5 并发；单条失败返回 null 占位（概要仍入库），登录失效整体抛出。 */
+    List<Map<String, List<HuaweiTrainingCampClient.Point>>> fetchDetails(
+            HuaweiTrainingCampClient.Credentials cred, List<HuaweiTrainingCampClient.TcRecord> records) {
+        if (records.isEmpty()) return List.of();
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(Math.min(5, records.size()));
+        try {
+            var futures = records.stream()
+                .map(record -> pool.submit(() -> client.queryDetail(cred, record))).toList();
+            var out = new ArrayList<Map<String, List<HuaweiTrainingCampClient.Point>>>(records.size());
+            for (var future : futures) {
+                try { out.add(future.get(60, java.util.concurrent.TimeUnit.SECONDS)); }
+                catch (java.util.concurrent.ExecutionException e) {
+                    if (e.getCause() instanceof HuaweiTrainingCampClient.AuthExpired expired) throw expired;
+                    out.add(null);
+                } catch (Exception e) { out.add(null); }
+            }
+            return out;
+        } finally { pool.shutdownNow(); }
     }
     private void failLog(ProviderSyncLog log, String message) {
         log.setStatus("FAILED"); log.setEndedAt(DeviceService.now());
@@ -232,6 +276,7 @@ public class HuaweiTrainingCampService {
         BigDecimal distance = r.distanceM() != null && r.distanceM() > 0 ? BigDecimal.valueOf(r.distanceM()) : null;
         BigDecimal calories = r.calories() != null && r.calories() > 0 ? BigDecimal.valueOf(Math.round(r.calories() * 10) / 10.0) : null;
         Integer cadence = avgCadence(detail, r);
+        var training = deriveTraining(user, r, duration);
         var prior = activities.selectOne(new QueryWrapper<RunningActivity>()
             .eq("user_id", user).eq("provider_code", HuaweiService.PROVIDER).eq("external_activity_id", externalId));
         if (prior == null) {
@@ -246,7 +291,13 @@ public class HuaweiTrainingCampService {
         long activityId;
         int result;
         if (prior != null) {
-            activities.update(null, new UpdateWrapper<RunningActivity>()
+            var update = new UpdateWrapper<RunningActivity>();
+            // 重新同步补训练类型；不覆盖已有显式类型（仅补空缺或此前推导值）
+            if (training != null && (prior.getTrainingCode() == null
+                    || prior.getTrainingCode().startsWith("DERIVED_")))
+                update.set("training_code", training[0]).set("training_kind", "focus")
+                    .set("training_label", training[1]).set("training_label_en", training[2]);
+            activities.update(null, update
                 .eq("id", prior.getId()).eq("user_id", user)
                 .set("device_config_id", deviceId)
                 .set("distance_m", distance).set("duration_s", duration)
@@ -273,6 +324,8 @@ public class HuaweiTrainingCampService {
             if (r.vo2Max() != null) row.setVo2max(BigDecimal.valueOf(r.vo2Max()));
             if (r.trainingLoad() != null) row.setTrainingLoadValue(BigDecimal.valueOf(r.trainingLoad()));
             row.setMovingDurationS(duration);
+            if (training != null) { row.setTrainingCode(training[0]); row.setTrainingKind("focus");
+                row.setTrainingLabel(training[1]); row.setTrainingLabelEn(training[2]); }
             row.setRouteStatus("NOT_FETCHED");
             row.setVersion(0); row.setDeleted(false);
             row.setCreatedAt(DeviceService.now()); row.setUpdatedAt(row.getCreatedAt());
@@ -283,6 +336,31 @@ public class HuaweiTrainingCampService {
         return result;
     }
 
+    /**
+     * 训练营无训练类型/训练重点真实字段（只有有氧训练压力 aerobicTrainingStress 与 VO2max），
+     * 按平均心率强度（相对个人资料最大心率）+ 时长/距离推导训练重点，口径与高驰/佳明一致；
+     * code 以 DERIVED_ 前缀标注来源为推导，无心率不推导（不编造）。
+     */
+    String[] deriveTraining(Long user, HuaweiTrainingCampClient.TcRecord r, Integer duration) {
+        if (r.avgHr() == null || r.avgHr() <= 0) return null;
+        Integer profileMax = null;
+        try { profileMax = jdbc.queryForObject(
+            "SELECT max_heart_rate FROM user_profile WHERE user_id=?", Integer.class, user); }
+        catch (Exception ignored) { }
+        double pct = profileMax != null && profileMax >= 120
+            ? (double) r.avgHr() / profileMax
+            : r.avgHr() / 185.0; // 无个人最大心率时用保守基准，仅作强度分档
+        long minutes = duration == null ? 0 : duration / 60;
+        double km = r.distanceM() == null ? 0 : r.distanceM() / 1000.0;
+        if ((minutes >= 90 || km >= 18) && pct < 0.92)
+            return new String[]{"DERIVED_LONG", "长距离跑", "LSD"};
+        if (pct < 0.70) return new String[]{"DERIVED_RECOVERY", "恢复", "Recovery"};
+        if (pct < 0.78) return new String[]{"DERIVED_EASY", "放松跑", "Easy"};
+        if (pct < 0.85) return new String[]{"DERIVED_BASE", "基础", "Base"};
+        if (pct < 0.90) return new String[]{"DERIVED_TEMPO", "节奏跑", "Tempo"};
+        if (pct < 0.95) return new String[]{"DERIVED_THRESHOLD", "乳酸阈值", "Threshold"};
+        return new String[]{"DERIVED_VO2MAX", "最大摄氧量训练", "VO₂max"};
+    }
     private Integer avgCadence(Map<String, List<HuaweiTrainingCampClient.Point>> detail,
                                HuaweiTrainingCampClient.TcRecord r) {
         var points = detail.getOrDefault("com.huawei.instantaneous.steps.rate", List.of());

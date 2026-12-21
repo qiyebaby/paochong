@@ -62,7 +62,7 @@ public class HuaweiTrainingCampClient {
     private JsonNode post(Credentials cred, Map<String, Object> payload) {
         try {
             var builder = HttpRequest.newBuilder(URI.create(BASE + "/activityRecord:query"))
-                .timeout(Duration.ofSeconds(30))
+                .timeout(Duration.ofSeconds(20))
                 .header("Content-Type", "application/json")
                 .header("Authorization", cred.authorization())
                 .header("x-client-id", cred.clientId());

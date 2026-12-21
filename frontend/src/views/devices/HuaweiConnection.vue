@@ -243,9 +243,9 @@ onMounted(()=>{loadStatus();loadTcStatus();});
       </template>
       <div class="huawei-controls">
         <SyncScopeSelect v-model="syncScopeKey" :disabled="tcSyncing"/>
-        <Button type="primary" :loading="tcSyncing" :disabled="!tcStatus?.hasCredentials||tcStatus?.expired" @click="tcSync">同步运动记录</Button>
+        <Button type="primary" :loading="tcSyncing" :disabled="!tcStatus?.hasCredentials||tcStatus?.expired" @click="tcSync">{{tcSyncing?'同步中…':'同步运动记录'}}</Button>
       </div>
-      <p class="form-note">同步{{scopeLabel}}运动记录，含 GPS 轨迹与心率。手动同步随时可点，自动同步只跑当前启用的来源。</p>
+      <p class="form-note">{{tcSyncing?'正在拉取'+scopeLabel+'运动记录与轨迹详情，请稍候…':'同步'+scopeLabel+'运动记录，含 GPS 轨迹与心率。手动同步随时可点，自动同步只跑当前启用的来源。'}}</p>
     </template>
     <template v-else>
     <Alert type="warning" show-icon class="page-alert"
@@ -274,7 +274,7 @@ onMounted(()=>{loadStatus();loadTcStatus();});
     <div class="huawei-controls">
       <Button type="primary" :loading="connecting" :disabled="!answer.trim()" @click="connect">完成连接</Button>
       <SyncScopeSelect v-model="syncScopeKey" :disabled="syncing"/>
-      <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials" @click="sync">同步运动记录</Button>
+      <Button type="primary" :loading="syncing" :disabled="!status?.hasCredentials" @click="sync">{{syncing?'同步中…':'同步运动记录'}}</Button>
     </div>
     <p class="form-note">同步会拉取{{scopeLabel}}运动记录并去重入库（默认最近 90 天，可在上方下拉选择范围）。先同步距离、时长、心率、步频、卡路里等概要数据，轨迹与详情采样暂未接入。</p>
     </template>
@@ -288,5 +288,6 @@ onMounted(()=>{loadStatus();loadTcStatus();});
 .access-label{font-weight:600;margin:10px 0 0}
 .lan-toggle{margin:8px 0 0}
 .manual-toggle{display:inline-block;margin:4px 0 10px;cursor:pointer;font-size:13px}
+.huawei-panel :deep(.ant-btn-loading){opacity:1}.huawei-panel :deep(.ant-btn-loading-icon){display:inline-flex;margin-right:6px}.huawei-panel :deep(.ant-btn-loading-icon svg){width:14px;height:14px;fill:currentColor;stroke:none;animation:hw-spin 1s linear infinite}@keyframes hw-spin{to{transform:rotate(360deg)}}
 .auth-qr{display:flex;flex-direction:column;align-items:flex-start;gap:10px;margin:14px 0}
 </style>
