@@ -1,0 +1,208 @@
+package com.running.studio.race;
+
+import com.running.studio.common.ApiException;
+import java.sql.Date;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.*;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/** 马拉松赛事日历：赛事库只认官方源，查不到标待官方确认；报名状态按日期自动推导。 */
+@Service
+public class RaceService {
+    private final JdbcTemplate jdbc;
+    public RaceService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+
+    public record Race(long id, String name, String shortName, String edition, LocalDate raceDate,
+        String startTime, String province, String city, String district, String countryRegion,
+        String startPoint, String finishPoint, String events, Integer scale,
+        String levelWa, String levelCaa, String status, LocalDate registrationStart,
+        LocalDate registrationEnd, LocalDate lotteryDate, LocalDate paymentDeadline,
+        String entryFee, String officialWebsite, String registrationUrl, String routeMapUrl,
+        String statusNote, String sourceUrl, String sourceVerifiedAt, String favoriteKind) {}
+    public record Announcement(long id, long raceId, String category, String title, String url,
+        String sourceName, LocalDate publishedAt, boolean official) {}
+    public record Board(List<Race> races, List<String> provinces, long monthCount, long upcomingCount,
+        long yearCount, long finishedCount, String updatedAt) {}
+    public record Detail(Race race, List<Announcement> announcements) {}
+    public record Reminder(long raceId, String raceName, String kind, String type, LocalDate dueDate, long daysLeft) {}
+    public record MyRaces(List<Race> favorites, List<Reminder> reminders) {}
+    public record RaceInput(String name, String shortName, String edition, LocalDate raceDate, String startTime,
+        String province, String city, String district, String countryRegion, String startPoint, String finishPoint,
+        String events, Integer scale, String levelWa, String levelCaa, String statusOverride,
+        LocalDate registrationStart, LocalDate registrationEnd, LocalDate lotteryDate, LocalDate paymentDeadline,
+        String entryFee, String officialWebsite, String registrationUrl, String routeMapUrl, String statusNote,
+        String sourceUrl) {}
+    public record AnnouncementInput(String category, String title, String url, String sourceName,
+        LocalDate publishedAt, Boolean official) {}
+
+    static LocalDate today() { return LocalDate.now(ZoneId.of("Asia/Shanghai")); }
+
+    static String deriveStatus(String override, LocalDate raceDate, LocalDate regStart, LocalDate regEnd, LocalDate today) {
+        if (override != null && Set.of("延期", "取消", "抽签中", "待缴费").contains(override)) return override;
+        if (raceDate != null && raceDate.isBefore(today)) return "已完赛";
+        if (regEnd != null && regEnd.isBefore(today)) return "已截止";
+        if (regStart != null && regStart.isAfter(today)) return "未开始";
+        if (regStart != null && regEnd != null) return "报名中";
+        if (regStart != null) return "报名中";
+        return "待官方确认";
+    }
+
+    private Race map(Map<String, Object> r) {
+        LocalDate raceDate = date(r.get("race_date")), rs = date(r.get("registration_start")), re = date(r.get("registration_end"));
+        return new Race(num(r.get("id")), str(r.get("name")), str(r.get("short_name")), str(r.get("edition")),
+            raceDate, str(r.get("start_time")), str(r.get("province")), str(r.get("city")), str(r.get("district")),
+            str(r.get("country_region")), str(r.get("start_point")), str(r.get("finish_point")), str(r.get("events")),
+            r.get("scale") == null ? null : ((Number) r.get("scale")).intValue(), str(r.get("level_wa")), str(r.get("level_caa")),
+            deriveStatus(str(r.get("status_override")), raceDate, rs, re, today()), rs, re,
+            date(r.get("lottery_date")), date(r.get("payment_deadline")), str(r.get("entry_fee")),
+            str(r.get("official_website")), str(r.get("registration_url")), str(r.get("route_map_url")),
+            str(r.get("status_note")), str(r.get("source_url")),
+            r.get("source_verified_at") == null ? null : r.get("source_verified_at").toString(),
+            str(r.get("favorite_kind")));
+    }
+    private static LocalDate date(Object v) { return v == null ? null : ((Date) v).toLocalDate(); }
+    private static String str(Object v) { return v == null ? null : v.toString(); }
+    private static long num(Object v) { return ((Number) v).longValue(); }
+
+    private static final String SELECT =
+        "SELECT r.*, f.kind AS favorite_kind FROM race_event r LEFT JOIN user_race_favorite f ON f.race_id=r.id AND f.user_id=? ";
+
+    public Board board(long userId, String month, String province, String level, String status, String keyword) {
+        var rows = jdbc.queryForList(SELECT + "ORDER BY r.race_date IS NULL, r.race_date ASC, r.id ASC", userId);
+        List<Race> all = rows.stream().map(this::map).toList();
+        LocalDate t = today();
+        List<Race> filtered = all.stream()
+            .filter(r -> month == null || month.isBlank() || (r.raceDate() != null && r.raceDate().toString().startsWith(month)))
+            .filter(r -> province == null || province.isBlank() || province.equals(r.province()))
+            .filter(r -> level == null || level.isBlank() || level.equals(r.levelCaa()) || level.equals(r.levelWa()))
+            .filter(r -> status == null || status.isBlank() || status.equals(r.status()))
+            .filter(r -> keyword == null || keyword.isBlank()
+                || (r.name() != null && r.name().contains(keyword)) || (r.city() != null && r.city().contains(keyword)))
+            .toList();
+        List<String> provinces = all.stream().map(Race::province).filter(Objects::nonNull).distinct().sorted().toList();
+        long monthCount = all.stream().filter(r -> r.raceDate() != null && r.raceDate().getYear() == t.getYear()
+            && r.raceDate().getMonth() == t.getMonth()).count();
+        long upcoming = all.stream().filter(r -> r.raceDate() != null && !r.raceDate().isBefore(t)
+            && !r.raceDate().isAfter(t.plusDays(30))).count();
+        long year = all.stream().filter(r -> r.raceDate() != null && r.raceDate().getYear() == t.getYear()).count();
+        long finished = all.stream().filter(r -> "已完赛".equals(r.status())).count();
+        String updated = jdbc.queryForObject("SELECT CAST(MAX(source_verified_at) AS VARCHAR) FROM race_event", String.class);
+        return new Board(filtered, provinces, monthCount, upcoming, year, finished, updated);
+    }
+
+    public Detail detail(long userId, long id) {
+        var rows = jdbc.queryForList(SELECT + "WHERE r.id=?", userId, id);
+        if (rows.isEmpty()) throw new ApiException(404, "赛事不存在");
+        var anns = jdbc.queryForList("SELECT * FROM race_announcement WHERE race_id=? ORDER BY category, published_at DESC, id DESC", id)
+            .stream().map(r -> new Announcement(num(r.get("id")), num(r.get("race_id")), str(r.get("category")),
+                str(r.get("title")), str(r.get("url")), str(r.get("source_name")), date(r.get("published_at")),
+                Boolean.TRUE.equals(r.get("is_official")))).toList();
+        return new Detail(map(rows.get(0)), anns);
+    }
+
+    @Transactional
+    public void favorite(long userId, long raceId, String kind) {
+        if (!Set.of("WANT", "REGISTERED").contains(kind)) throw new ApiException(400, "收藏类型不合法");
+        Integer exists = jdbc.queryForObject("SELECT COUNT(*) FROM race_event WHERE id=?", Integer.class, raceId);
+        if (exists == null || exists == 0) throw new ApiException(404, "赛事不存在");
+        jdbc.update("MERGE INTO user_race_favorite(user_id,race_id,kind,created_at) KEY(user_id,race_id) VALUES(?,?,?,CURRENT_TIMESTAMP)",
+            userId, raceId, kind);
+    }
+
+    public void unfavorite(long userId, long raceId) {
+        jdbc.update("DELETE FROM user_race_favorite WHERE user_id=? AND race_id=?", userId, raceId);
+    }
+
+    public MyRaces my(long userId) {
+        var rows = jdbc.queryForList(SELECT + "WHERE f.user_id=? ORDER BY r.race_date IS NULL, r.race_date ASC", userId, userId);
+        List<Race> favorites = rows.stream().map(this::map).toList();
+        LocalDate t = today();
+        List<Reminder> reminders = new ArrayList<>();
+        for (Race r : favorites) {
+            if (r.registrationEnd() != null && !r.registrationEnd().isBefore(t) && !r.registrationEnd().isAfter(t.plusDays(14))
+                    && "WANT".equals(r.favoriteKind()))
+                reminders.add(new Reminder(r.id(), r.name(), r.favoriteKind(), "报名截止", r.registrationEnd(),
+                    java.time.temporal.ChronoUnit.DAYS.between(t, r.registrationEnd())));
+            if (r.raceDate() != null && !r.raceDate().isBefore(t) && !r.raceDate().isAfter(t.plusDays(14)))
+                reminders.add(new Reminder(r.id(), r.name(), r.favoriteKind(), "比赛日", r.raceDate(),
+                    java.time.temporal.ChronoUnit.DAYS.between(t, r.raceDate())));
+            if (r.paymentDeadline() != null && !r.paymentDeadline().isBefore(t) && !r.paymentDeadline().isAfter(t.plusDays(14)))
+                reminders.add(new Reminder(r.id(), r.name(), r.favoriteKind(), "缴费截止", r.paymentDeadline(),
+                    java.time.temporal.ChronoUnit.DAYS.between(t, r.paymentDeadline())));
+        }
+        reminders.sort(Comparator.comparing(Reminder::dueDate));
+        return new MyRaces(favorites, reminders);
+    }
+
+    // ---- 管理端 ----
+    public List<Race> adminList(String keyword) {
+        return jdbc.queryForList("SELECT r.*, NULL AS favorite_kind FROM race_event r ORDER BY r.race_date IS NULL, r.race_date ASC")
+            .stream().map(this::map)
+            .filter(r -> keyword == null || keyword.isBlank() || (r.name() != null && r.name().contains(keyword))
+                || (r.city() != null && r.city().contains(keyword))).toList();
+    }
+
+    @Transactional
+    public long adminCreate(RaceInput in) {
+        validate(in);
+        jdbc.update("INSERT INTO race_event(name,short_name,edition,race_date,start_time,province,city,district,country_region,"
+            + "start_point,finish_point,events,scale,level_wa,level_caa,status_override,registration_start,registration_end,"
+            + "lottery_date,payment_deadline,entry_fee,official_website,registration_url,route_map_url,status_note,source_url,"
+            + "source_verified_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)",
+            in.name(), in.shortName(), in.edition(), sqlDate(in.raceDate()), in.startTime(), in.province(), in.city(),
+            in.district(), in.countryRegion() == null ? "中国大陆" : in.countryRegion(), in.startPoint(), in.finishPoint(),
+            in.events(), in.scale(), in.levelWa(), in.levelCaa(), in.statusOverride(), sqlDate(in.registrationStart()),
+            sqlDate(in.registrationEnd()), sqlDate(in.lotteryDate()), sqlDate(in.paymentDeadline()), in.entryFee(),
+            in.officialWebsite(), in.registrationUrl(), in.routeMapUrl(), in.statusNote(), in.sourceUrl());
+        return jdbc.queryForObject("SELECT MAX(id) FROM race_event", Long.class);
+    }
+
+    @Transactional
+    public void adminUpdate(long id, RaceInput in) {
+        validate(in);
+        int n = jdbc.update("UPDATE race_event SET name=?,short_name=?,edition=?,race_date=?,start_time=?,province=?,city=?,"
+            + "district=?,country_region=?,start_point=?,finish_point=?,events=?,scale=?,level_wa=?,level_caa=?,status_override=?,"
+            + "registration_start=?,registration_end=?,lottery_date=?,payment_deadline=?,entry_fee=?,official_website=?,"
+            + "registration_url=?,route_map_url=?,status_note=?,source_url=?,source_verified_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+            in.name(), in.shortName(), in.edition(), sqlDate(in.raceDate()), in.startTime(), in.province(), in.city(),
+            in.district(), in.countryRegion() == null ? "中国大陆" : in.countryRegion(), in.startPoint(), in.finishPoint(),
+            in.events(), in.scale(), in.levelWa(), in.levelCaa(), in.statusOverride(), sqlDate(in.registrationStart()),
+            sqlDate(in.registrationEnd()), sqlDate(in.lotteryDate()), sqlDate(in.paymentDeadline()), in.entryFee(),
+            in.officialWebsite(), in.registrationUrl(), in.routeMapUrl(), in.statusNote(), in.sourceUrl(), id);
+        if (n == 0) throw new ApiException(404, "赛事不存在");
+    }
+
+    @Transactional
+    public void adminDelete(long id) {
+        jdbc.update("DELETE FROM race_announcement WHERE race_id=?", id);
+        jdbc.update("DELETE FROM user_race_favorite WHERE race_id=?", id);
+        if (jdbc.update("DELETE FROM race_event WHERE id=?", id) == 0) throw new ApiException(404, "赛事不存在");
+    }
+
+    public long adminAddAnnouncement(long raceId, AnnouncementInput in) {
+        if (in.category() == null || in.title() == null || in.title().isBlank())
+            throw new ApiException(400, "公告类别和标题必填");
+        checkUrl(in.url());
+        jdbc.update("INSERT INTO race_announcement(race_id,category,title,url,source_name,published_at,is_official) VALUES(?,?,?,?,?,?,?)",
+            raceId, in.category(), in.title(), in.url(), in.sourceName(), sqlDate(in.publishedAt()),
+            in.official() == null || in.official());
+        return jdbc.queryForObject("SELECT MAX(id) FROM race_announcement", Long.class);
+    }
+
+    public void adminDeleteAnnouncement(long id) {
+        jdbc.update("DELETE FROM race_announcement WHERE id=?", id);
+    }
+
+    private void validate(RaceInput in) {
+        if (in == null || in.name() == null || in.name().isBlank()) throw new ApiException(400, "赛事名称必填");
+        checkUrl(in.officialWebsite()); checkUrl(in.registrationUrl()); checkUrl(in.routeMapUrl()); checkUrl(in.sourceUrl());
+    }
+    private void checkUrl(String url) {
+        if (url != null && !url.isBlank() && !url.startsWith("https://") && !url.startsWith("http://"))
+            throw new ApiException(400, "链接须为 http/https 官方地址");
+    }
+    private static Date sqlDate(LocalDate d) { return d == null ? null : Date.valueOf(d); }
+}
