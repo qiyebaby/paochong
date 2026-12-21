@@ -11,7 +11,11 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/admin/races")
 public class AdminRaceController {
     private final RaceService races;
-    public AdminRaceController(RaceService races) { this.races = races; }
+    private final RaceSyncService sync;
+    public AdminRaceController(RaceService races, RaceSyncService sync) {
+        this.races = races;
+        this.sync = sync;
+    }
 
     private void require(Authentication auth) {
         boolean ok = auth.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("race:admin"));
@@ -51,6 +55,20 @@ public class AdminRaceController {
             @RequestBody RaceService.AnnouncementInput in) {
         require(auth);
         return ApiResponse.success(races.adminAddAnnouncement(id, in));
+    }
+
+    /** 手动同步：核查已配置官方链接可达性与报名状态推导并记录日志；赛事内容仍走人工/AI 检索录入。 */
+    @PostMapping("/sync")
+    public ApiResponse<RaceSyncService.SyncLog> sync(Authentication auth) {
+        require(auth);
+        return ApiResponse.success(sync.sync("MANUAL"));
+    }
+
+    @GetMapping("/sync-logs")
+    public ApiResponse<List<RaceSyncService.SyncLog>> syncLogs(Authentication auth,
+            @RequestParam(defaultValue = "20") int limit) {
+        require(auth);
+        return ApiResponse.success(sync.recentLogs(limit));
     }
 
     @DeleteMapping("/announcements/{id}")

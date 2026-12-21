@@ -7,7 +7,7 @@ export interface Race {
   levelWa?: string; levelCaa?: string; status: string;
   registrationStart?: string; registrationEnd?: string; lotteryDate?: string; paymentDeadline?: string;
   entryFee?: string; officialWebsite?: string; registrationUrl?: string; routeMapUrl?: string;
-  statusNote?: string; sourceUrl?: string; sourceVerifiedAt?: string; favoriteKind?: string;
+  statusNote?: string; sourceUrl?: string; sourceVerifiedAt?: string; favorite: boolean;
 }
 export interface RaceAnnouncement {
   id: number; raceId: number; category: string; title: string; url?: string;
@@ -17,7 +17,11 @@ export interface RaceBoard {
   races: Race[]; provinces: string[]; monthCount: number; upcomingCount: number;
   yearCount: number; finishedCount: number; updatedAt?: string;
 }
-export interface RaceReminder { raceId: number; raceName: string; kind: string; type: string; dueDate: string; daysLeft: number }
+export interface RaceReminder { raceId: number; raceName: string; type: string; dueDate: string; daysLeft: number }
+export interface RaceSyncLog {
+  id: number; triggeredAt: string; triggerType: 'MANUAL' | 'WEEKLY';
+  checkedCount: number; reachableCount: number; statusChanges: number; message?: string;
+}
 export interface MyRaces { favorites: Race[]; reminders: RaceReminder[] }
 
 export const raceApi = {
@@ -27,7 +31,7 @@ export const raceApi = {
   },
   detail: (id: string) => get<{ race: Race; announcements: RaceAnnouncement[] }>('/races/' + id),
   my: () => get<MyRaces>('/races/my'),
-  favorite: (id: number, kind: string) => send<void>('POST', `/races/${id}/favorite`, { kind }),
+  favorite: (id: number) => send<void>('POST', `/races/${id}/favorite`),
   unfavorite: (id: number) => send<void>('DELETE', `/races/${id}/favorite`),
   adminList: (keyword = '') => get<Race[]>('/admin/races' + (keyword ? '?keyword=' + encodeURIComponent(keyword) : '')),
   adminCreate: (data: Partial<Race> & Record<string, unknown>) => send<number>('POST', '/admin/races', data),
@@ -35,6 +39,8 @@ export const raceApi = {
   adminDelete: (id: number) => send<void>('DELETE', `/admin/races/${id}`),
   adminAddAnnouncement: (id: number, data: Record<string, unknown>) => send<number>('POST', `/admin/races/${id}/announcements`, data),
   adminDeleteAnnouncement: (id: number) => send<void>('DELETE', `/admin/races/announcements/${id}`),
+  adminSync: () => send<RaceSyncLog>('POST', '/admin/races/sync'),
+  adminSyncLogs: (limit = 20) => get<RaceSyncLog[]>('/admin/races/sync-logs?limit=' + limit),
 };
 
 export const statusColor: Record<string, string> = {
