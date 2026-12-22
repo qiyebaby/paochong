@@ -34,6 +34,7 @@ public class SecurityConfiguration {
             .requestMatchers(HttpMethod.GET, "/api/system/info").authenticated()
             .requestMatchers(HttpMethod.GET, "/api/auth/status", "/api/auth/csrf").permitAll()
             .requestMatchers(HttpMethod.POST, "/api/auth/setup", "/api/auth/login", "/api/auth/register").permitAll()
+            .requestMatchers(HttpMethod.GET, "/api/generated-images/**").authenticated()
             .requestMatchers("/api/admin/**").hasRole("ADMIN")
             .requestMatchers("/api/profile", "/api/profile/**").authenticated()
             .requestMatchers("/api/maps/**","/_AMapService/**").access((authz,context)->new org.springframework.security.authorization.AuthorizationDecision(authz.get().getAuthorities().stream().anyMatch(a->java.util.Set.of("running:access","settings:read").contains(a.getAuthority()))))

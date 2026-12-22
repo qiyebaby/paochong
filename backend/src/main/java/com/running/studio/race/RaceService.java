@@ -205,10 +205,30 @@ public class RaceService {
         if (in == null || in.name() == null || in.name().isBlank()) throw new ApiException(400, "赛事名称必填");
         checkUrl(in.officialWebsite()); checkUrl(in.registrationUrl()); checkUrl(in.routeMapUrl()); checkUrl(in.sourceUrl());
     }
+    public record ImageAssignment(long raceId, String imageUrl) {}
+    public record AssignResult(int assigned, int skipped) {}
+
+    /** AI 生成图入库：只填当前无图的赛事，已有图的一律跳过不覆盖（失败/跳过则继续显示默认图）。 */
+    @Transactional
+    public AssignResult assignGeneratedImages(List<ImageAssignment> items) {
+        if (items == null || items.isEmpty()) throw new ApiException(400, "没有要入库的赛事图片");
+        int assigned = 0, skipped = 0;
+        for (ImageAssignment item : items) {
+            String image = cleanImage(item.imageUrl());
+            if (image == null || !image.startsWith("/api/generated-images/"))
+                throw new ApiException(400, "只能入库本系统生成的图片");
+            int changed = jdbc.update("UPDATE race_event SET image_url=?,updated_at=CURRENT_TIMESTAMP "
+                + "WHERE id=? AND (image_url IS NULL OR image_url='')", image, item.raceId());
+            if (changed == 1) assigned++; else skipped++;
+        }
+        return new AssignResult(assigned, skipped);
+    }
+
     private String cleanImage(String image) {
         if (image == null || image.isBlank()) return null;
         if (image.length() > 600_000) throw new ApiException(400, "赛事图片过大，请压缩后重试");
-        if (!image.startsWith("data:image/") && !image.startsWith("https://") && !image.startsWith("http://"))
+        if (!image.startsWith("data:image/") && !image.startsWith("https://") && !image.startsWith("http://")
+                && !image.matches("/api/generated-images/[0-9a-fA-F-]{36}\\.jpg"))
             throw new ApiException(400, "赛事图片只支持图片上传或 http/https 链接");
         return image;
     }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed,onActivated,onMounted,reactive,ref} from 'vue';
-import {Alert,Button,Input,InputNumber,Select,Spin,Switch} from 'ant-design-vue';
+import {Alert,Button,Input,InputNumber,message as toast,Select,Spin,Switch} from 'ant-design-vue';
+import {imageGenApi,type ImageGenSettings} from '../../api/imagegen';
 import {settingsApi,type MapSettings,type MapVerification,type MapDisplay,type MapDisplayMode,type RouteDownloads} from '../../api/settings';
 import {mapDisplayOptions} from '../activities/map/display';
 import {errorMessage} from '../../api/client';
@@ -15,7 +16,7 @@ const displayDirty=computed(()=>selectedMode.value!==displaySaved.value?.mode||s
 const detailSaved=ref<MapDisplay>();const selectedDetailMode=ref<MapDisplayMode>('STANDARD');const detailDirty=computed(()=>selectedDetailMode.value!==detailSaved.value?.mode);const detailModeDescription=computed(()=>mapDisplayOptions.find(item=>item.value===selectedDetailMode.value)?.description??'');
 const modeDescription=computed(()=>mapDisplayOptions.find(item=>item.value===selectedMode.value)?.description??'');
 const downloadsSaved=ref<RouteDownloads>();const downloadsLoading=ref(false);const downloadsSaving=ref(false);const downloadsError=ref('');const downloadsMessage=ref('');
-const activeTab=ref<'basic'|'map'|'sync'|'security'>('map');const guideOpen=ref(false);const syncGuideOpen=ref(false);
+const activeTab=ref<'basic'|'map'|'sync'|'ai'|'security'>('map');const guideOpen=ref(false);const syncGuideOpen=ref(false);
 const downloadsForm=reactive({autoEnabled:true,dailyLimit:20 as number|undefined});const downloadsDirty=computed(()=>downloadsForm.autoEnabled!==downloadsSaved.value?.autoEnabled||downloadsForm.dailyLimit!==downloadsSaved.value?.dailyLimit);
 function accept(value:MapSettings){saved.value=value;form.enabled=value.enabled;form.apiKey='';form.securityCode='';}
 async function load(){if(loading.value)return;loading.value=true;error.value='';try{accept(await settingsApi.maps());}catch(cause){error.value=errorMessage(cause);}finally{loading.value=false;}}
@@ -32,7 +33,17 @@ async function saveDownloads(){if(!downloadsSaved.value||downloadsSaving.value)r
 const publicOrigin=ref('');const publicOriginSaved=ref('');const publicOriginMsg=ref('');const publicOriginSaving=ref(false);
 async function loadPublicOrigin(){try{const v=await settingsApi.publicOrigin();publicOrigin.value=v.publicOrigin;publicOriginSaved.value=v.publicOrigin;}catch{/* 旧后端无此接口 */}}
 async function savePublicOrigin(){if(publicOriginSaving.value)return;publicOriginSaving.value=true;publicOriginMsg.value='';try{const v=await settingsApi.savePublicOrigin(publicOrigin.value.trim());publicOrigin.value=v.publicOrigin;publicOriginSaved.value=v.publicOrigin;publicOriginMsg.value=v.publicOrigin?'已保存，华为书签将回传到 '+v.publicOrigin:'已清空，华为书签回传地址自动识别';}catch(cause){publicOriginMsg.value=errorMessage(cause);}finally{publicOriginSaving.value=false;}}
-onMounted(()=>{void load();void loadDisplay();void loadDownloads();void loadPublicOrigin();});onActivated(()=>{if(saved.value&&!dirty.value)void load();if(displaySaved.value&&!displayDirty.value)void loadDisplay();if(downloadsSaved.value&&!downloadsDirty.value)void loadDownloads();});
+
+// ---- AI 生图（通用配置，赛事配图等功能共用） ----
+const aiSaved=ref<ImageGenSettings>();const aiLoading=ref(false);const aiSaving=ref(false);
+const aiForm=reactive({baseUrl:'https://image.mlgb7.com',apiKey:'',model:'image-2.6',size:'1536x1024',quality:'auto' as ImageGenSettings['quality']});
+const aiQualityOptions=[{value:'auto',label:'auto（自动，推荐）'},{value:'low',label:'low（快）'},{value:'medium',label:'medium'},{value:'high',label:'high（精细，较慢）'}];
+const aiDirty=computed(()=>!!aiSaved.value&&(aiForm.baseUrl!==aiSaved.value.baseUrl||!!aiForm.apiKey||aiForm.model!==aiSaved.value.model||aiForm.size!==aiSaved.value.size||aiForm.quality!==aiSaved.value.quality));
+function acceptAi(value:ImageGenSettings){aiSaved.value=value;aiForm.baseUrl=value.baseUrl;aiForm.apiKey='';aiForm.model=value.model;aiForm.size=value.size;aiForm.quality=value.quality;}
+async function loadAi(){if(aiLoading.value)return;aiLoading.value=true;try{acceptAi(await imageGenApi.settings());}catch(cause){toast.error(errorMessage(cause));}finally{aiLoading.value=false;}}
+async function saveAi(){if(!aiSaved.value||aiSaving.value)return;aiSaving.value=true;try{acceptAi(await imageGenApi.saveSettings({baseUrl:aiForm.baseUrl.trim(),apiKey:aiForm.apiKey.trim(),model:aiForm.model.trim(),size:aiForm.size.trim(),quality:aiForm.quality,revision:aiSaved.value.revision}));toast.success('AI 生图配置已保存');}catch(cause){toast.error(errorMessage(cause));}finally{aiSaving.value=false;}}
+async function clearAiKey(){if(!aiSaved.value||aiSaving.value)return;aiSaving.value=true;try{acceptAi(await imageGenApi.saveSettings({baseUrl:aiForm.baseUrl.trim(),apiKey:'',clearKey:true,model:aiForm.model.trim(),size:aiForm.size.trim(),quality:aiForm.quality,revision:aiSaved.value.revision}));toast.success('AI 生图 Key 已清除');}catch(cause){toast.error(errorMessage(cause));}finally{aiSaving.value=false;}}
+onMounted(()=>{void loadAi();void load();void loadDisplay();void loadDownloads();void loadPublicOrigin();});onActivated(()=>{if(aiSaved.value&&!aiDirty.value)void loadAi();if(saved.value&&!dirty.value)void load();if(displaySaved.value&&!displayDirty.value)void loadDisplay();if(downloadsSaved.value&&!downloadsDirty.value)void loadDownloads();});
 </script>
 
 <template>
@@ -43,6 +54,7 @@ onMounted(()=>{void load();void loadDisplay();void loadDownloads();void loadPubl
     <button class="settings-tab" :class="{on:activeTab==='basic'}" @click="activeTab='basic'"><span class="tab-title">基础配置</span><small>公开访问地址等</small></button>
     <button class="settings-tab" :class="{on:activeTab==='map'}" @click="activeTab='map'"><span class="tab-title">地图配置</span><small>高德授权与底图显示</small></button>
     <button class="settings-tab" :class="{on:activeTab==='sync'}" @click="activeTab='sync'"><span class="tab-title">轨迹与同步</span><small>自动获取额度与频率</small></button>
+    <button class="settings-tab" :class="{on:activeTab==='ai'}" @click="activeTab='ai'"><span class="tab-title">AI 生图</span><small>通用生图接口与模型</small></button>
     <button class="settings-tab" :class="{on:activeTab==='security'}" @click="activeTab='security'"><span class="tab-title">安全与凭证<em>规划中</em></span><small>密钥状态与会话策略</small></button>
    </aside>
    <div class="settings-content">
@@ -57,6 +69,18 @@ onMounted(()=>{void load();void loadDisplay();void loadDownloads();void loadPubl
       <div class="settings-savebar"><small>{{publicOrigin!==publicOriginSaved?'有未保存的修改':'所有修改已保存'}}</small><div><Button v-if="canWrite" type="primary" html-type="submit" :loading="publicOriginSaving" :disabled="publicOrigin===publicOriginSaved">保存配置</Button></div></div>
      </form>
     </section>
+
+    <section v-if="activeTab==='ai'" class="panel settings-card"><Spin :spinning="aiLoading">
+     <div class="settings-card-heading"><div><h2>AI 生图</h2><p>通用生图服务（OpenAI 兼容接口），赛事配图等功能共用。Key 加密保存、不回显。{{aiSaved?.updatedAt?'最后更新 '+new Date(aiSaved.updatedAt).toLocaleString('zh-CN'):''}}</p></div><span class="tag" :class="aiSaved?.configured?'success':'neutral'">{{aiSaved?.configured?'Key 已配置':'Key 未配置'}}</span></div>
+     <form @submit.prevent="saveAi">
+      <div class="settings-row"><div><strong>接口 URL</strong><p>服务商地址，填域名即可（不要带 /v1）</p></div><Input class="settings-input" v-model:value="aiForm.baseUrl" :disabled="!canWrite||aiSaving" placeholder="https://image.mlgb7.com"/></div>
+      <div class="settings-row"><div><strong>Key</strong><p>{{aiSaved?.configured?'已配置，留空保留；填写新 Key 则替换':'填写服务商提供的 Key 后才能生图'}}</p></div><Input.Password class="settings-input" v-model:value="aiForm.apiKey" :disabled="!canWrite||aiSaving" autocomplete="new-password" :placeholder="aiSaved?.configured?'已配置，留空保留':'填写生图 Key'"/></div>
+      <div class="settings-row"><div><strong>模型</strong><p>服务商模型名</p></div><Input class="settings-input" v-model:value="aiForm.model" :disabled="!canWrite||aiSaving" placeholder="image-2.6"/></div>
+      <div class="settings-row"><div><strong>尺寸</strong><p>宽x高，赛事横图推荐 1536x1024</p></div><Input class="settings-input" v-model:value="aiForm.size" :disabled="!canWrite||aiSaving" placeholder="1536x1024"/></div>
+      <div class="settings-row"><div><strong>质量</strong><p>auto 不传质量参数，由服务商决定</p></div><Select class="settings-input" v-model:value="aiForm.quality" aria-label="AI 生图质量" :options="aiQualityOptions" :disabled="!canWrite||aiSaving"/></div>
+      <div class="settings-savebar"><small>{{aiDirty?'有未保存的修改':'所有修改已保存'}}</small><div><Button :disabled="aiLoading||aiSaving" @click="loadAi">重新加载</Button><Button v-if="canWrite&&aiSaved?.configured" danger :loading="aiSaving" @click="clearAiKey">清除 Key</Button><Button v-if="canWrite" type="primary" html-type="submit" :loading="aiSaving" :disabled="!aiSaved||aiLoading||!aiDirty">保存配置</Button></div></div>
+     </form>
+    </Spin></section>
     <template v-if="activeTab==='map'">
     <Alert v-if="error" type="error" show-icon :message="error" class="page-alert"/><Alert v-if="message" type="success" show-icon :message="message" closable class="page-alert" @close="message=''"/>
     <section class="panel settings-card"><Spin :spinning="loading">
