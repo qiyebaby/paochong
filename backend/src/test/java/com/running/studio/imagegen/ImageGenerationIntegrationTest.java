@@ -106,6 +106,10 @@ class ImageGenerationIntegrationTest {
                         : reply(200, "{\"data\":[{\"b64_json\":\""
                             + Base64.getEncoder().encodeToString(pngBytes) + "\"}]}");
                     case "error" -> reply(429, "{\"error\":{\"message\":\"余额不足，请充值\"}}");
+                    case "failprompt" -> body != null && body.contains("FAILGROUP")
+                        ? reply(429, "{\"error\":{\"message\":\"余额不足，请充值\"}}")
+                        : reply(200, "{\"data\":[{\"b64_json\":\""
+                            + Base64.getEncoder().encodeToString(pngBytes) + "\"}]}");
                     default -> reply(500, "{}");
                 };
             } catch (Exception e) {
@@ -210,7 +214,7 @@ class ImageGenerationIntegrationTest {
             ids[i] = races.adminCreate(new RaceService.RaceInput("生图测试马拉松" + i, null, null,
                 date.plusDays(i), "07:30", "江苏省", "城市" + i, null, null, null, null,
                 "全程马拉松", 10000, null, "A", null, null, null, null, null, null, null, null, null, null, null,
-                i == 3 ? "https://example.com/existing.jpg" : null));
+                i == 3 ? "https://example.com/existing.jpg" : null, null));
         var job = jobs.submitQuad("四宫格四城市地标", List.of(ids[0], ids[1], ids[2], ids[3]));
         var done = awaitJob(job.id());
         assertEquals("SUCCEEDED", done.status(), done.message());
@@ -237,6 +241,35 @@ class ImageGenerationIntegrationTest {
             jdbc.queryForObject("SELECT image_url FROM race_event WHERE id=?", String.class, ids[3]));
         assertEquals(done.imageUrls().get(0),
             jdbc.queryForObject("SELECT image_url FROM race_event WHERE id=?", String.class, ids[0]));
+    }
+
+    @Test void quadBatchQueueContinuesAfterGroupFailureAndRetries() throws Exception {
+        configure();
+        mode.set("failprompt");
+        LocalDate date = LocalDate.now().plusDays(90);
+        java.util.List<Long> ids = new java.util.ArrayList<>();
+        for (int i = 0; i < 9; i++)
+            ids.add(races.adminCreate(new RaceService.RaceInput("生图测试批量" + i, null, null,
+                date.plusDays(i), "07:30", "江苏省", "城市" + i, null, null, null, null,
+                "全程马拉松", 10000, null, "A", null, null, null, null, null, null, null, null, null, null, null,
+                null, null)));
+        var job = jobs.submitQuadBatch(List.of(
+            new ImageGenerationJobService.GroupInput("第一组风景", ids.subList(0, 4)),
+            new ImageGenerationJobService.GroupInput("FAILGROUP 第二组", ids.subList(4, 8)),
+            new ImageGenerationJobService.GroupInput("第三组风景", ids.subList(8, 9))));
+        var done = awaitJob(job.id());
+        assertEquals("SUCCEEDED", done.status(), done.message());
+        assertEquals(3, done.totalGroups());
+        assertEquals(3, done.completedGroups());
+        assertEquals("SUCCEEDED", done.groups().get(0).status());
+        assertEquals("FAILED", done.groups().get(1).status(), "单组失败不中断后续");
+        assertEquals("SUCCEEDED", done.groups().get(2).status());
+        assertEquals(5, done.imageUrls().size(), "4+0+1 张裁剪图");
+        // 失败组单独重试
+        mode.set("b64");
+        var retry = awaitJob(jobs.submitQuad("第二组重试风景", ids.subList(4, 8)).id());
+        assertEquals("SUCCEEDED", retry.status(), retry.message());
+        assertEquals(4, retry.imageUrls().size());
     }
 
     private ImageGenerationJobService.Job awaitJob(String id) throws Exception {
