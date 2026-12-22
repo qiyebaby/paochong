@@ -36,7 +36,8 @@ public class SharedActivityDetailService {
     public record FullDetail(String ownerUserId, String ownerNickname, String ownerAvatar, boolean self,
                              Sharing sharing, ActivityDtos.View activity, JsonNode providerDetail,
                              ActivityRouteService.View route, ActivityRouteService.Samples samples,
-                             Integer ownerMaxHeartRate, Integer ownerRestingHeartRate) {}
+                             Integer ownerMaxHeartRate, Integer ownerRestingHeartRate,
+                             com.running.studio.hrzone.HeartRateZoneEngine.Result heartRateZones) {}
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
@@ -46,13 +47,15 @@ public class SharedActivityDetailService {
     private final GarminDetailService garmin;
     private final HuaweiDetailService huawei;
     private final FitDetailService fit;
+    private final com.running.studio.hrzone.HeartRateZoneService heartZones;
 
     public SharedActivityDetailService(JdbcTemplate jdbc, ObjectMapper json, ActivityService activities,
                                        ActivityRouteService routes, CorosDetailService coros,
                                        GarminDetailService garmin, HuaweiDetailService huawei,
-                                       FitDetailService fit) {
+                                       FitDetailService fit,
+                                       com.running.studio.hrzone.HeartRateZoneService heartZones) {
         this.jdbc = jdbc; this.json = json; this.activities = activities; this.routes = routes;
-        this.coros = coros; this.garmin = garmin; this.huawei = huawei; this.fit = fit;
+        this.coros = coros; this.garmin = garmin; this.huawei = huawei; this.fit = fit; this.heartZones = heartZones;
     }
 
     public FullDetail fullDetail(Long viewer, long target, long activityId) {
@@ -129,10 +132,20 @@ public class SharedActivityDetailService {
 
         // 跑步分区必须用记录主人自己的最大/静息心率，不能用查看者的；仅在详细+心率开放时下发。
         boolean zoneParams = sharing.detail() && sharing.heartRate();
+        com.running.studio.hrzone.HeartRateZoneEngine.Result zones = null;
+        if (zoneParams && samples != null) {
+            var hrSamples = samples.samples().stream()
+                    .map(x -> new com.running.studio.hrzone.HeartRateZoneEngine.Sample(x.timestamp(), x.heartRate()))
+                    .toList();
+            Instant start = row.getStartTime() == null ? Instant.now()
+                    : row.getStartTime().toInstant(java.time.ZoneOffset.UTC);
+            zones = heartZones.forSharedActivity(target, start, hrSamples);
+        }
         return new FullDetail(String.valueOf(target), (String) profile.get("nickname"),
                 (String) profile.get("avatar"), self, sharing, activity, providerDetail, route, samples,
                 zoneParams && profile.get("max_heart_rate") instanceof Number n ? n.intValue() : null,
-                zoneParams && profile.get("resting_heart_rate") instanceof Number n ? n.intValue() : null);
+                zoneParams && profile.get("resting_heart_rate") instanceof Number n ? n.intValue() : null,
+                zones);
     }
 
     private ActivityRouteService.View safeRoute(long owner, long activityId) {
