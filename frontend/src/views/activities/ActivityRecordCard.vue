@@ -90,7 +90,7 @@ function number(value: number | null | undefined) { return value == null || !Num
 </template>
 
 <style scoped>
-.run-record{display:grid;grid-template-columns:104px 122px minmax(202px,1.3fr) minmax(88px,.6fr) minmax(104px,.7fr) 170px 96px 86px;align-items:center;gap:var(--record-row-gap,6px) 8px;padding:var(--record-padding,9px 12px);background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:var(--radius,12px);box-shadow:0 2px 8px #14284a04;transition:border-color .18s,box-shadow .18s;min-width:0;line-height:1.4}
+.run-record{display:grid;grid-template-columns:104px minmax(118px,.9fr) minmax(208px,1.35fr) minmax(96px,.85fr) minmax(112px,.95fr) minmax(168px,1.15fr) minmax(88px,.65fr) 86px;align-items:center;gap:var(--record-row-gap,6px) 8px;padding:var(--record-padding,9px 12px);background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:var(--radius,12px);box-shadow:0 2px 8px #14284a04;transition:border-color .18s,box-shadow .18s;min-width:0;line-height:1.4}
 .run-record:hover,.run-record:focus-within{border-color:color-mix(in srgb,var(--accent) 40%,var(--border));box-shadow:0 3px 12px #14284a08}
 .run-map-column{min-width:0}
 .run-info{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;width:100%;border:0;background:none;padding:0 0 0 4px;text-align:left;cursor:pointer;color:var(--text)}
@@ -106,11 +106,11 @@ function number(value: number | null | undefined) { return value == null || !Num
 .run-pace .run-value strong{font-size:22px;color:var(--pace);letter-spacing:-.2px}.run-duration .run-value strong{font-size:19px;letter-spacing:0;font-weight:600}
 .run-value-label{display:flex;align-items:center;gap:4px;font-size:12px;line-height:17px;color:var(--muted);font-weight:500;white-space:nowrap}.run-value-label svg{width:13px;height:13px}
 .run-distance .run-value-label svg{color:var(--muted)}.run-pace .run-value-label svg{color:var(--pace)}.run-duration .run-value-label svg{color:var(--muted)}
-.run-secondary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 8px;border-left:1px solid var(--border);padding-left:8px;min-width:0}
+.run-pace,.run-duration{align-items:center;text-align:center}.run-secondary{display:grid;align-content:center;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 8px;border-left:1px solid var(--border);padding-left:8px;min-width:0}
 .run-secondary-item{display:flex;gap:4px;align-items:center;font-size:13px;line-height:18px;white-space:nowrap;font-variant-numeric:tabular-nums;cursor:help;min-width:0}
 .run-secondary-item b{font-weight:600}.run-secondary-item small{font-size:11px;color:var(--muted)}.run-secondary-item svg{width:14px;height:14px;flex-shrink:0;color:var(--muted)}
 .heart-metric svg{color:#cd586c}.ascent-metric svg{color:var(--muted)}.calories-metric svg{color:#bb752b}.cadence-metric svg{color:var(--muted)}
-.run-source-column{display:flex;align-items:flex-start;justify-content:center;flex-direction:column;gap:6px;border-left:1px solid var(--border);padding-left:8px;min-width:0}
+.run-source-column{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;border-left:1px solid var(--border);padding-left:8px;min-width:0}
 .run-source-column :deep(.source-brand){gap:5px;font-size:12px}.run-source-column :deep(.source-brand-mark){width:26px;height:18px;padding:3px}.run-source-column :deep(.source-brand-mark.manual),.run-source-column :deep(.source-brand-mark.fit_file),.run-source-column :deep(.source-brand-mark.local_import){width:20px}
 .run-actions{display:flex;justify-content:flex-end;align-items:center;min-width:0}.run-detail{display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:4px 7px;font-size:13px;height:30px;border-radius:6px}.run-detail svg{width:13px;height:13px}
 @container (max-width:1080px){

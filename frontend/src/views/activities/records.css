@@ -1,20 +1,17 @@
-.activities-page.records-studio{height:100%;min-height:0;flex:1;gap:8px;color:var(--page-text,var(--text))}
+.activities-page.records-studio{height:100%;min-height:0;flex:1;gap:8px;color:var(--page-text,var(--text));width:100%;max-width:1560px;margin-inline:auto}
 .records-studio>.page-alert{margin:0;flex-shrink:0}
 .records-filters{flex-shrink:0;padding:8px 12px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius,12px);color:var(--text)}
-.records-filter-top,.records-filter-bottom{display:flex;gap:8px 12px;align-items:center;min-width:0}
-.records-filter-top{flex-wrap:wrap;margin-bottom:8px}
+.records-filter-top{display:flex;gap:8px 12px;align-items:center;min-width:0;flex-wrap:wrap}
 .period-options{display:flex;gap:3px;flex-wrap:wrap;align-items:center}
 .period-options button{display:inline-flex;gap:4px;align-items:center;justify-content:center;height:30px;background:none;border:1px solid transparent;border-radius:6px;padding:0 10px;color:var(--muted);font-size:13px;font-weight:550;cursor:pointer;white-space:nowrap}
 .period-options button:hover{background:var(--soft);color:var(--text)}
 .period-options button.selected{background:var(--blue-soft);border-color:color-mix(in srgb,var(--accent) 40%,var(--border));color:var(--blue-text);font-weight:650}
 .period-options svg{width:14px;height:14px}
-.sport-filter,.source-filter,.distance-filter{display:flex;gap:7px;align-items:center;font-size:12px;color:var(--muted);white-space:nowrap}
+.sport-filter,.source-filter{display:flex;gap:7px;align-items:center;font-size:12px;color:var(--muted);white-space:nowrap}
 .sport-filter :deep(.ant-select){width:118px}.source-filter :deep(.ant-select){width:118px}
 .records-date-range{width:258px}
-.distance-filter :deep(.ant-input-number){width:68px}.distance-filter small{font-size:12px}
-.record-search{flex:1;min-width:140px}.record-search :deep(svg){width:15px;height:15px;color:var(--muted);margin-right:3px}
-.records-query-actions{display:flex;gap:6px;flex-shrink:0}.records-query-actions :deep(.ant-btn){min-width:60px;border-radius:6px}
-.records-filters :deep(.ant-input),.records-filters :deep(.ant-input-number-input),.records-filters :deep(.ant-select-selection-item),.records-filters :deep(.ant-select-selection-placeholder){font-size:13px}
+.records-query-actions{display:flex;gap:6px;flex-shrink:0;margin-left:auto}.records-query-actions :deep(.ant-btn){min-width:60px;border-radius:6px}
+.records-filters :deep(.ant-input),.records-filters :deep(.ant-select-selection-item),.records-filters :deep(.ant-select-selection-placeholder){font-size:13px}
 .records-filters :deep(input::placeholder),.records-filters :deep(.ant-select-selection-placeholder){color:var(--placeholder);opacity:1}
 .records-results{flex:1;min-height:0;display:flex;flex-direction:column;gap:6px}
 .records-list-toolbar{display:flex;gap:10px;justify-content:space-between;align-items:center;padding:0 3px;flex-shrink:0;min-height:30px;font-size:13px}
@@ -28,8 +25,7 @@
 .records-pagination{flex-shrink:0;border-top:1px solid var(--border);padding:6px 3px 0;color:var(--page-text,var(--text))}
 .records-pagination :deep(.ant-pagination){display:flex;align-items:center;flex-wrap:wrap;gap:3px}.records-pagination :deep(.ant-pagination-total-text){margin-right:auto;font-size:13px}
 .records-pagination :deep(.ant-pagination-item){border-radius:6px}.records-pagination :deep(.ant-pagination-item-active){background:var(--blue-soft);border-color:var(--accent)}.records-pagination :deep(.ant-pagination-item-active a){color:var(--blue-text)}
-@media(min-width:1700px){.records-filters form{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}.records-filter-top{margin:0;flex-shrink:0}.records-filter-bottom{flex:1;min-width:480px}}
 @media(max-width:1200px){.records-filter-top{gap:8px}.period-options button{padding:0 8px}.records-updated{display:none}}
 @media(max-width:1000px){.records-filters{padding:8px 10px}.records-filter-top{gap:6px 8px}.sport-filter,.source-filter{gap:5px}.sport-filter :deep(.ant-select),.source-filter :deep(.ant-select){width:106px}.period-options button{padding:0 7px}}
-@media(max-width:760px){.activities-page.records-studio{height:auto;min-height:calc(100dvh - 220px)}.records-scroll{overflow:visible;flex:none}.records-filter-bottom{flex-wrap:wrap;gap:8px}.records-results{min-height:200px}.record-search{min-width:160px}.records-list-toolbar{flex-wrap:wrap}.records-list-options{margin-left:auto}}
-@media(max-width:600px){.records-filters{padding:10px}.period-options{gap:2px}.period-options button{padding:0 8px}.records-date-range{width:100%}.record-search{min-width:100%;order:2}.records-query-actions{order:3;margin-left:auto}.distance-filter{flex-wrap:wrap}.records-pagination :deep(.ant-pagination-total-text){flex-basis:100%}.records-pagination :deep(.ant-pagination-options){margin-left:0}.records-pagination :deep(.ant-pagination-options-quick-jumper){margin-top:4px}}
+@media(max-width:760px){.activities-page.records-studio{height:auto;min-height:calc(100dvh - 220px)}.records-scroll{overflow:visible;flex:none}.records-results{min-height:200px}.records-list-toolbar{flex-wrap:wrap}.records-list-options{margin-left:auto}}
+@media(max-width:600px){.records-filters{padding:10px}.period-options{gap:2px}.period-options button{padding:0 8px}.records-date-range{width:100%}.records-query-actions{margin-left:auto}.records-pagination :deep(.ant-pagination-total-text){flex-basis:100%}.records-pagination :deep(.ant-pagination-options){margin-left:0}.records-pagination :deep(.ant-pagination-options-quick-jumper){margin-top:4px}}

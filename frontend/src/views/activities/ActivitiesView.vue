@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onBeforeUnmount, onActivated, onDeactivated, reactive, ref, watch } from 'vue';
 import {byBrandOrder} from '../../brand-order';
 import { useRouter } from 'vue-router';
-import { Button, DatePicker, Empty, Input, InputNumber, Pagination, Select, Spin } from 'ant-design-vue';
+import { Button, DatePicker, Empty, Pagination, Select, Spin } from 'ant-design-vue';
 import {toastOnError} from '../../error-toast';
 import StudioIcon from '../../components/StudioIcon.vue';
 import ActivityRecordCard from './ActivityRecordCard.vue';
@@ -21,10 +21,10 @@ const router = useRouter(); const tabs = useTabsStore(); const auth = useAuthSto
 const data = ref<ActivityPage>(); const loading = ref(false); const inFlight = ref(false); const error = ref('');toastOnError(error); const page = ref(1); const size = ref(10); const compact = ref(readCompactView()); const updatedAt = ref('');
 watch(compact,saveCompactView,{immediate:true});
 const recordsScroll = ref<HTMLElement>();
-type Period = '7D' | '30D' | 'MONTH' | 'YEAR' | 'ALL' | 'CUSTOM';
+type Period = 'TODAY' | 'WEEK' | 'MONTH' | 'YEAR' | 'ALL' | 'CUSTOM';
 const period = ref<Period>('ALL');
-const periods: { value: Period; label: string }[] = [{ value: '7D', label: '最近7天' }, { value: '30D', label: '最近30天' }, { value: 'MONTH', label: '本月' }, { value: 'YEAR', label: '今年' }, { value: 'ALL', label: '全部' }, { value: 'CUSTOM', label: '自定义' }];
-const form = reactive({ keyword: '', range: null as [string, string] | null, sportType: undefined as string | undefined, provider: undefined as string | undefined, minDistance: undefined as number | undefined, maxDistance: undefined as number | undefined });
+const periods: { value: Period; label: string }[] = [{ value: 'TODAY', label: '当天' }, { value: 'WEEK', label: '本周' }, { value: 'MONTH', label: '本月' }, { value: 'YEAR', label: '今年' }, { value: 'ALL', label: '全部' }, { value: 'CUSTOM', label: '自定义' }];
+const form = reactive({ range: null as [string, string] | null, sportType: undefined as string | undefined, provider: undefined as string | undefined });
 const applied = ref<Record<string, unknown>>({ sort: 'DATE', direction: 'DESC' });
 let request = 0; let active = false;
 watch(() => autoSync.finishedCount, () => { if (active) void load(true); }); let timer: ReturnType<typeof setInterval> | undefined;
@@ -40,19 +40,19 @@ function today() { return new Date().toLocaleDateString('en-CA', { timeZone: 'As
 function rangeForPeriod(): [string, string] | null {
     if (period.value === 'ALL') return null; if (period.value === 'CUSTOM') return form.range;
     const end = today(); const start = new Date(end + 'T00:00:00Z');
-    if (period.value === '7D') start.setUTCDate(start.getUTCDate() - 6); else if (period.value === '30D') start.setUTCDate(start.getUTCDate() - 29); else if (period.value === 'MONTH') start.setUTCDate(1); else start.setUTCMonth(0, 1);
+    if (period.value === 'TODAY') return [end, end];
+    if (period.value === 'WEEK') { start.setUTCDate(start.getUTCDate() - ((start.getUTCDay() + 6) % 7)); const sunday = new Date(start); sunday.setUTCDate(sunday.getUTCDate() + 6); return [start.toISOString().slice(0, 10), sunday.toISOString().slice(0, 10)]; }
+    if (period.value === 'MONTH') start.setUTCDate(1); else start.setUTCMonth(0, 1);
     return [start.toISOString().slice(0, 10), end];
 }
 async function load(quiet = false) { const id = ++request; inFlight.value = true; if (!quiet) loading.value = true; error.value = ''; try { const result = await activityApi.list({ page: page.value, pageSize: size.value, ...applied.value }); if (id !== request) return; const last = Math.max(1, Math.ceil(result.total / size.value)); if (page.value > last) { page.value = last; await load(quiet); return; } data.value = result; updatedAt.value = new Date().toLocaleTimeString('zh-CN', { hour12: false }); if (!quiet) { await nextTick(); if (id === request) recordsScroll.value?.scrollTo({ top: 0 }); } } catch (cause) { if (id === request) error.value = errorMessage(cause); } finally { if (id === request) { loading.value = false; inFlight.value = false; } } }
 function search() {
     if (period.value === 'CUSTOM' && !form.range) { error.value = '请选择完整的开始和结束日期'; return; }
-    if ((form.minDistance != null && (!Number.isFinite(form.minDistance) || form.minDistance < 0)) || (form.maxDistance != null && (!Number.isFinite(form.maxDistance) || form.maxDistance < 0))) { error.value = '距离不能为负数'; return; }
-    if (form.minDistance != null && form.maxDistance != null && form.minDistance > form.maxDistance) { error.value = '最小距离不能大于最大距离'; return; }
     let bounds: Record<string, string> = {}; const range = rangeForPeriod(); if (range) { const start = new Date(range[0] + 'T00:00:00+08:00'); const end = new Date(range[1] + 'T00:00:00+08:00'); end.setUTCDate(end.getUTCDate() + 1); if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || start >= end) { error.value = '开始日期不能晚于结束日期'; return; } bounds = { start: start.toISOString(), end: end.toISOString() }; }
-    applied.value = { ...bounds, keyword: form.keyword.trim() || undefined, sportType: form.sportType, provider: form.provider, minDistanceM: form.minDistance == null ? undefined : form.minDistance * 1000, maxDistanceM: form.maxDistance == null ? undefined : form.maxDistance * 1000, sort: applied.value.sort, direction: applied.value.direction }; page.value = 1; void load();
+    applied.value = { ...bounds, sportType: form.sportType, provider: form.provider, sort: applied.value.sort, direction: applied.value.direction }; page.value = 1; void load();
 }
 function selectPeriod(value: Period) { period.value = value; if (value !== 'CUSTOM') search(); }
-function reset() { Object.assign(form, { keyword: '', range: null, sportType: undefined, provider: undefined, minDistance: undefined, maxDistance: undefined }); period.value = 'ALL'; applied.value = { sort: 'DATE', direction: 'DESC' }; search(); }
+function reset() { Object.assign(form, { range: null, sportType: undefined, provider: undefined }); period.value = 'ALL'; applied.value = { sort: 'DATE', direction: 'DESC' }; search(); }
 function updateRange(value: unknown) { form.range = Array.isArray(value) && typeof value[0] === 'string' && typeof value[1] === 'string' ? [value[0], value[1]] : null; }
 async function open(record:Activity){const path='/activities/'+record.id;tabs.open(path,activityTabTitle(record.sportType,record.startTime));try{const failure=await router.push(path);await nextTick();if(!failure&&router.currentRoute.value.path===path)tabs.rename(path,activityTabTitle(record.sportType,record.startTime));}catch{error.value='详情页面打开失败，请重试';}}
 function paginate(next: number, nextSize: number) { page.value = nextSize !== size.value ? 1 : next; size.value = nextSize; void load(); }
@@ -79,19 +79,6 @@ onMounted(()=>{ void loadSources(); start(); }); onActivated(()=>{ void loadSour
                     <DatePicker.RangePicker v-if="period === 'CUSTOM'" class="records-date-range" aria-label="自定义日期范围"
                         :value="form.range ?? undefined" @update:value="updateRange" value-format="YYYY-MM-DD"
                         format="YYYY-MM-DD" :placeholder="['开始日期', '结束日期']" />
-                </div>
-                <div class="records-filter-bottom">
-                    <div class="distance-filter"><span>距离范围</span>
-                        <InputNumber v-model:value="form.minDistance" aria-label="最小距离（km）" :min="0" :precision="2"
-                            placeholder="最小" :controls="false" /><span>–</span>
-                        <InputNumber v-model:value="form.maxDistance" aria-label="最大距离（km）" :min="0" :precision="2"
-                            placeholder="最大" :controls="false" /><small>km</small>
-                    </div><Input
-                        v-model:value="form.keyword" class="record-search" aria-label="搜索运动名称" placeholder="搜索运动名称…"
-                        :maxlength="100" allow-clear><template #prefix><svg viewBox="0 0 24 24" aria-hidden="true">
-                                <circle cx="10.5" cy="10.5" r="6.5" />
-                                <path d="m16 16 5 5" />
-                            </svg></template></Input>
                     <div class="records-query-actions"><Button @click="reset">重置</Button><Button type="primary"
                             html-type="submit" :loading="loading">查询</Button></div>
                 </div>
@@ -114,7 +101,7 @@ onMounted(()=>{ void loadSources(); start(); }); onActivated(()=>{ void loadSour
                     </div>
                     <div v-else class="records-empty">
                         <Empty :image="Empty.PRESENTED_IMAGE_SIMPLE" :description="error ? '运动记录暂时不可用' : '暂无符合条件的运动记录'" />
-                        <p>{{ error ? '页面会自动重试，也可以重新查询。' : '试试调整日期、距离或数据来源。' }}</p><Button v-if="hasFilters"
+                        <p>{{ error ? '页面会自动重试，也可以重新查询。' : '试试调整日期或数据来源。' }}</p><Button v-if="hasFilters"
                             @click="reset">清除筛选</Button><Button v-else-if="auth.can('device:manage') && !error"
                             @click="router.push('/devices')">连接设备</Button>
                     </div>
