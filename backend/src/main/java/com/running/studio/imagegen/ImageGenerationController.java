@@ -38,6 +38,7 @@ public class ImageGenerationController {
                                  @Size(max = 20) String size, @Size(max = 20) String quality, long revision) {}
     public record GenerateInput(@Size(max = 4000) String prompt, List<Long> raceIds) {}
     public record AssignInput(List<RaceService.ImageAssignment> items) {}
+    public record QuadBatchInput(List<ImageGenerationJobService.GroupInput> groups) {}
 
     private StudioPrincipal admin(Authentication auth, String permission) {
         if (auth == null || !(auth.getPrincipal() instanceof StudioPrincipal actor))
@@ -75,12 +76,20 @@ public class ImageGenerationController {
         return ApiResponse.success(jobs.submitSingle(input.prompt()));
     }
 
-    /** 四宫格批量任务：raceIds 正好 4 场，结果 4 张裁剪图与之对应。 */
+    /** 四宫格一组任务（1~4 场，也用于失败组重试）：结果裁剪图与 raceIds 对应。 */
     @PostMapping("/api/admin/image-generation/quad-jobs")
     public ApiResponse<ImageGenerationJobService.Job> submitQuad(
             Authentication auth, @Valid @RequestBody GenerateInput input) {
         requireRaceAdmin(auth);
         return ApiResponse.success(jobs.submitQuad(input.prompt(), input.raceIds()));
+    }
+
+    /** 批量队列：多组四宫格逐组生成，单组失败不中断，轮询 jobs/{id} 看每组进度。 */
+    @PostMapping("/api/admin/image-generation/quad-batch-jobs")
+    public ApiResponse<ImageGenerationJobService.Job> submitQuadBatch(
+            Authentication auth, @RequestBody QuadBatchInput input) {
+        requireRaceAdmin(auth);
+        return ApiResponse.success(jobs.submitQuadBatch(input == null ? null : input.groups()));
     }
 
     @GetMapping("/api/admin/image-generation/jobs/{id}")

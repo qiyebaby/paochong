@@ -17,6 +17,7 @@ const fields: { key: string; label: string; type?: string }[] = [
   { key: 'name', label: '赛事全称 *' }, { key: 'shortName', label: '简称' }, { key: 'edition', label: '届次' },
   { key: 'raceDate', label: '比赛日期', type: 'date' }, { key: 'startTime', label: '起跑时间（如 07:30）' },
   { key: 'province', label: '省份' }, { key: 'city', label: '城市' }, { key: 'district', label: '区县' },
+  { key: 'landmark', label: '地标（AI生图用，如 东方明珠，可空）' },
   { key: 'startPoint', label: '起点' }, { key: 'finishPoint', label: '终点' },
   { key: 'events', label: '项目（全程马拉松、半程马拉松）' }, { key: 'scale', label: '规模（人）', type: 'number' },
   { key: 'levelWa', label: '世界田联标牌' }, { key: 'levelCaa', label: '田协等级 A/B/C' },
@@ -107,10 +108,15 @@ async function ensureAiConfigured(): Promise<boolean> {
   } catch { /* 无 settings 读权限时不拦截，后端任务会明确提示 */ }
   return true;
 }
+// 纯风景提示词：只要城市地标风景，不要跑者/马拉松海报元素。
+function sceneryPrompt(city?: string, landmark?: string): string {
+  const c = String(city || '').trim();
+  const l = String(landmark || '').trim();
+  const subject = l ? `${c}${l}地标风景图` : `${c}城市地标风景图`;
+  return `【${subject}，清晨阳光，真实摄影风格，画面明亮通透，不要文字、不要水印、不要边框】`;
+}
 function singlePrompt(): string {
-  const city = String(form.city || '').trim();
-  const name = String(form.name || '').trim();
-  return `${city ? city + '城市地标风景，' : ''}${name ? name + (name.includes('马拉松') ? '赛事宣传横图，' : '马拉松赛事宣传横图，') : '马拉松赛事宣传横图，'}清晨阳光，跑者剪影点缀，真实摄影风格，画面明亮通透，不要文字、不要水印、不要边框`;
+  return sceneryPrompt(String(form.city || form.province || ''), String(form.landmark || ''));
 }
 const aiOpen = ref(false);
 const aiPrompt = ref('');
@@ -146,68 +152,119 @@ function useSingle() {
 
 const todayStr = new Date().toISOString().slice(0, 10);
 const noImageRaces = computed(() => races.value
-  .filter(r => !r.imageUrl && (!r.raceDate || r.raceDate >= todayStr))
-  .slice(0, 60));
+  .filter(r => !r.imageUrl && (!r.raceDate || r.raceDate >= todayStr)));
 const quadOpen = ref(false);
 const quadSelected = ref<number[]>([]);
-const quadPrompt = ref('');
-const quadPromptEdited = ref(false);
 const quadGenerating = ref(false);
 const quadElapsed = ref(0);
-const quadPreviews = ref<{ race: Race; imageUrl: string }[]>([]);
 const quadAssigning = ref(false);
+interface QuadGroup {
+  races: Race[]; prompt: string;
+  status: 'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED';
+  message: string; previews: { race: Race; imageUrl: string }[]; assigned: boolean;
+}
+const quadGroups = ref<QuadGroup[]>([]);
+const quadGroupCount = computed(() => Math.ceil(quadSelected.value.length / 4));
+const quadDoneGroups = computed(() => quadGroups.value.filter(g => g.status === 'SUCCEEDED' || g.status === 'FAILED').length);
+const quadDoneRaces = computed(() => quadGroups.value.filter(g => g.status === 'SUCCEEDED')
+  .reduce((n, g) => n + g.previews.length, 0));
+const quadHasPreview = computed(() => quadGroups.value.some(g => g.status === 'SUCCEEDED' && !g.assigned));
 function quadRaces(): Race[] {
   return quadSelected.value
     .map(id => races.value.find(r => r.id === id))
     .filter((r): r is Race => !!r);
 }
-function buildQuadPrompt(): string {
+function buildGroupPrompt(group: Race[]): string {
   const places = ['左上', '右上', '左下', '右下'];
-  const cells = quadRaces().map((r, i) =>
-    `${places[i]}格：${r.city || r.province || ''}城市地标风景（${r.name}）`).join('；');
-  return `2x2四宫格拼图，每格是独立完整的画面、格与格之间无边框无分隔线、不要文字不要水印。${cells}。四格均为清晨阳光下的城市地标与跑者剪影，真实摄影风格，色调统一、明亮通透。`;
+  const cells = group.map((r, i) =>
+    `${places[i]}${sceneryPrompt(r.city || r.province, r.landmark)}`).join('');
+  return `2x2四宫格风景图，无边框无分隔线，每格独立完整画面：${cells}`;
+}
+function plannedGroups(): QuadGroup[] {
+  const selected = quadRaces();
+  const groups: QuadGroup[] = [];
+  for (let i = 0; i < selected.length; i += 4) {
+    const chunk = selected.slice(i, i + 4);
+    groups.push({ races: chunk, prompt: buildGroupPrompt(chunk), status: 'PENDING',
+      message: '', previews: [], assigned: false });
+  }
+  return groups;
 }
 async function openQuad() {
   if (!await ensureAiConfigured()) return;
-  quadSelected.value = noImageRaces.value.slice(0, 4).map(r => r.id);
-  quadPromptEdited.value = false;
-  quadPrompt.value = buildQuadPrompt();
-  quadPreviews.value = [];
+  quadSelected.value = noImageRaces.value.slice(0, 8).map(r => r.id);
+  quadGroups.value = [];
   quadElapsed.value = 0;
   quadOpen.value = true;
 }
 function toggleQuad(race: Race, checked: boolean) {
-  if (checked) {
-    if (quadSelected.value.length >= 4) { message.warning('四宫格正好选 4 场，先取消一场再选'); return; }
-    quadSelected.value = [...quadSelected.value, race.id];
-  } else {
-    quadSelected.value = quadSelected.value.filter(id => id !== race.id);
-  }
-  if (!quadPromptEdited.value) quadPrompt.value = buildQuadPrompt();
+  quadSelected.value = checked
+    ? [...quadSelected.value, race.id]
+    : quadSelected.value.filter(id => id !== race.id);
 }
+function selectAllNoImage() { quadSelected.value = noImageRaces.value.map(r => r.id); }
+function clearQuadSelection() { quadSelected.value = []; }
 async function generateQuad() {
   if (quadGenerating.value) return;
-  if (quadSelected.value.length !== 4) { message.warning('请正好选择 4 场无图赛事'); return; }
-  if (!quadPrompt.value.trim()) { message.warning('提示词不能为空'); return; }
+  if (!quadSelected.value.length) { message.warning('请至少选择 1 场无图赛事'); return; }
   quadGenerating.value = true;
-  quadPreviews.value = [];
+  quadGroups.value = plannedGroups();
   try {
-    const selected = quadRaces();
-    const job = await imageGenApi.submitQuad(quadPrompt.value.trim(), quadSelected.value);
-    const done = await waitImageJob(job.id, seconds => { quadElapsed.value = seconds; });
-    if (done.status === 'FAILED') message.error(done.message || '生图失败，请稍后重试', 6);
-    else quadPreviews.value = selected.map((race, i) => ({ race, imageUrl: done.imageUrls[i] ?? '' }));
+    const job = await imageGenApi.submitQuadBatch(
+      quadGroups.value.map(g => ({ prompt: g.prompt, raceIds: g.races.map(r => r.id) })));
+    const done = await waitImageJob(job.id, (seconds, current) => {
+      quadElapsed.value = seconds;
+      (current.groups ?? []).forEach((g, i) => {
+        const local = quadGroups.value[i];
+        if (!local) return;
+        local.status = g.status; local.message = g.message;
+        if (g.status === 'SUCCEEDED')
+          local.previews = local.races.map((race, j) => ({ race, imageUrl: g.imageUrls[j] ?? '' }));
+      });
+    });
+    const failed = quadGroups.value.filter(g => g.status === 'FAILED').length;
+    if (failed) message.warning(`批量生成完成：${quadGroups.value.length - failed} 组成功，${failed} 组失败可单独重试`, 6);
+    else message.success(`批量生成完成，共 ${quadGroups.value.length} 组`);
+    void done;
   } catch (e) { message.error(errorMessage(e), 6); }
   finally { quadGenerating.value = false; }
 }
-async function confirmQuad() {
-  if (quadAssigning.value || !quadPreviews.value.length) return;
+async function retryGroup(group: QuadGroup) {
+  if (quadGenerating.value) return;
+  quadGenerating.value = true;
+  group.status = 'RUNNING'; group.message = '正在重试本组…';
+  try {
+    const job = await imageGenApi.submitQuad(group.prompt, group.races.map(r => r.id));
+    const done = await waitImageJob(job.id, seconds => { quadElapsed.value = seconds; });
+    if (done.status === 'FAILED') { group.status = 'FAILED'; group.message = done.message || '生图失败'; }
+    else {
+      group.status = 'SUCCEEDED'; group.message = '生成完成';
+      group.previews = group.races.map((race, j) => ({ race, imageUrl: done.imageUrls[j] ?? '' }));
+    }
+  } catch (e) { group.status = 'FAILED'; group.message = errorMessage(e); }
+  finally { quadGenerating.value = false; }
+}
+async function confirmGroup(group: QuadGroup) {
+  if (quadAssigning.value || group.status !== 'SUCCEEDED' || group.assigned) return;
   quadAssigning.value = true;
   try {
     const result = await imageGenApi.assignRaceImages(
-      quadPreviews.value.map(item => ({ raceId: item.race.id, imageUrl: item.imageUrl })));
+      group.previews.map(item => ({ raceId: item.race.id, imageUrl: item.imageUrl })));
+    group.assigned = true;
+    message.success(`本组已入库 ${result.assigned} 场${result.skipped ? `，${result.skipped} 场已有图已跳过` : ''}`);
+    await load();
+  } catch (e) { message.error(errorMessage(e), 6); }
+  finally { quadAssigning.value = false; }
+}
+async function confirmQuad() {
+  if (quadAssigning.value || !quadHasPreview.value) return;
+  quadAssigning.value = true;
+  try {
+    const items = quadGroups.value.filter(g => g.status === 'SUCCEEDED' && !g.assigned)
+      .flatMap(g => g.previews.map(item => ({ raceId: item.race.id, imageUrl: item.imageUrl })));
+    const result = await imageGenApi.assignRaceImages(items);
+    quadGroups.value.forEach(g => { if (g.status === 'SUCCEEDED') g.assigned = true; });
     message.success(`已为 ${result.assigned} 场赛事配图${result.skipped ? `，${result.skipped} 场已有图已跳过` : ''}`);
-    quadOpen.value = false;
     await load();
   } catch (e) { message.error(errorMessage(e), 6); }
   finally { quadAssigning.value = false; }
@@ -292,7 +349,7 @@ onMounted(() => { load(); loadSyncLogs(); });
     </a-drawer>
 
     <a-modal v-model:open="aiOpen" title="AI 生成赛事图" :width="640" :footer="null" :mask-closable="!aiGenerating">
-      <label class="ai-label">提示词（按城市+赛事名自动生成，可修改）</label>
+      <label class="ai-label">提示词（城市地标风景图自动生成，可修改）</label>
       <textarea v-model="aiPrompt" class="ai-textarea" rows="4" :disabled="aiGenerating" />
       <div v-if="aiGenerating" class="ai-progress"><a-spin /><span>正在生成图片，已等待 {{ aiElapsed }} 秒，通常约半分钟，请勿关闭…</span></div>
       <img v-if="aiPreview" :src="aiPreview" class="ai-preview" alt="AI 生成预览" />
@@ -302,31 +359,45 @@ onMounted(() => { load(); loadSyncLogs(); });
         <a-button v-if="aiPreview" type="primary" :disabled="aiGenerating" @click="useSingle">使用这张图</a-button>
       </div>
     </a-modal>
-    <a-modal v-model:open="quadOpen" title="批量 AI 配图（四宫格）" :width="760" :footer="null" :mask-closable="!quadGenerating">
-      <p class="quad-tip">选 4 场无图赛事，一次生成 2×2 四宫格并自动裁剪入库；已有图的赛事不会被覆盖。已选 {{ quadSelected.length }}/4。</p>
+    <a-modal v-model:open="quadOpen" title="批量 AI 配图（四宫格队列）" :width="820" :footer="null" :mask-closable="!quadGenerating">
+      <p class="quad-tip">选任意多场无图赛事（8/12/16 场或全选），后端按每 4 场一组四宫格逐组生成、自动裁剪；单组失败不中断后续，可单独重试。已有图的赛事不会被覆盖。已选 {{ quadSelected.length }} 场，共 {{ quadGroupCount }} 组。</p>
+      <div class="quad-tools">
+        <a-button size="small" :disabled="quadGenerating" @click="selectAllNoImage">全选无图（{{ noImageRaces.length }}）</a-button>
+        <a-button size="small" :disabled="quadGenerating" @click="clearQuadSelection">清空</a-button>
+      </div>
       <div class="quad-list">
         <label v-for="race in noImageRaces" :key="race.id" class="quad-item">
-          <a-checkbox :checked="quadSelected.includes(race.id)"
+          <a-checkbox :checked="quadSelected.includes(race.id)" :disabled="quadGenerating"
             @change="(e: any) => toggleQuad(race, e.target.checked)" />
           <span class="quad-race">{{ race.name }}</span>
-          <span class="quad-meta">{{ race.raceDate ?? '日期待定' }} · {{ race.city || race.province || '' }}</span>
+          <span class="quad-meta">{{ race.raceDate ?? '日期待定' }} · {{ race.city || race.province || '' }}{{ race.landmark ? ' · ' + race.landmark : '' }}</span>
         </label>
         <p v-if="!noImageRaces.length" class="quad-tip">没有无图的未来赛事了。</p>
       </div>
-      <label class="ai-label">提示词（按所选四城自动生成，可修改）</label>
-      <textarea v-model="quadPrompt" class="ai-textarea" rows="4" :disabled="quadGenerating"
-        @input="quadPromptEdited = true" />
-      <div v-if="quadGenerating" class="ai-progress"><a-spin /><span>正在生成四宫格，已等待 {{ quadElapsed }} 秒，通常约半分钟，请勿关闭…</span></div>
-      <div v-if="quadPreviews.length" class="quad-preview">
-        <figure v-for="item in quadPreviews" :key="item.race.id">
-          <img :src="item.imageUrl" alt="" />
-          <figcaption>{{ item.race.name }}</figcaption>
-        </figure>
+      <div v-if="quadGenerating || quadGroups.length" class="quad-progress">
+        <div class="quad-progress-bar"><span :style="{ width: (quadGroups.length ? quadDoneGroups / quadGroups.length * 100 : 0) + '%' }"></span></div>
+        <span>进度：第 {{ Math.min(quadDoneGroups + (quadGenerating ? 1 : 0), quadGroups.length) }}/{{ quadGroups.length }} 组，已完成 {{ quadDoneRaces }} 场{{ quadGenerating ? `，已等待 ${quadElapsed} 秒` : '' }}</span>
+      </div>
+      <div v-for="(group, gi) in quadGroups" :key="gi" class="quad-group">
+        <div class="quad-group-head">
+          <strong>第 {{ gi + 1 }} 组</strong>
+          <span class="quad-meta">{{ group.races.map(r => r.city || r.name).join('、') }}</span>
+          <span class="quad-status">{{ group.assigned ? '已入库' : group.status === 'SUCCEEDED' ? '已生成' : group.status === 'FAILED' ? '失败：' + group.message : group.status === 'RUNNING' ? '生成中…' : '排队中' }}</span>
+          <a-button v-if="group.status === 'FAILED'" size="small" :disabled="quadGenerating" @click="retryGroup(group)">重试本组</a-button>
+          <a-button v-if="group.status === 'SUCCEEDED' && !group.assigned" size="small" :loading="quadAssigning" @click="confirmGroup(group)">本组确认入库</a-button>
+        </div>
+        <p class="quad-prompt">{{ group.prompt }}</p>
+        <div v-if="group.previews.length" class="quad-preview">
+          <figure v-for="item in group.previews" :key="item.race.id">
+            <img :src="item.imageUrl" alt="" />
+            <figcaption>{{ item.race.name }}</figcaption>
+          </figure>
+        </div>
       </div>
       <div class="ai-actions">
-        <a-button :disabled="quadGenerating" @click="quadOpen = false">取消</a-button>
-        <a-button :loading="quadGenerating" :disabled="quadSelected.length !== 4" @click="generateQuad">{{ quadPreviews.length ? '重新生成' : '开始生成' }}</a-button>
-        <a-button v-if="quadPreviews.length" type="primary" :loading="quadAssigning" :disabled="quadGenerating" @click="confirmQuad">确认入库</a-button>
+        <a-button :disabled="quadGenerating" @click="quadOpen = false">关闭</a-button>
+        <a-button :loading="quadGenerating" :disabled="!quadSelected.length" @click="generateQuad">{{ quadGroups.length ? '重新生成全部' : `开始生成（${quadGroupCount} 组）` }}</a-button>
+        <a-button v-if="quadHasPreview" type="primary" :loading="quadAssigning" :disabled="quadGenerating" @click="confirmQuad">全部确认入库</a-button>
       </div>
     </a-modal>
   </div>
@@ -353,6 +424,14 @@ onMounted(() => { load(); loadSyncLogs(); });
 .ai-preview{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:10px;margin-top:14px}
 .ai-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
 .quad-tip{color:var(--muted,#5b6f62);font-size:13px;margin:0 0 8px}
+.quad-tools{display:flex;gap:8px;margin-bottom:8px}
+.quad-progress{display:flex;align-items:center;gap:10px;margin:14px 0 4px;font-size:13px;color:var(--muted,#5b6f62)}
+.quad-progress-bar{flex:1;height:8px;border-radius:99px;background:var(--border,#e5e7eb);overflow:hidden}
+.quad-progress-bar span{display:block;height:100%;background:#16a34a;transition:width .4s}
+.quad-group{border:1px solid var(--border,#e5e7eb);border-radius:10px;padding:10px 12px;margin-top:10px}
+.quad-group-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.quad-status{margin-left:auto;font-size:12px;color:var(--muted,#5b6f62)}
+.quad-prompt{font-size:12px;color:var(--muted,#84938a);margin:6px 0 0;word-break:break-all}
 .quad-list{max-height:220px;overflow:auto;border:1px solid var(--border,#e5e7eb);border-radius:10px;padding:6px 12px}
 .quad-item{display:flex;align-items:center;gap:8px;padding:6px 0;cursor:pointer}
 .quad-race{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
