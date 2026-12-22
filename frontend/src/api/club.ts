@@ -1,4 +1,8 @@
 import {get,send} from './client';
+import type {Activity} from '../types/activity';
+import type {ActivityRoute} from './activity-route';
+import type {CorosDetail} from './coros-detail';
+import type {ActivitySamples} from '../views/activities/overview-data';
 
 export interface SharingSettings {
   shareActivity:boolean;shareDetail:boolean;shareHeartRate:boolean;
@@ -172,4 +176,16 @@ export const friendApi={
   cancel:(userId:string)=>send<JoinResult>('DELETE','/club/friends/'+encodeURIComponent(userId)+'/request'),
   remove:(userId:string)=>send<JoinResult>('DELETE','/club/friends/'+encodeURIComponent(userId)),
   homepage:(userId:string,page=1,pageSize=10)=>get<FriendHomepage>('/club/friends/'+encodeURIComponent(userId)+'/homepage?page='+page+'&pageSize='+pageSize),
+};
+
+/** 跑友共享运动详情：与本人详情同形状，后端已按共享设置脱敏。 */
+export interface SharedFullDetail{
+  ownerUserId:string;ownerNickname:string;ownerAvatar:string|null;self:boolean;
+  sharing:{detail:boolean;heartRate:boolean;dynamics:boolean;gps:boolean};
+  activity:Activity;providerDetail:CorosDetail|null;
+  route:ActivityRoute;samples:ActivitySamples|null;
+}
+export const sharedDetailApi={
+  full:(userId:string,activityId:string)=>get<SharedFullDetail>(
+    '/club/friends/'+encodeURIComponent(userId)+'/activities/'+encodeURIComponent(activityId)+'/full'),
 };
