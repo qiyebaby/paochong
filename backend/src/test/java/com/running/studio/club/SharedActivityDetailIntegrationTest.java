@@ -82,6 +82,8 @@ class SharedActivityDetailIntegrationTest {
         var full = shared.fullDetail(1L, 2L, 41L);
         assertNull(full.activity().averageHeartRate());
         assertNull(full.activity().maxHeartRate());
+        assertNull(full.ownerMaxHeartRate());
+        assertNull(full.ownerRestingHeartRate());
         assertNull(full.activity().averageCadence());
         assertNotNull(full.activity().vo2max());
         assertNotNull(full.samples());
@@ -94,10 +96,14 @@ class SharedActivityDetailIntegrationTest {
     }
 
     @Test void allOpenMatchesOwnDetail() {
+        jdbc.update("UPDATE user_profile SET max_heart_rate=186,resting_heart_rate=52 WHERE user_id=2");
         sharing(true, true, true, true);
         var full = shared.fullDetail(1L, 2L, 41L);
         assertEquals(150, full.activity().averageHeartRate());
         assertEquals(176, full.activity().averageCadence());
+        // 跑步分区用记录主人自己的最大/静息心率
+        assertEquals(186, full.ownerMaxHeartRate());
+        assertEquals(52, full.ownerRestingHeartRate());
         assertEquals(1, full.route().segments().size());
         assertEquals(2, full.route().segments().get(0).size());
         // 本人查看不受共享开关影响

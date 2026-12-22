@@ -35,7 +35,8 @@ public class SharedActivityDetailService {
     public record Sharing(boolean detail, boolean heartRate, boolean dynamics, boolean gps) {}
     public record FullDetail(String ownerUserId, String ownerNickname, String ownerAvatar, boolean self,
                              Sharing sharing, ActivityDtos.View activity, JsonNode providerDetail,
-                             ActivityRouteService.View route, ActivityRouteService.Samples samples) {}
+                             ActivityRouteService.View route, ActivityRouteService.Samples samples,
+                             Integer ownerMaxHeartRate, Integer ownerRestingHeartRate) {}
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
@@ -56,7 +57,7 @@ public class SharedActivityDetailService {
 
     public FullDetail fullDetail(Long viewer, long target, long activityId) {
         var rows = jdbc.queryForList("""
-                SELECT u.nickname,p.avatar,
+                SELECT u.nickname,p.avatar,p.max_heart_rate,p.resting_heart_rate,
                   COALESCE(s.share_activity,TRUE) AS share_activity,
                   COALESCE(s.share_detail,FALSE) AS share_detail,
                   COALESCE(s.share_heart_rate,FALSE) AS share_hr,
@@ -126,8 +127,12 @@ public class SharedActivityDetailService {
                 : new ActivityRouteService.View("NOT_SHARED", "对方未共享 GPS 路线", "WGS84",
                         List.of(), 0, Instant.now(), null);
 
+        // 跑步分区必须用记录主人自己的最大/静息心率，不能用查看者的；仅在详细+心率开放时下发。
+        boolean zoneParams = sharing.detail() && sharing.heartRate();
         return new FullDetail(String.valueOf(target), (String) profile.get("nickname"),
-                (String) profile.get("avatar"), self, sharing, activity, providerDetail, route, samples);
+                (String) profile.get("avatar"), self, sharing, activity, providerDetail, route, samples,
+                zoneParams && profile.get("max_heart_rate") instanceof Number n ? n.intValue() : null,
+                zoneParams && profile.get("resting_heart_rate") instanceof Number n ? n.intValue() : null);
     }
 
     private ActivityRouteService.View safeRoute(long owner, long activityId) {

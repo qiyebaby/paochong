@@ -54,7 +54,7 @@ function search() {
 function selectPeriod(value: Period) { period.value = value; if (value !== 'CUSTOM') search(); }
 function reset() { Object.assign(form, { keyword: '', range: null, sportType: undefined, provider: undefined, minDistance: undefined, maxDistance: undefined }); period.value = 'ALL'; applied.value = { sort: 'DATE', direction: 'DESC' }; search(); }
 function updateRange(value: unknown) { form.range = Array.isArray(value) && typeof value[0] === 'string' && typeof value[1] === 'string' ? [value[0], value[1]] : null; }
-async function open(record:Activity){const path='/activities/'+record.id;try{const failure=await router.push(path);await nextTick();if(!failure&&router.currentRoute.value.path===path)tabs.rename(path,activityTabTitle(record.sportType,record.startTime));}catch{error.value='详情页面打开失败，请重试';}}
+async function open(record:Activity){const path='/activities/'+record.id;tabs.open(path,activityTabTitle(record.sportType,record.startTime));try{const failure=await router.push(path);await nextTick();if(!failure&&router.currentRoute.value.path===path)tabs.rename(path,activityTabTitle(record.sportType,record.startTime));}catch{error.value='详情页面打开失败，请重试';}}
 function paginate(next: number, nextSize: number) { page.value = nextSize !== size.value ? 1 : next; size.value = nextSize; void load(); }
 function sortRecords(value: string) { const [sort, direction] = value.split(':'); if (!sorts.some(item => item.value === value)) return; applied.value = { ...applied.value, sort, direction }; page.value = 1; void load(); }
 function backgroundRefresh() { if (active && document.visibilityState === 'visible' && !inFlight.value) { void autoSync.ensure(); void load(true); } }

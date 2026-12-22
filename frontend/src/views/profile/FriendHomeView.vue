@@ -5,9 +5,11 @@ import {Button,Empty,message,Modal,Pagination,Spin} from 'ant-design-vue';
 import {friendApi,type FriendHomepage} from '../../api/club';
 import {errorMessage} from '../../api/client';
 import defaultAvatar from '../../assets/images/logo-mark.webp';
+import {useTabsStore} from '../../stores/tabs';
+import {activityTabTitle} from '../activities/tab-title';
 
 const props=defineProps<{id:string}>();
-const router=useRouter();
+const router=useRouter();const tabs=useTabsStore();
 const home=ref<FriendHomepage>();const loading=ref(false);const error=ref('');
 const page=ref(1);const pageSize=ref(10);
 const acting=ref(false);
@@ -42,8 +44,10 @@ async function copyCode(){
   try{await navigator.clipboard.writeText(home.value.runnerCode);message.success('跑友编码已复制');}
   catch{message.error('复制失败，请手动复制编码');}
 }
-function openDetail(activityId:string){
-  void router.push('/profile/friend/'+props.id+'/activities/'+activityId);
+function openDetail(item:{activityId:string;sportType:string;startTime:string}){
+  const path='/profile/friend/'+props.id+'/activities/'+item.activityId;
+  tabs.open(path,activityTabTitle(item.sportType,item.startTime));
+  void router.push(path);
 }
 async function relationAction(action:()=>Promise<{message:string}>){
   if(acting.value)return;acting.value=true;
@@ -93,7 +97,7 @@ onMounted(load);onActivated(load);
       </div>
       <ul v-if="home.recent.length" class="record-list">
        <li v-for="item in home.recent" :key="item.activityId" :class="{clickable:home.detailShared}"
-        @click="openDetail(item.activityId)">
+        @click="openDetail(item)">
         <div class="record-main">
          <strong>{{item.name||sportLabels[item.sportType]||'跑步'}}<span v-if="item.trainingLabel" class="training-chip">{{item.trainingLabel}}</span></strong>
          <span>{{dateText(item.startTime)}} · {{sportLabels[item.sportType]||item.sportType}}</span>
@@ -103,7 +107,7 @@ onMounted(load);onActivated(load);
         <div class="record-stat"><span>配速</span><strong>{{pace(item.distanceM,item.durationS)}}/km</strong></div>
         <div class="record-stat"><span>平均心率</span><strong>{{item.averageHeartRate??'—'}}<small v-if="item.averageHeartRate"> bpm</small></strong></div>
         <div class="record-stat"><span>步频</span><strong>{{item.averageCadence??'—'}}<small v-if="item.averageCadence"> spm</small></strong></div>
-        <Button size="small" class="detail-btn" @click.stop="openDetail(item.activityId)">查看详情</Button>
+        <Button size="small" class="detail-btn" @click.stop="openDetail(item)">查看详情</Button>
        </li>
       </ul>
       <Empty v-else description="该共享范围内暂无跑步记录"/>

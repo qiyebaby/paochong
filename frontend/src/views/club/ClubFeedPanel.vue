@@ -4,11 +4,13 @@ import {Empty,Pagination,Spin,message} from 'ant-design-vue';
 import {useRouter} from 'vue-router';
 import {clubActivityApi,clubMemberApi,type ClubFeedItem,type ClubMember} from '../../api/club';
 import {errorMessage} from '../../api/client';
+import {useTabsStore} from '../../stores/tabs';
+import {activityTabTitle} from '../activities/tab-title';
 
 const props=defineProps<{clubId:string;clubName?:string}>();
 const joins=ref<ClubMember[]>([]);
 const items=ref<ClubFeedItem[]>([]);const total=ref(0);const page=ref(1);const pageSize=10;
-const loading=ref(false);const loaded=ref(false);const router=useRouter();
+const loading=ref(false);const loaded=ref(false);const router=useRouter();const tabs=useTabsStore();
 const sportLabels:Record<string,string>={OUTDOOR_RUN:'户外跑',INDOOR_RUN:'室内跑',TRAIL_RUN:'越野跑'};
 function km(m:number|null){return m==null?'—':(m/1000).toFixed(2)+' km';}
 function duration(s:number|null){if(s==null)return '—';const h=Math.floor(s/3600),m=Math.floor(s%3600/60),sec=s%60;return (h?h+':':'')+String(m).padStart(2,'0')+':'+String(sec).padStart(2,'0');}
@@ -23,7 +25,7 @@ async function load(){if(!loaded.value)loading.value=true;try{const result=await
     .sort((a,b)=>+new Date(b.joinedAt)-+new Date(a.joinedAt)).slice(0,3);}catch{joins.value=[];}}
   else joins.value=[];}
  catch(cause){message.error(errorMessage(cause));}finally{loading.value=false;}}
-function openDetail(item:ClubFeedItem){void router.push({path:'/profile/friend/'+item.userId+'/activities/'+item.activityId,query:{from:'/club/'+props.clubId}});}
+function openDetail(item:ClubFeedItem){const path='/profile/friend/'+item.userId+'/activities/'+item.activityId;tabs.open(path,activityTabTitle(item.sportType,item.startTime));void router.push({path,query:{from:'/club/'+props.clubId}});}
 async function toggleHidden(item:ClubFeedItem){try{const result=await clubActivityApi.setHidden(item.activityId,!item.hidden);
  message.success(result.message);await load();}catch(cause){message.error(errorMessage(cause));}}
 onMounted(load);onActivated(load);watch(()=>props.clubId,load);

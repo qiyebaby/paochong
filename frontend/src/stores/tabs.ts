@@ -16,6 +16,10 @@ function titleFor(path:string,title:string){
   if(kind&&date&&Number(date[2])>=1&&Number(date[2])<=12&&Number(date[3])>=1&&Number(date[3])<=31)return kind+' · '+date[1]+'-'+date[2]!.padStart(2,'0')+'-'+date[3]!.padStart(2,'0');
   return '运动详情';
  }
+ if(/^\/profile\/friend\/[1-9]\d*\/activities\//.test(path)){
+  if(/^(户外跑|室内跑|越野跑|骑行|游泳|步行|力量训练|其他运动) · \d{4}-\d{2}-\d{2}$/.test(title))return title;
+  return '运动详情';
+ }
  if(/^\/profile\/friend\//.test(path))return title&&title!=='跑友主页'?title.slice(0,80):'跑友主页';
  if(/^\/club\//.test(path))return title&&title!=='跑团详情'?title.slice(0,80):'跑团详情';
  return titles[path]??title.slice(0,80);
@@ -50,7 +54,11 @@ export const useTabsStore=defineStore('workspace-tabs',()=>{
   tabs.value=next;persist();
  }
  function open(path:string,title:string){path=tabPath(path);if(!valid(path)||!accepts(path))return;
-  if(!tabs.value.some(tab=>tab.path===path)){tabs.value.push(create(path,title,path===home.value));persist();}
+  const existing=tabs.value.find(tab=>tab.path===path);
+  if(!existing){tabs.value.push(create(path,title,path===home.value));persist();}
+  else{const next=titleFor(path,title);const generic=['运动详情','跑友主页','跑团详情'];
+   // 来源页已用具体标题（如「户外跑 · 日期」）预开页签时，路由默认标题不能覆盖回去造成闪烁。
+   if(next!==existing.title&&!(generic.includes(next)&&!generic.includes(existing.title))){existing.title=next;persist();}}
   recent=recent.filter(item=>item!==path);recent.push(path);
  }
  function rename(path:string,title:string){path=tabPath(path);const tab=tabs.value.find(item=>item.path===path);if(!tab||path===home.value)return;const normalized=titleFor(path,title);if(tab.title!==normalized){tab.title=normalized;persist();}}

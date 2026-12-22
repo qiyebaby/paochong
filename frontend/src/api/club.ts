@@ -184,6 +184,7 @@ export interface SharedFullDetail{
   sharing:{detail:boolean;heartRate:boolean;dynamics:boolean;gps:boolean};
   activity:Activity;providerDetail:CorosDetail|null;
   route:ActivityRoute;samples:ActivitySamples|null;
+  ownerMaxHeartRate:number|null;ownerRestingHeartRate:number|null;
 }
 export const sharedDetailApi={
   full:(userId:string,activityId:string)=>get<SharedFullDetail>(
