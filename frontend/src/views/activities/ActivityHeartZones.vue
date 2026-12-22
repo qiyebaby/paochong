@@ -1,79 +1,37 @@
 <script setup lang="ts">
-import {computed,onMounted,ref} from 'vue';
+import {computed,onMounted,ref,watch} from 'vue';
 import {Empty} from 'ant-design-vue';
-import type {FitSample} from './overview-data';
-import {profileApi} from '../../api/profile';
+import {heartRateZoneApi,type HeartRateZones} from '../../api/hrzones';
 
-const props=defineProps<{samples?:FitSample[];sessionMaxHeartRate?:number|null;ownerMaxHeartRate?:number|null;ownerRestingHeartRate?:number|null;ownerNickname?:string}>();
-const profileMaxHr=ref<number|null>(null);
-const profileRestHr=ref<number|null>(null);
-const profileLoaded=ref(false);
-const sharedOwner=computed(()=>props.ownerNickname!==undefined||props.ownerMaxHeartRate!==undefined);
-onMounted(async()=>{if(sharedOwner.value){profileLoaded.value=true;return;}try{const profile=await profileApi.get();profileMaxHr.value=profile.maxHeartRate;profileRestHr.value=profile.restingHeartRate;}catch{/* 读取失败时用估算值 */}finally{profileLoaded.value=true;}});
-const maxHr=computed(()=>props.ownerMaxHeartRate??profileMaxHr.value??(props.sessionMaxHeartRate&&props.sessionMaxHeartRate>100?props.sessionMaxHeartRate:190));
-const restHr=computed(()=>props.ownerRestingHeartRate??profileRestHr.value??60);
-const fromProfile=computed(()=>props.ownerMaxHeartRate!=null||profileMaxHr.value!=null);
-
-// 区间边界按最大心率比例（与常见 7/5 区间划分一致）
-const ZONES7=[
-  {name:'恢复/热身',ratio:0.73,color:'#7cc4f5'},
-  {name:'轻松跑 (E)',ratio:0.83,color:'#4aa8e8'},
-  {name:'马拉松配速 (M)',ratio:0.89,color:'#36a174'},
-  {name:'乳酸阈值 (T)',ratio:0.92,color:'#f2c230'},
-  {name:'无氧耐力 (A)',ratio:0.96,color:'#f59e0b'},
-  {name:'最大摄氧 (I)',ratio:1.0,color:'#f0762b'},
-  {name:'爆发力训练 (R)',ratio:Infinity,color:'#ef646f'},
-];
-// 高驰 6 分区（心率版，名称与高驰一致，边界按最大心率比例）
-const ZONES6=[
-  {name:'积极恢复区',ratio:0.79,color:'#4aa8e8'},
-  {name:'有氧耐力区',ratio:0.89,color:'#31b2dd'},
-  {name:'有氧动力区',ratio:0.93,color:'#36a174'},
-  {name:'乳酸阈区',ratio:0.96,color:'#f2c230'},
-  {name:'速度耐力区',ratio:1.0,color:'#f0762b'},
-  {name:'无氧动力区',ratio:Infinity,color:'#ef646f'},
-];
-const ZONES5=[
-  {name:'恢复区',ratio:0.741,color:'#7cc4f5'},
-  {name:'有氧基础区',ratio:0.806,color:'#36a174'},
-  {name:'有氧动力区',ratio:0.871,color:'#f2c230'},
-  {name:'无氧阈值区',ratio:0.935,color:'#f59e0b'},
-  {name:'最大摄氧量区',ratio:Infinity,color:'#ef646f'},
-];
-
-const points=computed(()=>(props.samples??[])
-  .filter(s=>s.heartRate!=null&&s.heartRate>0&&s.timestamp)
-  .map(s=>({t:Date.parse(s.timestamp!),hr:s.heartRate!}))
-  .filter(s=>Number.isFinite(s.t))
-  .sort((a,b)=>a.t-b.t));
-
-function durations(zones:typeof ZONES7){
-  const bounds=zones.map(z=>z.ratio===Infinity?Infinity:Math.round(z.ratio*maxHr.value));
-  const seconds=zones.map(()=>0);
-  const list=points.value;
-  for(let i=0;i<list.length;i++){
-    const next=list[i+1];
-    const span=next?Math.min(30,Math.max(0,(next.t-list[i]!.t)/1000)):1;
-    const idx=bounds.findIndex(b=>list[i]!.hr<=b);
-    seconds[idx<0?zones.length-1:idx]+=span;
-  }
-  const total=seconds.reduce((a,b)=>a+b,0);
-  const raw=zones.map((_,i)=>total?seconds[i]!/total*100:0);
-  const floored=raw.map(v=>Math.floor(v*10)/10);
-  let remain=Math.round((100-floored.reduce((a,b)=>a+b,0))*10);
-  const order=raw.map((v,i)=>({i,frac:v*10-Math.floor(v*10)})).sort((a,b)=>b.frac-a.frac);
-  for(const o of order){if(remain<=0)break;floored[o.i]=Math.round((floored[o.i]+0.1)*10)/10;remain--;}
-  return zones.map((zone,i)=>({
-    ...zone,
-    range:i===0?'≤'+bounds[0]:bounds[i]===Infinity?'≥'+(bounds[i-1]+1):(bounds[i-1]+1)+'~'+bounds[i],
-    seconds:seconds[i]!,
-    percent:total?floored[i]!:0,
-  }));
+// 分区边界与时长统计由后端统一引擎计算（LTHR/HRR/HRMAX/年龄估算），前端只展示。
+// 本人详情按 activityId 拉取；共享详情由后端用记录主人参数算好后传入 zones。
+const props=defineProps<{activityId?:string;zones?:HeartRateZones|null;ownerNickname?:string}>();
+const fetched=ref<HeartRateZones|null>(null);
+const error=ref('');
+async function load(){
+  if(props.zones!==undefined||!props.activityId)return;
+  try{fetched.value=await heartRateZoneApi.forActivity(props.activityId);error.value='';}
+  catch{fetched.value=null;error.value='心率分区暂时无法读取';}
 }
-const zones7=computed(()=>durations(ZONES7));
-const zones5=computed(()=>durations(ZONES5));
-const zones6=computed(()=>durations(ZONES6));
-const hasData=computed(()=>zones7.value.some(z=>z.seconds>0));
+onMounted(load);
+watch(()=>props.activityId,load);
+const data=computed(()=>props.zones!==undefined?props.zones:fetched.value);
+const COLORS=['#7cc4f5','#4aa8e8','#31b2dd','#36a174','#f2c230','#f59e0b','#ef646f'];
+function color(count:number,index:number){
+  const palette=count===5?['#7cc4f5','#36a174','#f2c230','#f59e0b','#ef646f']
+    :count===6?['#4aa8e8','#31b2dd','#36a174','#f2c230','#f0762b','#ef646f']:COLORS;
+  return palette[index]??'#999';
+}
+function range(zone:{minHeartRate:number|null;maxHeartRate:number|null}){
+  if(zone.minHeartRate==null)return '≤'+zone.maxHeartRate;
+  if(zone.maxHeartRate==null)return '≥'+zone.minHeartRate;
+  return zone.minHeartRate+'~'+zone.maxHeartRate;
+}
+const hasData=computed(()=>!!data.value?.available&&data.value.validSeconds>0);
+const sourceLabel=computed(()=>{
+  const src=data.value?.source;
+  return src==='AGE_ESTIMATE'?'年龄公式估算':src==='COROS'?'设备资料':src==='USER'?'个人资料':src??'';
+});
 function clock(seconds:number){
   const v=Math.round(seconds);
   const h=Math.floor(v/3600);
@@ -83,42 +41,25 @@ function clock(seconds:number){
 <template>
 <section class="zones-panel">
   <header><h2>心率分区</h2></header>
-  <template v-if="hasData">
+  <template v-if="data?.available">
     <div class="zones-columns">
-      <div class="zones-column">
-        <h3>5 区间</h3>
-        <div v-for="zone in zones5" :key="zone.name" class="zone-row">
-          <div class="zone-name"><strong>{{zone.name}}</strong><span>{{zone.range}} bpm</span></div>
-          <div class="zone-track"><div class="zone-bar" :style="{width:Math.max(zone.percent,zone.seconds?1.5:0)+'%',background:zone.color}"/></div>
-          <div class="zone-value"><strong>{{zone.percent.toFixed(1)}}%</strong><span>{{clock(zone.seconds)}}</span></div>
-        </div>
-      </div>
-      <div class="zones-column">
-        <h3>6 区间（高驰）</h3>
-        <div v-for="zone in zones6" :key="zone.name" class="zone-row">
-          <div class="zone-name"><strong>{{zone.name}}</strong><span>{{zone.range}} bpm</span></div>
-          <div class="zone-track"><div class="zone-bar" :style="{width:Math.max(zone.percent,zone.seconds?1.5:0)+'%',background:zone.color}"/></div>
-          <div class="zone-value"><strong>{{zone.percent.toFixed(1)}}%</strong><span>{{clock(zone.seconds)}}</span></div>
-        </div>
-      </div>
-      <div class="zones-column">
-        <h3>7 区间</h3>
-        <div v-for="zone in zones7" :key="zone.name" class="zone-row">
-          <div class="zone-name"><strong>{{zone.name}}</strong><span>{{zone.range}} bpm</span></div>
-          <div class="zone-track"><div class="zone-bar" :style="{width:Math.max(zone.percent,zone.seconds?1.5:0)+'%',background:zone.color}"/></div>
+      <div v-for="set in data.sets" :key="set.zoneCount" class="zones-column">
+        <h3>{{set.zoneCount}} 区间{{set.zoneCount===6?'（高驰）':''}}</h3>
+        <div v-for="(zone,i) in set.zones" :key="zone.name" class="zone-row">
+          <div class="zone-name"><strong>{{zone.name}}</strong><span>{{range(zone)}} bpm</span></div>
+          <div class="zone-track"><div class="zone-bar" :style="{width:Math.max(zone.percent,zone.seconds?1.5:0)+'%',background:color(set.zoneCount,i)}"/></div>
           <div class="zone-value"><strong>{{zone.percent.toFixed(1)}}%</strong><span>{{clock(zone.seconds)}}</span></div>
         </div>
       </div>
     </div>
     <div class="zones-basis">
-      <span v-if="ownerNickname&&fromProfile">本次区间基于{{ownerNickname}}的心率：最大心率 {{maxHr}}，静息心率 {{restHr}}（对方个人资料）</span>
-      <span v-else-if="ownerNickname">本次区间基于：最大心率 {{maxHr}}（对方个人资料未填写，按本次活动估算），静息心率 {{restHr}}。</span>
-      <span v-else-if="fromProfile">本次区间基于：最大心率 {{maxHr}}，静息心率 {{restHr}}（个人资料）</span>
-      <span v-else>本次区间基于：最大心率 {{maxHr}}（{{profileLoaded?'个人资料未填写，按本次活动估算':'读取个人资料中'}}），静息心率 {{restHr}}。在个人资料中填写最大/静息心率后自动按你的数值计算。</span>
-      <span>占比按 FIT 采样时长计算，合计可能与总用时差 1~2 秒（采样取整）。6 区间为高驰心率分区（积极恢复→无氧动力），边界按最大心率比例划分。</span>
+      <span>本次分区基于{{ownerNickname?ownerNickname+'的':''}}心率参数计算：<template v-if="data.maxHeartRate">最大心率 {{data.maxHeartRate}} bpm</template><template v-if="data.restingHeartRate">，静息心率 {{data.restingHeartRate}} bpm</template><template v-if="data.lactateThresholdHeartRate">，乳酸阈值心率 {{data.lactateThresholdHeartRate}} bpm</template>；当前模型：{{data.modelLabel}}；参数来源：{{sourceLabel}}。</span>
+      <span v-if="data.source==='AGE_ESTIMATE'">最大心率为年龄公式估算值，当前心率分区仅供训练参考，在个人资料填写最大/静息/乳酸阈值心率后自动按你的数值计算。</span>
+      <span v-if="!hasData">暂无心率采样，仅显示分区边界。</span>
+      <span>占比按 FIT 采样相邻时间差累计，暂停与长间隔不计入。</span>
     </div>
   </template>
-  <Empty v-else :image="Empty.PRESENTED_IMAGE_SIMPLE" description="暂无心率采样，无法计算分区"/>
+  <Empty v-else :image="Empty.PRESENTED_IMAGE_SIMPLE" :description="error||data?.message||'暂无心率采样，无法计算分区'"/>
 </section>
 </template>
 <style scoped>
