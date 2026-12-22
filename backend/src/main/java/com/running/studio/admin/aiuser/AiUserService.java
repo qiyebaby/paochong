@@ -259,8 +259,8 @@ public class AiUserService {
         jdbc.update("INSERT INTO sys_user(id,username,nickname,password_hash,role,enabled,is_ai,created_at) VALUES(?,?,?,?,'USER',TRUE,TRUE,CURRENT_TIMESTAMP)",
                 id, username, nick, encoder.encode(UUID.randomUUID().toString()));
         int age = switch (cfg.ageRange()) { case "18-20" -> 19; case "30-40" -> 35; case "40-50" -> 45; case "50+" -> 55; default -> 26; };
-        jdbc.update("INSERT INTO user_profile(user_id,avatar,age,signature,max_heart_rate,resting_heart_rate) VALUES(?,?,?,?,?,?)",
-                id, avatar(nick, cfg.genderPref()), age, cfg.signature() == null || cfg.signature().isBlank() ? pick(SIGNATURES) : cfg.signature(),
+        jdbc.update("INSERT INTO user_profile(user_id,avatar,birth_year,birth_approx,signature,max_heart_rate,resting_heart_rate) VALUES(?,?,?,?,?,?,?)",
+                id, avatar(nick, cfg.genderPref()), java.time.LocalDate.now().getYear() - age, true, cfg.signature() == null || cfg.signature().isBlank() ? pick(SIGNATURES) : cfg.signature(),
                 220 - age, 55 + random.nextInt(15));
         club.ensureRunnerCode(id);
         if (count("SELECT COUNT(*) FROM running_data_sharing WHERE user_id=?", id) == 0)

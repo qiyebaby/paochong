@@ -4,9 +4,6 @@ import com.running.studio.activity.route.ActivityRouteService;
 import com.running.studio.activity.service.ActivityService;
 import java.sql.Timestamp;
 import java.time.Instant;
-import java.time.LocalDate;
-import java.time.Period;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -74,15 +71,12 @@ public class HeartRateZoneService {
 
     public HeartRateZoneEngine.Params currentParams(long user) {
         var rows = jdbc.queryForList(
-                "SELECT age,birth_date,max_heart_rate,resting_heart_rate,lactate_threshold_heart_rate,sources_json "
+                "SELECT birth_year,birth_month,max_heart_rate,resting_heart_rate,lactate_threshold_heart_rate,sources_json "
                         + "FROM user_profile WHERE user_id=?", user);
         if (rows.isEmpty()) return new HeartRateZoneEngine.Params(null, null, null, null, "USER");
         var row = rows.get(0);
-        Integer age = row.get("age") instanceof Number n ? n.intValue() : null;
-        if (age == null && row.get("birth_date") instanceof java.sql.Date date) {
-            int years = Period.between(date.toLocalDate(), LocalDate.now(ZoneId.of("Asia/Shanghai"))).getYears();
-            if (years >= 1 && years <= 120) age = years;
-        }
+        Integer age = com.running.studio.profile.BirthAge.currentAge(
+                num(row, "birth_year"), num(row, "birth_month"));
         String sources = String.valueOf(row.getOrDefault("sources_json", "{}"));
         String source = sources.contains("COROS") && !sources.contains("USER") ? "COROS" : "USER";
         return new HeartRateZoneEngine.Params(age, num(row, "max_heart_rate"),

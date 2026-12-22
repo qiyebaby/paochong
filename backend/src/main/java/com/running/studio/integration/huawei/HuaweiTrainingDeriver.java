@@ -20,9 +20,10 @@ public final class HuaweiTrainingDeriver {
     public static int baseMaxHeartRate(JdbcTemplate jdbc, Long user) {
         Integer profileMax = null, age = null;
         try {
-            var rows = jdbc.query("SELECT max_heart_rate, age FROM user_profile WHERE user_id=?",
-                (rs, i) -> new Integer[]{(Integer) rs.getObject(1), (Integer) rs.getObject(2)}, user);
-            if (!rows.isEmpty()) { profileMax = rows.get(0)[0]; age = rows.get(0)[1]; }
+            var rows = jdbc.query("SELECT max_heart_rate, birth_year, birth_month FROM user_profile WHERE user_id=?",
+                (rs, i) -> new Integer[]{(Integer) rs.getObject(1), (Integer) rs.getObject(2), (Integer) rs.getObject(3)}, user);
+            if (!rows.isEmpty()) { profileMax = rows.get(0)[0];
+                age = com.running.studio.profile.BirthAge.currentAge(rows.get(0)[1], rows.get(0)[2]); }
         } catch (Exception ignored) { }
         if (profileMax != null && profileMax >= 120) return profileMax;
         try {

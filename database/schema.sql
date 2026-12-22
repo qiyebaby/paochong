@@ -576,3 +576,11 @@ INSERT INTO heart_rate_zone_rule(zone_model,zone_count,zone_number,zone_name,low
 INSERT INTO heart_rate_zone_rule(zone_model,zone_count,zone_number,zone_name,lower_ratio,upper_ratio,display_order) SELECT 'LTHR',7,5,'无氧耐力 (A)',0.97,1.0,5 WHERE NOT EXISTS(SELECT 1 FROM heart_rate_zone_rule WHERE zone_model='LTHR' AND zone_count=7 AND zone_number=5);
 INSERT INTO heart_rate_zone_rule(zone_model,zone_count,zone_number,zone_name,lower_ratio,upper_ratio,display_order) SELECT 'LTHR',7,6,'最大摄氧 (I)',1.0,1.05,6 WHERE NOT EXISTS(SELECT 1 FROM heart_rate_zone_rule WHERE zone_model='LTHR' AND zone_count=7 AND zone_number=6);
 INSERT INTO heart_rate_zone_rule(zone_model,zone_count,zone_number,zone_name,lower_ratio,upper_ratio,display_order) SELECT 'LTHR',7,7,'爆发力训练 (R)',1.05,NULL,7 WHERE NOT EXISTS(SELECT 1 FROM heart_rate_zone_rule WHERE zone_model='LTHR' AND zone_count=7 AND zone_number=7);
+
+-- 出生年月：年龄改为动态计算，不再每年手改。存量 age 迁移为近似出生年（标注 birth_approx），
+-- 已有 birth_date 的拆年月。保存出生年月时会清空旧 age 列，迁移不会复活已清除的值。
+ALTER TABLE user_profile ADD COLUMN IF NOT EXISTS birth_year INTEGER;
+ALTER TABLE user_profile ADD COLUMN IF NOT EXISTS birth_month INTEGER;
+ALTER TABLE user_profile ADD COLUMN IF NOT EXISTS birth_approx BOOLEAN NOT NULL DEFAULT FALSE;
+UPDATE user_profile SET birth_year=YEAR(birth_date),birth_month=MONTH(birth_date) WHERE birth_year IS NULL AND birth_date IS NOT NULL;
+UPDATE user_profile SET birth_year=YEAR(CURRENT_DATE)-age,birth_approx=TRUE WHERE birth_year IS NULL AND age IS NOT NULL AND age>=1 AND age<=120;
