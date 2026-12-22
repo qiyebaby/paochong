@@ -49,8 +49,8 @@ onMounted(()=>{void loadAi();void load();void loadDisplay();void loadDownloads()
 <template>
  <div class="settings-page">
   <div class="admin-heading"><div><h1>系统配置</h1><p>统一管理平台服务配置，修改后由系统直接读取。</p></div><span class="tag neutral">{{canWrite?'可维护配置':'只读权限'}}</span></div>
-  <div class="settings-layout">
-   <aside class="panel settings-nav">
+  <div class="panel settings-layout">
+   <aside class="settings-nav">
     <button class="settings-tab" :class="{on:activeTab==='basic'}" @click="activeTab='basic'"><span class="tab-title">基础配置</span><small>公开访问地址等</small></button>
     <button class="settings-tab" :class="{on:activeTab==='map'}" @click="activeTab='map'"><span class="tab-title">地图配置</span><small>高德授权与底图显示</small></button>
     <button class="settings-tab" :class="{on:activeTab==='sync'}" @click="activeTab='sync'"><span class="tab-title">轨迹与同步</span><small>自动获取额度与频率</small></button>
@@ -124,16 +124,19 @@ onMounted(()=>{void loadAi();void load();void loadDisplay();void loadDownloads()
 </template>
 
 <style scoped>
-.settings-layout{display:grid;grid-template-columns:216px minmax(0,1fr);gap:20px;align-items:start}
-.settings-content{display:flex;flex-direction:column;gap:18px;min-width:0}
-.settings-nav{padding:10px;position:sticky;top:116px;display:flex;flex-direction:column;gap:2px}
-.settings-tab{text-align:left;background:none;border:none;cursor:pointer;padding:12px 14px;border-radius:11px;color:inherit;width:100%}
+.settings-layout{display:grid;grid-template-columns:224px minmax(0,1fr);align-items:stretch;overflow:hidden}
+.settings-content{display:flex;flex-direction:column;min-width:0}
+.settings-content .settings-card{border:none;box-shadow:none;background:transparent;border-radius:0;max-width:none}
+.settings-content .settings-card+.settings-card{border-top:1px solid var(--border)}
+.settings-content>.page-alert{margin:18px 30px 0}
+.settings-nav{padding:16px 12px;border-right:1px solid var(--border);background:var(--soft);display:flex;flex-direction:column;gap:2px}
+.settings-tab{display:flex;flex-direction:column;align-items:flex-start;text-align:left;background:none;border:none;cursor:pointer;padding:12px 14px;border-radius:11px;color:inherit;width:100%}
 .settings-tab.on{background:var(--blue-soft)}
-.tab-title{display:block;font-size:15px;font-weight:600}
+.settings-tab .tab-title{display:block;font-size:15px;font-weight:600;text-align:left;padding:0;max-width:none;white-space:normal}
 .settings-tab.on .tab-title{color:var(--blue-text)}
 .tab-title em{font-style:normal;font-size:11px;font-weight:400;color:var(--muted);border:1px solid var(--border);border-radius:99px;padding:1px 7px;margin-left:6px;vertical-align:2px}
-.settings-tab small{display:block;font-size:12px;color:var(--muted);margin-top:3px}
-.settings-card{padding:24px 28px;max-width:1000px}
+.settings-tab small{display:block;font-size:12px;color:var(--muted);margin-top:3px;text-align:left}
+.settings-card{padding:26px 30px}
 .settings-card-heading{display:flex;gap:14px;align-items:flex-start;padding-bottom:6px}
 .settings-card-heading h2{font-size:17px;margin:0 0 5px}
 .settings-card-heading p{font-size:13px;color:var(--muted)}
@@ -154,5 +157,5 @@ onMounted(()=>{void loadAi();void load();void loadDisplay();void loadDownloads()
 .settings-placeholder p{font-size:13px;color:var(--muted)}
 .downloads-limit{display:flex;gap:10px;align-items:center;color:var(--muted);font-size:13px;flex-shrink:0}
 .downloads-limit :deep(.ant-input-number){width:130px}
-@media(max-width:850px){.settings-layout{grid-template-columns:1fr}.settings-nav{position:static;flex-direction:row;flex-wrap:wrap}.settings-tab{width:auto}.settings-card{padding:20px}.settings-row{flex-direction:column;align-items:flex-start;gap:12px}.settings-input{width:100%;max-width:100%}}
+@media(max-width:850px){.settings-layout{grid-template-columns:1fr}.settings-nav{border-right:none;border-bottom:1px solid var(--border);flex-direction:row;flex-wrap:wrap}.settings-tab{width:auto}.settings-card{padding:20px}.settings-row{flex-direction:column;align-items:flex-start;gap:12px}.settings-input{width:100%;max-width:100%}}
 </style>

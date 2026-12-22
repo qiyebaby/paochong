@@ -8,6 +8,7 @@ import { errorMessage } from '../../api/client';
 const races = ref<Race[]>([]);
 const syncLogs = ref<RaceSyncLog[]>([]);
 const syncing = ref(false);
+const activeTab = ref<'maintain' | 'sync'>('maintain');
 const keyword = ref('');
 const drawerOpen = ref(false);
 const editingId = ref<number | null>(null);
@@ -34,7 +35,7 @@ async function load() {
   catch (e) { message.error(errorMessage(e)); }
 }
 async function loadSyncLogs() {
-  try { syncLogs.value = await raceApi.adminSyncLogs(); }
+  try { syncLogs.value = await raceApi.adminSyncLogs(100); }
   catch (e) { message.error(errorMessage(e)); }
 }
 async function manualSync() {
@@ -276,14 +277,14 @@ onMounted(() => { load(); loadSyncLogs(); });
 <template>
   <div class="admin-races">
     <header>
-      <h1>赛事管理</h1>
-      <span class="tools">
-        <a-input v-model:value="keyword" placeholder="搜索赛事、城市" allow-clear style="width:200px" @press-enter="load" @change="load" />
-        <a-button @click="openQuad">批量 AI 配图（四宫格）</a-button>
-        <a-button type="primary" @click="openCreate">新增赛事</a-button>
-      </span>
+      <div><h1>赛事管理</h1><p class="subtitle">维护赛事数据，并核查官方链接与报名状态。</p></div>
     </header>
-    <section class="sync-panel">
+    <div class="race-tabs" role="tablist">
+      <button role="tab" :class="{ on: activeTab === 'maintain' }" @click="activeTab = 'maintain'">赛事维护</button>
+      <button role="tab" :class="{ on: activeTab === 'sync' }" @click="activeTab = 'sync'">赛事拉取</button>
+    </div>
+    <template v-if="activeTab === 'sync'">
+    <section class="panel sync-panel">
       <div class="sync-head">
         <div>
           <strong>赛事数据同步</strong>
@@ -291,21 +292,37 @@ onMounted(() => { load(); loadSyncLogs(); });
         </div>
         <a-button type="primary" :loading="syncing" @click="manualSync">手动同步</a-button>
       </div>
-      <a-table :data-source="syncLogs" row-key="id" size="small" :pagination="false"
-        :locale="{ emptyText: '暂无同步记录，点「手动同步」核查一次。' }">
-        <a-table-column title="时间">
+      <a-table :data-source="syncLogs" row-key="id" size="small"
+        :pagination="{ pageSize: 10, showSizeChanger: true, pageSizeOptions: ['10', '20', '50'], showTotal: (t: number) => '共 ' + t + ' 条记录' }"
+        :scroll="{ x: 980 }" :locale="{ emptyText: '暂无同步记录，点「手动同步」核查一次。' }">
+        <a-table-column title="同步时间" width="170">
           <template #default="{ record }">{{ record.triggeredAt?.replace('T', ' ').slice(0, 16) }}</template>
         </a-table-column>
-        <a-table-column title="触发">
-          <template #default="{ record }">{{ record.triggerType === 'WEEKLY' ? '每周自动' : '手动' }}</template>
+        <a-table-column title="触发方式" width="110">
+          <template #default="{ record }"><span class="tag" :class="record.triggerType === 'WEEKLY' ? 'blue' : 'neutral'">{{ record.triggerType === 'WEEKLY' ? '每周自动' : '手动' }}</span></template>
         </a-table-column>
-        <a-table-column title="核查场次" data-index="checkedCount" />
-        <a-table-column title="链接可达" data-index="reachableCount" />
-        <a-table-column title="状态变化" data-index="statusChanges" />
-        <a-table-column title="结果说明" data-index="message" />
+        <a-table-column title="结果" width="90">
+          <template #default="{ record }"><span class="tag" :class="record.message?.startsWith('同步失败') ? 'danger-tag' : 'success'">{{ record.message?.startsWith('同步失败') ? '失败' : '成功' }}</span></template>
+        </a-table-column>
+        <a-table-column title="核查场次" data-index="checkedCount" width="100" />
+        <a-table-column title="链接可达" data-index="reachableCount" width="100" />
+        <a-table-column title="状态变化" data-index="statusChanges" width="100" />
+        <a-table-column title="结果说明">
+          <template #default="{ record }"><span class="sync-message">{{ record.message || '-' }}</span></template>
+        </a-table-column>
       </a-table>
     </section>
-    <a-table :data-source="races" row-key="id" :pagination="{ pageSize: 20, showSizeChanger: true, pageSizeOptions: ['10', '20', '50'], showTotal: (t: number) => '共 ' + t + ' 场' }">
+    </template>
+    <template v-else>
+    <div class="race-toolbar">
+      <a-input v-model:value="keyword" placeholder="搜索赛事、城市" allow-clear style="width:240px" @press-enter="load" @change="load" />
+      <span class="tools">
+        <a-button @click="openQuad">批量 AI 配图（四宫格）</a-button>
+        <a-button type="primary" @click="openCreate">新增赛事</a-button>
+      </span>
+    </div>
+    <section class="panel race-table-panel">
+    <a-table :data-source="races" row-key="id" :pagination="{ pageSize: 10, showSizeChanger: true, pageSizeOptions: ['10', '20', '50'], showTotal: (t: number) => '共 ' + t + ' 场' }">
       <a-table-column title="图片" width="92">
         <template #default="{ record }"><img v-if="record.imageUrl" :src="record.imageUrl" class="race-thumb" alt="" /><span v-else class="no-image">默认图</span></template>
       </a-table-column>
@@ -326,6 +343,8 @@ onMounted(() => { load(); loadSyncLogs(); });
         </template>
       </a-table-column>
     </a-table>
+    </section>
+    </template>
     <a-drawer v-model:open="drawerOpen" :title="editingId ? '编辑赛事' : '新增赛事'" width="520">
       <a-form layout="vertical">
         <a-form-item label="赛事图片（城市地标横图，自动裁剪 640×360）">
@@ -404,12 +423,22 @@ onMounted(() => { load(); loadSyncLogs(); });
 </template>
 
 <style scoped>
-.admin-races header{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
-.admin-races h1{margin:0;font-size:22px}
+.admin-races header{margin-bottom:16px}
+.admin-races h1{margin:0;font-size:24px}
+.subtitle{font-size:13px;margin-top:4px}
+.race-tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin-bottom:18px}
+.race-tabs button{background:none;border:none;cursor:pointer;padding:10px 18px;font-size:15px;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}
+.race-tabs button.on{color:var(--blue-text);font-weight:600;border-bottom-color:var(--blue)}
+.race-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
 .tools{display:flex;gap:8px}
-.sync-panel{border:1px solid var(--border,#e5e7eb);border-radius:12px;padding:14px 16px;margin-bottom:14px;background:var(--surface,#fff)}
-.sync-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:10px}
-.sync-head p{margin:4px 0 0;color:var(--muted,#5b6f62);font-size:13px;max-width:760px}
+.race-table-panel{padding:8px 18px 4px}
+.sync-panel{padding:20px 22px 8px}
+.danger-tag{color:#dc2626;background:rgba(220,38,38,.1)}
+.sync-message{color:var(--muted);font-size:13px}
+.sync-panel :deep(.ant-table table){table-layout:fixed}
+.sync-panel :deep(.ant-table-thead th){white-space:nowrap}
+.sync-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:16px}
+.sync-head p{margin:4px 0 0;color:var(--muted);font-size:13px;max-width:760px;line-height:1.7}
 .sync-head .ant-btn{flex-shrink:0}
 .race-thumb{width:72px;aspect-ratio:16/9;object-fit:cover;border-radius:6px}
 .no-image{color:var(--muted,#84938a);font-size:12px}
