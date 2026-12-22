@@ -25,8 +25,9 @@ public class ClubController {
     private final ClubActivityService activities;
     private final ClubStatsService stats;
     private final RunnerFriendService friends;
+    private final SharedActivityDetailService sharedDetail;
 
-    public ClubController(ClubService club, ClubManagementService clubs, ClubMemberService members, ClubActivityService activities, ClubStatsService stats, RunnerFriendService friends) { this.club = club; this.clubs = clubs; this.members = members; this.activities = activities; this.stats = stats; this.friends = friends; }
+    public ClubController(ClubService club, ClubManagementService clubs, ClubMemberService members, ClubActivityService activities, ClubStatsService stats, RunnerFriendService friends, SharedActivityDetailService sharedDetail) { this.club = club; this.clubs = clubs; this.members = members; this.activities = activities; this.stats = stats; this.friends = friends; this.sharedDetail = sharedDetail; }
 
     @GetMapping("/me")
     public ApiResponse<ClubService.Me> me(Authentication auth) {
@@ -278,6 +279,13 @@ public class ClubController {
     public ApiResponse<RunnerFriendService.Homepage> friendHomepage(Authentication auth, @PathVariable long userId,
             @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "10") int pageSize) {
         return ApiResponse.success(friends.homepage(CurrentUser.id(auth), userId, page, pageSize));
+    }
+
+    /** 跑友共享运动详情：与本人运动详情同形状，后端按共享设置脱敏，前端复用同一详情页。 */
+    @GetMapping("/friends/{userId}/activities/{activityId}/full")
+    public ApiResponse<SharedActivityDetailService.FullDetail> sharedFullDetail(Authentication auth,
+            @PathVariable long userId, @PathVariable long activityId) {
+        return ApiResponse.success(sharedDetail.fullDetail(CurrentUser.id(auth), userId, activityId));
     }
 
     @PutMapping("/sharing")

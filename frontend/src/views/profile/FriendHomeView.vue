@@ -43,7 +43,6 @@ async function copyCode(){
   catch{message.error('复制失败，请手动复制编码');}
 }
 function openDetail(activityId:string){
-  if(!home.value?.detailShared){message.info('对方未开放运动详情查看');return;}
   void router.push('/profile/friend/'+props.id+'/activities/'+activityId);
 }
 async function relationAction(action:()=>Promise<{message:string}>){
@@ -90,7 +89,7 @@ onMounted(load);onActivated(load);
      <section class="panel record-panel">
       <div class="record-head">
        <h3>运动记录</h3>
-       <span>共享范围：{{historyLabel}} · 共 {{home.recentTotal}} 条{{home.detailShared?' · 点击记录查看运动详情':' · 对方未开放详情'}}</span>
+       <span>共享范围：{{historyLabel}} · 共 {{home.recentTotal}} 条{{home.detailShared?' · 点击记录查看运动详情':' · 未开放详细指标，点击只看基础数据'}}</span>
       </div>
       <ul v-if="home.recent.length" class="record-list">
        <li v-for="item in home.recent" :key="item.activityId" :class="{clickable:home.detailShared}"
@@ -104,7 +103,7 @@ onMounted(load);onActivated(load);
         <div class="record-stat"><span>配速</span><strong>{{pace(item.distanceM,item.durationS)}}/km</strong></div>
         <div class="record-stat"><span>平均心率</span><strong>{{item.averageHeartRate??'—'}}<small v-if="item.averageHeartRate"> bpm</small></strong></div>
         <div class="record-stat"><span>步频</span><strong>{{item.averageCadence??'—'}}<small v-if="item.averageCadence"> spm</small></strong></div>
-        <Button v-if="home.detailShared" size="small" class="detail-btn" @click.stop="openDetail(item.activityId)">查看详情</Button>
+        <Button size="small" class="detail-btn" @click.stop="openDetail(item.activityId)">查看详情</Button>
        </li>
       </ul>
       <Empty v-else description="该共享范围内暂无跑步记录"/>

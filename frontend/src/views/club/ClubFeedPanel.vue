@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import {computed,onActivated,onMounted,ref,watch} from 'vue';
-import {Empty,Modal,Pagination,Spin,message} from 'ant-design-vue';
-import {clubActivityApi,clubMemberApi,type ClubActivityDetail,type ClubFeedItem,type ClubMember} from '../../api/club';
+import {onActivated,onMounted,ref,watch} from 'vue';
+import {Empty,Pagination,Spin,message} from 'ant-design-vue';
+import {useRouter} from 'vue-router';
+import {clubActivityApi,clubMemberApi,type ClubFeedItem,type ClubMember} from '../../api/club';
 import {errorMessage} from '../../api/client';
 
 const props=defineProps<{clubId:string;clubName?:string}>();
 const joins=ref<ClubMember[]>([]);
 const items=ref<ClubFeedItem[]>([]);const total=ref(0);const page=ref(1);const pageSize=10;
-const loading=ref(false);const loaded=ref(false);const detail=ref<ClubActivityDetail>();const detailOpen=ref(false);const detailLoading=ref(false);
+const loading=ref(false);const loaded=ref(false);const router=useRouter();
 const sportLabels:Record<string,string>={OUTDOOR_RUN:'户外跑',INDOOR_RUN:'室内跑',TRAIL_RUN:'越野跑'};
 function km(m:number|null){return m==null?'—':(m/1000).toFixed(2)+' km';}
 function duration(s:number|null){if(s==null)return '—';const h=Math.floor(s/3600),m=Math.floor(s%3600/60),sec=s%60;return (h?h+':':'')+String(m).padStart(2,'0')+':'+String(sec).padStart(2,'0');}
@@ -22,19 +23,9 @@ async function load(){if(!loaded.value)loading.value=true;try{const result=await
     .sort((a,b)=>+new Date(b.joinedAt)-+new Date(a.joinedAt)).slice(0,3);}catch{joins.value=[];}}
   else joins.value=[];}
  catch(cause){message.error(errorMessage(cause));}finally{loading.value=false;}}
-async function openDetail(item:ClubFeedItem){detailOpen.value=true;detailLoading.value=true;detail.value=undefined;
- try{detail.value=await clubActivityApi.detail(props.clubId,item.activityId);}
- catch(cause){message.error(errorMessage(cause));detailOpen.value=false;}finally{detailLoading.value=false;}}
+function openDetail(item:ClubFeedItem){void router.push({path:'/profile/friend/'+item.userId+'/activities/'+item.activityId,query:{from:'/club/'+props.clubId}});}
 async function toggleHidden(item:ClubFeedItem){try{const result=await clubActivityApi.setHidden(item.activityId,!item.hidden);
  message.success(result.message);await load();}catch(cause){message.error(errorMessage(cause));}}
-const routeSegments=computed(()=>{const segments=(detail.value?.routeSegments??[]).filter(seg=>seg.length>1);const all=segments.flat();if(all.length<2)return [];
- const lats=all.map(p=>p.latitude),lngs=all.map(p=>p.longitude);
- const minLat=Math.min(...lats),maxLat=Math.max(...lats),minLng=Math.min(...lngs),maxLng=Math.max(...lngs);
- const spanLat=Math.max(maxLat-minLat,1e-6),spanLng=Math.max(maxLng-minLng,1e-6);
- const scale=Math.min(560/spanLng,200/spanLat);
- const offsetX=(600-spanLng*scale)/2,offsetY=(240-spanLat*scale)/2;
- return segments.map(seg=>seg.map(p=>((p.longitude-minLng)*scale+offsetX).toFixed(1)+','+(240-((p.latitude-minLat)*scale+offsetY)).toFixed(1)).join(' '));});
-const routePoints=computed(()=>routeSegments.value.join(' '));
 onMounted(load);onActivated(load);watch(()=>props.clubId,load);
 </script>
 <template>
@@ -64,34 +55,13 @@ onMounted(load);onActivated(load);watch(()=>props.clubId,load);
      </div>
     </div>
     <div class="feed-actions">
-     <button v-if="item.detailAvailable" type="button" class="studio-button small" @click="openDetail(item)">查看详情</button>
-     <span v-else class="muted">未开放详情</span>
+     <button type="button" class="studio-button small" @click="openDetail(item)">查看详情</button>
      <button v-if="item.self" type="button" class="studio-button small ghost" @click="toggleHidden(item)">{{item.hidden?'取消隐藏':'隐藏此条'}}</button>
     </div>
    </li>
   </ul>
   <Pagination v-if="total>pageSize" v-model:current="page" :total="total" :page-size="pageSize" size="small" class="feed-page" @change="load"/>
  </Spin>
- <Modal v-model:open="detailOpen" :title="detail?detail.nickname+' 的运动详情':'运动详情'" :footer="null" width="640px">
-  <Spin :spinning="detailLoading">
-   <template v-if="detail">
-    <p class="detail-meta">{{when(detail.startTime)}} · {{sportLabels[detail.sportType]??detail.sportType}} · {{detail.activityName}}</p>
-    <div class="detail-grid">
-     <div><span>距离</span><strong>{{km(detail.distanceM)}}</strong></div>
-     <div><span>用时</span><strong>{{duration(detail.durationS)}}</strong></div>
-     <div><span>平均配速</span><strong>{{pace(detail)}}</strong></div>
-     <div><span>平均心率</span><strong>{{detail.averageHeartRate?detail.averageHeartRate+' bpm':'未共享'}}</strong></div>
-     <div><span>最大心率</span><strong>{{detail.maxHeartRate?detail.maxHeartRate+' bpm':'未共享'}}</strong></div>
-     <div><span>平均步频</span><strong>{{detail.averageCadence?detail.averageCadence+' spm':'未共享'}}</strong></div>
-     <div><span>累计爬升</span><strong>{{detail.totalAscent!=null?Math.round(detail.totalAscent)+' m':'—'}}</strong></div>
-     <div><span>卡路里</span><strong>{{detail.calories!=null?Math.round(detail.calories)+' kcal':'—'}}</strong></div>
-     <div><span>VO₂max</span><strong>{{detail.vo2max!=null?detail.vo2max.toFixed(1):'—'}}</strong></div>
-    </div>
-    <svg v-if="routeSegments.length" class="route-svg" viewBox="0 0 600 240"><polyline v-for="(seg,i) in routeSegments" :key="i" :points="seg"/></svg>
-    <p v-else class="detail-meta">{{detail.gpsShared?'暂无 GPS 轨迹数据':'GPS 路线未共享（成员默认隐藏精确路线）'}}</p>
-   </template>
-  </Spin>
- </Modal>
 </template>
 <style scoped>
 .feed-hint{font-size:12px;color:var(--muted);margin:0 0 8px}
