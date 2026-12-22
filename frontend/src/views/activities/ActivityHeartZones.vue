@@ -4,14 +4,15 @@ import {Empty} from 'ant-design-vue';
 import type {FitSample} from './overview-data';
 import {profileApi} from '../../api/profile';
 
-const props=defineProps<{samples?:FitSample[];sessionMaxHeartRate?:number|null}>();
+const props=defineProps<{samples?:FitSample[];sessionMaxHeartRate?:number|null;ownerMaxHeartRate?:number|null;ownerRestingHeartRate?:number|null;ownerNickname?:string}>();
 const profileMaxHr=ref<number|null>(null);
 const profileRestHr=ref<number|null>(null);
 const profileLoaded=ref(false);
-onMounted(async()=>{try{const profile=await profileApi.get();profileMaxHr.value=profile.maxHeartRate;profileRestHr.value=profile.restingHeartRate;}catch{/* 读取失败时用估算值 */}finally{profileLoaded.value=true;}});
-const maxHr=computed(()=>profileMaxHr.value??(props.sessionMaxHeartRate&&props.sessionMaxHeartRate>100?props.sessionMaxHeartRate:190));
-const restHr=computed(()=>profileRestHr.value??60);
-const fromProfile=computed(()=>profileMaxHr.value!=null);
+const sharedOwner=computed(()=>props.ownerNickname!==undefined||props.ownerMaxHeartRate!==undefined);
+onMounted(async()=>{if(sharedOwner.value){profileLoaded.value=true;return;}try{const profile=await profileApi.get();profileMaxHr.value=profile.maxHeartRate;profileRestHr.value=profile.restingHeartRate;}catch{/* 读取失败时用估算值 */}finally{profileLoaded.value=true;}});
+const maxHr=computed(()=>props.ownerMaxHeartRate??profileMaxHr.value??(props.sessionMaxHeartRate&&props.sessionMaxHeartRate>100?props.sessionMaxHeartRate:190));
+const restHr=computed(()=>props.ownerRestingHeartRate??profileRestHr.value??60);
+const fromProfile=computed(()=>props.ownerMaxHeartRate!=null||profileMaxHr.value!=null);
 
 // 区间边界按最大心率比例（与常见 7/5 区间划分一致）
 const ZONES7=[
@@ -110,7 +111,9 @@ function clock(seconds:number){
       </div>
     </div>
     <div class="zones-basis">
-      <span v-if="fromProfile">本次区间基于：最大心率 {{maxHr}}，静息心率 {{restHr}}（个人资料）</span>
+      <span v-if="ownerNickname&&fromProfile">本次区间基于{{ownerNickname}}的心率：最大心率 {{maxHr}}，静息心率 {{restHr}}（对方个人资料）</span>
+      <span v-else-if="ownerNickname">本次区间基于：最大心率 {{maxHr}}（对方个人资料未填写，按本次活动估算），静息心率 {{restHr}}。</span>
+      <span v-else-if="fromProfile">本次区间基于：最大心率 {{maxHr}}，静息心率 {{restHr}}（个人资料）</span>
       <span v-else>本次区间基于：最大心率 {{maxHr}}（{{profileLoaded?'个人资料未填写，按本次活动估算':'读取个人资料中'}}），静息心率 {{restHr}}。在个人资料中填写最大/静息心率后自动按你的数值计算。</span>
       <span>占比按 FIT 采样时长计算，合计可能与总用时差 1~2 秒（采样取整）。6 区间为高驰心率分区（积极恢复→无氧动力），边界按最大心率比例划分。</span>
     </div>

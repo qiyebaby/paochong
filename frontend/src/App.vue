@@ -23,7 +23,7 @@ dayjs.locale('zh-cn');
 const tabs = useTabsStore();
 const auth = useAuthStore(); const route = useRoute(); const router = useRouter();
 const isAdmin=computed(()=>auth.status?.user?.role==='ADMIN');const home=computed(()=>accountHome(auth.status));const accountScope=computed(()=>auth.status?.user?auth.status.user.id+':'+(auth.status.user.role??'USER'):'anonymous');
-const title = computed(() => String(route.meta.title ?? '跑虫'));
+const title = computed(() => {const tab=tabs.tabs.find(item=>item.path===route.path);return tab&&!['运动详情','跑友主页','跑团详情'].includes(tab.title)?tab.title:String(route.meta.title ?? '跑虫');});
 const signedIn = computed(() => auth.status?.authenticated && !['/login','/register'].includes(route.path));
 const antConfig = computed(() => ({ algorithm: appearance.theme === 'dark' ? antTheme.darkAlgorithm : antTheme.defaultAlgorithm, token: { colorPrimary: visual.settings.primary, colorTextLightSolid:visual.buttonText, colorBgContainer:visual.surface, colorBgElevated:visual.surface, colorBgLayout:visual.background, colorText:visual.text, colorTextSecondary:visual.muted, colorTextPlaceholder:visual.placeholder, colorBorder:visual.border, borderRadius:visual.settings.radius, fontSize:15,fontSizeSM:13,fontFamily: 'Segoe UI, Microsoft YaHei UI, Microsoft YaHei, sans-serif' } }));
 const permissionScope=computed(()=>auth.status?.user?.permissions?.join('|')??'');
