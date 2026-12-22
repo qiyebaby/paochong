@@ -44,7 +44,7 @@ function clock(seconds:number){
   <template v-if="data?.available">
     <div class="zones-columns">
       <div v-for="set in data.sets" :key="set.zoneCount" class="zones-column">
-        <h3>{{set.zoneCount}} 区间{{set.zoneCount===6?'（高驰）':''}}</h3>
+        <h3>{{set.zoneCount}} 区间</h3>
         <div v-for="(zone,i) in set.zones" :key="zone.name" class="zone-row">
           <div class="zone-name"><strong>{{zone.name}}</strong><span>{{range(zone)}} bpm</span></div>
           <div class="zone-track"><div class="zone-bar" :style="{width:Math.max(zone.percent,zone.seconds?1.5:0)+'%',background:color(set.zoneCount,i)}"/></div>
