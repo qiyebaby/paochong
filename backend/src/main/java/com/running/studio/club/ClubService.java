@@ -64,7 +64,7 @@ public class ClubService {
     public String ensureRunnerCode(Long user) {
         requireUser(user);
         try {
-            jdbc.update("INSERT INTO user_profile(user_id) SELECT ? WHERE NOT EXISTS(SELECT 1 FROM user_profile WHERE user_id=?)", user, user);
+            jdbc.update("INSERT INTO user_profile(user_id) SELECT ? WHERE NOT EXISTS(SELECT 1 FROM (SELECT * FROM user_profile) _seed WHERE user_id=?)", user, user);
         } catch (DuplicateKeyException ignored) { /* 并发建档，行已存在 */ }
         for (int attempt = 0; attempt < 20; attempt++) {
             String existing = jdbc.queryForObject("SELECT runner_code FROM user_profile WHERE user_id=?", String.class, user);
@@ -148,7 +148,7 @@ public class ClubService {
     public Sharing sharing(Long user) {
         requireUser(user);
         try {
-            jdbc.update("INSERT INTO running_data_sharing(user_id,share_activity,share_detail,share_heart_rate,share_running_dynamics,share_gps,share_history,share_history_days) SELECT ?,TRUE,FALSE,FALSE,FALSE,FALSE,TRUE,30 WHERE NOT EXISTS(SELECT 1 FROM running_data_sharing WHERE user_id=?)", user, user);
+            jdbc.update("INSERT INTO running_data_sharing(user_id,share_activity,share_detail,share_heart_rate,share_running_dynamics,share_gps,share_history,share_history_days) SELECT ?,TRUE,FALSE,FALSE,FALSE,FALSE,TRUE,30 WHERE NOT EXISTS(SELECT 1 FROM (SELECT * FROM running_data_sharing) _seed WHERE user_id=?)", user, user);
         } catch (DuplicateKeyException ignored) { /* 并发建行 */ }
         return jdbc.queryForObject("SELECT share_activity,share_detail,share_heart_rate,share_running_dynamics,share_gps,share_history,COALESCE(share_history_days,30),COALESCE(homepage_visible,TRUE) FROM running_data_sharing WHERE user_id=?",
                 (row, index) -> new Sharing(row.getBoolean(1), row.getBoolean(2), row.getBoolean(3), row.getBoolean(4), row.getBoolean(5), row.getBoolean(6), row.getInt(7), row.getBoolean(8)), user);

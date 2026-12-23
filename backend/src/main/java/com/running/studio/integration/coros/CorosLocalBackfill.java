@@ -40,7 +40,7 @@ public class CorosLocalBackfill {
             }
             for(Long device:jdbc.query("SELECT DISTINCT device_config_id FROM running_activity WHERE user_id=? AND provider_code='COROS' AND deleted=FALSE AND device_config_id IS NOT NULL",(row,index)->row.getLong(1),user)){details.normalizeSaved(user,device);routes.backfill(user,device);}
         }
-        if(!users.isEmpty())jdbc.update("INSERT INTO sys_setting(id,setting_key,setting_value) SELECT COALESCE(MAX(id),0)+1,'coros.local-backfill.v1','completed' FROM sys_setting HAVING NOT EXISTS(SELECT 1 FROM sys_setting WHERE setting_key='coros.local-backfill.v1')");
+        if(!users.isEmpty())jdbc.update("INSERT INTO sys_setting(id,setting_key,setting_value) SELECT COALESCE(MAX(id),0)+1,'coros.local-backfill.v1','completed' FROM sys_setting HAVING NOT EXISTS(SELECT 1 FROM (SELECT * FROM sys_setting) _seed WHERE setting_key='coros.local-backfill.v1')");
         return new Result(count("running_activity","provider_code='COROS' AND deleted=FALSE"),bound,unresolved,count("coros_activity_detail","1=1"),count("running_activity_route","status IN ('AVAILABLE','NO_GPS','NOT_SUPPORTED')"));
     }
     private void add(Map<String,Set<Binding>> evidence,String id,long device,Integer type){if(id!=null&&!id.isBlank())evidence.computeIfAbsent(id,key->new HashSet<>()).add(new Binding(device,type));}
