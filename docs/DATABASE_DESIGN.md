@@ -42,7 +42,7 @@
 
 正式文件data/h2/ai_running_studio.mv.db，H22.2.224，SpringBoot通过统一application.yml连接，schema.sql/data.sql唯一幂等初始化入口。本批次未引入Flyway（旧设计被ADR023替代），没有Redis/MySQL依赖。
 
-sys_user：BIGINT id主键、username唯一、nickname、created_at TIMESTAMP(3)。sys_setting：BIGINT id主键、setting_key唯一、setting_value、updated_at TIMESTAMP(3)。ID采用MP ASSIGN_ID；仅首次插入local用户、studio.name及schema.version。启动不覆盖已有设置，唯一索引及重复键测试通过。
+sys_user：BIGINT id主键、username唯一、nickname、created_at DATETIME(3)。sys_setting：BIGINT id主键、setting_key唯一、setting_value、updated_at DATETIME(3)。ID采用MP ASSIGN_ID；仅首次插入local用户、studio.name及schema.version。启动不覆盖已有设置，唯一索引及重复键测试通过。
 
 实际文件库读写、完整上下文重启、正式服务进程重启、ZIP一致备份及隔离恢复均通过。备份data/backups，恢复验证data/restore；当前仅基础表，无运动原始文件；原地恢复按停机保留原副本方案操作，不暴露HTTP恢复接口。备份只追加，自动保留清理待后续单独验证后启用，避免误删副本。
 
