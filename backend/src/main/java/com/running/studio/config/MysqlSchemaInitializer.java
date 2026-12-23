@@ -73,7 +73,7 @@ public class MysqlSchemaInitializer {
             connection.setAutoCommit(true);
             run(connection, "CREATE TABLE IF NOT EXISTS schema_migration ("
                     + "version VARCHAR(20) PRIMARY KEY, file_name VARCHAR(200) NOT NULL,"
-                    + "applied_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+                    + "applied_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3))");
             if (!isApplied(connection, "V001")) {
                 if (!tableExists(connection, "sys_user")) {
                     for (String sql : readStatements("sql/mysql_master.sql")) execute(connection, sql);
