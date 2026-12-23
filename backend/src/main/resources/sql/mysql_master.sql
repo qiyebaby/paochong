@@ -1,6 +1,8 @@
 -- ============================================================
 -- 跑虫 MySQL 全量建库脚本 mysql_master.sql（V001 基线）
--- 适用：MySQL 8.0+ / MariaDB 10.6+，字符集 utf8mb4
+-- 适用：MySQL 5.7+ / 8.0+ / MariaDB 10.6+，字符集 utf8mb4
+-- 注：TIMESTAMP(3) 默认值必须写 CURRENT_TIMESTAMP(3)，5.7 要求精度匹配（写 CURRENT_TIMESTAMP 报 1067）；
+--     CHECK 约束在 5.7 只解析不生效，8.0+ 才真正校验，不影响建库。
 -- 用法（全新安装，执行一次即可）：
 --   1. CREATE DATABASE paochong CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 --   2. mysql -u <用户> -p paochong < mysql_master.sql
@@ -13,14 +15,14 @@ CREATE TABLE IF NOT EXISTS sys_user (
   id BIGINT PRIMARY KEY,
   username VARCHAR(64) NOT NULL,
   nickname VARCHAR(100) NOT NULL,
-  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   CONSTRAINT uq_sys_user_username UNIQUE (username)
 );
 CREATE TABLE IF NOT EXISTS sys_setting (
   id BIGINT PRIMARY KEY,
   setting_key VARCHAR(100) NOT NULL,
   setting_value VARCHAR(8000) NOT NULL,
-  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   CONSTRAINT uq_sys_setting_key UNIQUE (setting_key)
 );
 ALTER TABLE sys_setting MODIFY COLUMN setting_value VARCHAR(8000) NOT NULL;
@@ -165,8 +167,8 @@ ALTER TABLE sys_user ADD CONSTRAINT ck_user_role CHECK(role IN ('ADMIN','USER'))
 CREATE INDEX idx_user_admin ON sys_user(role,enabled,created_at);
 CREATE TABLE IF NOT EXISTS sys_role_permission(role_code VARCHAR(16) NOT NULL,permission_code VARCHAR(64) NOT NULL,PRIMARY KEY(role_code,permission_code));
 CREATE TABLE IF NOT EXISTS sys_user_permission(user_id BIGINT NOT NULL,permission_code VARCHAR(64) NOT NULL,PRIMARY KEY(user_id,permission_code),CONSTRAINT fk_user_permission FOREIGN KEY(user_id) REFERENCES sys_user(id));
-CREATE TABLE IF NOT EXISTS sys_platform(code VARCHAR(32) PRIMARY KEY,name VARCHAR(100) NOT NULL,enabled BOOLEAN NOT NULL,version INTEGER NOT NULL DEFAULT 0,updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP);
-CREATE TABLE IF NOT EXISTS sys_admin_audit(id BIGINT AUTO_INCREMENT PRIMARY KEY,actor_id BIGINT NOT NULL,operation VARCHAR(64) NOT NULL,target VARCHAR(100) NOT NULL,created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,CONSTRAINT fk_admin_actor FOREIGN KEY(actor_id) REFERENCES sys_user(id));
+CREATE TABLE IF NOT EXISTS sys_platform(code VARCHAR(32) PRIMARY KEY,name VARCHAR(100) NOT NULL,enabled BOOLEAN NOT NULL,version INTEGER NOT NULL DEFAULT 0,updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3));
+CREATE TABLE IF NOT EXISTS sys_admin_audit(id BIGINT AUTO_INCREMENT PRIMARY KEY,actor_id BIGINT NOT NULL,operation VARCHAR(64) NOT NULL,target VARCHAR(100) NOT NULL,created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),CONSTRAINT fk_admin_actor FOREIGN KEY(actor_id) REFERENCES sys_user(id));
 
 -- schema7: normalized training labels and persistent route/supplement queue.
 ALTER TABLE running_activity ADD COLUMN training_code VARCHAR(40);
@@ -186,7 +188,7 @@ CREATE INDEX idx_route_retry ON running_activity_route(user_id,status,next_attem
 CREATE TABLE IF NOT EXISTS user_profile (
   user_id BIGINT PRIMARY KEY,avatar LONGTEXT,age INTEGER,birth_date DATE,weight_kg DECIMAL(6,2),signature VARCHAR(200),
   manual_fields LONGTEXT NOT NULL DEFAULT ('[]'),sources_json LONGTEXT NOT NULL DEFAULT ('{}'),
-  version INTEGER NOT NULL DEFAULT 0,last_prompt_date DATE,updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  version INTEGER NOT NULL DEFAULT 0,last_prompt_date DATE,updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   CONSTRAINT fk_profile_owner FOREIGN KEY(user_id) REFERENCES sys_user(id) ON DELETE CASCADE,
   CONSTRAINT ck_profile_age CHECK(age BETWEEN 1 AND 120),CONSTRAINT ck_profile_weight CHECK(weight_kg BETWEEN 20 AND 500)
 );
@@ -194,7 +196,7 @@ ALTER TABLE user_profile ADD COLUMN max_heart_rate INTEGER;
 ALTER TABLE user_profile ADD COLUMN resting_heart_rate INTEGER;
 CREATE TABLE IF NOT EXISTS user_profile_sync (
   device_config_id BIGINT PRIMARY KEY,user_id BIGINT NOT NULL,status VARCHAR(32) NOT NULL DEFAULT 'PENDING',
-  next_attempt_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  next_attempt_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   CONSTRAINT fk_profile_sync_owner FOREIGN KEY(device_config_id,user_id) REFERENCES user_device_config(id,user_id) ON DELETE CASCADE
 );
 
@@ -212,7 +214,7 @@ CREATE TABLE IF NOT EXISTS manual_import_log (
   success_count INTEGER NOT NULL DEFAULT 0,
   skipped_count INTEGER NOT NULL DEFAULT 0,
   failed_count INTEGER NOT NULL DEFAULT 0,
-  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   CONSTRAINT fk_manual_import_user FOREIGN KEY(user_id) REFERENCES sys_user(id)
 );
 CREATE INDEX idx_manual_import_user ON manual_import_log(user_id,created_at,id);
@@ -238,8 +240,8 @@ CREATE TABLE IF NOT EXISTS running_club (
   member_count INTEGER NOT NULL DEFAULT 1,
   status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
   deleted BOOLEAN NOT NULL DEFAULT FALSE,
-  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   CONSTRAINT uq_running_club_code UNIQUE (club_code),
   CONSTRAINT fk_running_club_owner FOREIGN KEY (owner_user_id) REFERENCES sys_user(id),
   CONSTRAINT ck_running_club_join CHECK (join_type IN ('PUBLIC','APPROVAL','INVITE')),
@@ -253,9 +255,9 @@ CREATE TABLE IF NOT EXISTS running_club_member (
   user_id BIGINT NOT NULL,
   role VARCHAR(16) NOT NULL DEFAULT 'MEMBER',
   status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
-  joined_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  joined_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   CONSTRAINT uq_club_member UNIQUE (club_id,user_id),
   CONSTRAINT fk_club_member_club FOREIGN KEY (club_id) REFERENCES running_club(id),
   CONSTRAINT fk_club_member_user FOREIGN KEY (user_id) REFERENCES sys_user(id),
@@ -272,8 +274,8 @@ CREATE TABLE IF NOT EXISTS running_club_application (
   status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
   reviewed_by BIGINT,
   reviewed_at TIMESTAMP(3),
-  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   CONSTRAINT fk_club_application_club FOREIGN KEY (club_id) REFERENCES running_club(id),
   CONSTRAINT fk_club_application_user FOREIGN KEY (user_id) REFERENCES sys_user(id),
   CONSTRAINT ck_club_application_status CHECK (status IN ('PENDING','APPROVED','REJECTED','CANCELLED'))
@@ -287,8 +289,8 @@ CREATE TABLE IF NOT EXISTS running_club_invitation (
   invitee_user_id BIGINT NOT NULL,
   status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
   expires_at TIMESTAMP(3),
-  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   CONSTRAINT fk_club_invitation_club FOREIGN KEY (club_id) REFERENCES running_club(id),
   CONSTRAINT fk_club_invitation_inviter FOREIGN KEY (inviter_user_id) REFERENCES sys_user(id),
   CONSTRAINT fk_club_invitation_invitee FOREIGN KEY (invitee_user_id) REFERENCES sys_user(id),
@@ -305,8 +307,8 @@ CREATE TABLE IF NOT EXISTS running_data_sharing (
   share_gps BOOLEAN NOT NULL DEFAULT FALSE,
   share_history BOOLEAN NOT NULL DEFAULT TRUE,
   share_history_days INTEGER NOT NULL DEFAULT 30,
-  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   CONSTRAINT fk_data_sharing_user FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
 );
 -- 跑友主页可见开关（默认开启，关闭后他人搜得到人但看不了主页）。
@@ -327,7 +329,7 @@ CREATE TABLE IF NOT EXISTS running_club_operation_log (
   operation_type VARCHAR(64) NOT NULL,
   target_user_id BIGINT,
   operation_detail VARCHAR(1000),
-  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   CONSTRAINT fk_club_log_club FOREIGN KEY (club_id) REFERENCES running_club(id),
   CONSTRAINT fk_club_log_operator FOREIGN KEY (operator_user_id) REFERENCES sys_user(id),
   CONSTRAINT fk_club_log_target FOREIGN KEY (target_user_id) REFERENCES sys_user(id)
@@ -339,8 +341,8 @@ CREATE TABLE IF NOT EXISTS running_activity_visibility (
   activity_id BIGINT PRIMARY KEY,
   user_id BIGINT NOT NULL,
   hidden BOOLEAN NOT NULL DEFAULT FALSE,
-  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   CONSTRAINT fk_activity_visibility_activity FOREIGN KEY (activity_id) REFERENCES running_activity(id) ON DELETE CASCADE,
   CONSTRAINT fk_activity_visibility_user FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
 );
@@ -369,8 +371,8 @@ CREATE TABLE IF NOT EXISTS ai_user_config (
   probability INTEGER NOT NULL DEFAULT 70,
   daily_max INTEGER NOT NULL DEFAULT 1,
   last_active_at TIMESTAMP(3),
-  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   CONSTRAINT fk_ai_config_user FOREIGN KEY(user_id) REFERENCES sys_user(id) ON DELETE CASCADE,
   CONSTRAINT ck_ai_level CHECK(level IN ('BEGINNER','NORMAL','ADVANCED','LONG')),
   CONSTRAINT ck_ai_probability CHECK(probability BETWEEN 0 AND 100)
@@ -380,7 +382,7 @@ CREATE TABLE IF NOT EXISTS ai_user_log (
   user_id BIGINT NOT NULL,
   action VARCHAR(40) NOT NULL,
   detail VARCHAR(500),
-  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   CONSTRAINT fk_ai_log_user FOREIGN KEY(user_id) REFERENCES sys_user(id) ON DELETE CASCADE
 );
 CREATE INDEX idx_ai_log_user ON ai_user_log(user_id,created_at);
@@ -391,7 +393,7 @@ CREATE TABLE IF NOT EXISTS ai_impersonation_token (
   user_id BIGINT NOT NULL,
   admin_id BIGINT,
   expires_at TIMESTAMP(3) NOT NULL,
-  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   CONSTRAINT fk_ai_impersonate_user FOREIGN KEY(user_id) REFERENCES sys_user(id) ON DELETE CASCADE
 );
 
@@ -399,7 +401,7 @@ CREATE TABLE IF NOT EXISTS ai_impersonation_token (
 CREATE TABLE IF NOT EXISTS running_club_read_state (
   club_id BIGINT NOT NULL,
   user_id BIGINT NOT NULL,
-  last_read_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_read_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (club_id,user_id),
   CONSTRAINT fk_club_read_club FOREIGN KEY (club_id) REFERENCES running_club(id),
   CONSTRAINT fk_club_read_user FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
@@ -411,8 +413,8 @@ CREATE TABLE IF NOT EXISTS running_runner_friend (
   requester_id BIGINT NOT NULL,
   addressee_id BIGINT NOT NULL,
   status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
-  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   CONSTRAINT uq_runner_friend_pair UNIQUE (requester_id,addressee_id),
   CONSTRAINT ck_runner_friend_self CHECK (requester_id<>addressee_id),
   CONSTRAINT ck_runner_friend_status CHECK (status IN ('PENDING','ACCEPTED','REJECTED')),
@@ -428,7 +430,7 @@ CREATE TABLE IF NOT EXISTS auth_remember_token (
   user_id BIGINT NOT NULL,
   auth_version INT NOT NULL DEFAULT 0,
   expires_at TIMESTAMP(3) NOT NULL,
-  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   CONSTRAINT fk_remember_user FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
 );
 CREATE INDEX idx_remember_user ON auth_remember_token(user_id);
@@ -465,8 +467,8 @@ CREATE TABLE IF NOT EXISTS race_event (
   image_url LONGTEXT,
   landmark VARCHAR(100),
   source_verified_at TIMESTAMP(3),
-  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
 );
 CREATE INDEX idx_race_date ON race_event(race_date);
 CREATE TABLE IF NOT EXISTS race_announcement (
@@ -478,7 +480,7 @@ CREATE TABLE IF NOT EXISTS race_announcement (
   source_name VARCHAR(100),
   published_at DATE,
   is_official BOOLEAN NOT NULL DEFAULT TRUE,
-  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   CONSTRAINT fk_race_announcement_race FOREIGN KEY (race_id) REFERENCES race_event(id) ON DELETE CASCADE
 );
 CREATE INDEX idx_race_announcement_race ON race_announcement(race_id);
@@ -486,7 +488,7 @@ CREATE TABLE IF NOT EXISTS user_race_favorite (
   user_id BIGINT NOT NULL,
   race_id BIGINT NOT NULL,
   kind VARCHAR(20) NOT NULL DEFAULT 'FAVORITE',
-  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (user_id, race_id),
   CONSTRAINT fk_race_favorite_user FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE,
   CONSTRAINT fk_race_favorite_race FOREIGN KEY (race_id) REFERENCES race_event(id) ON DELETE CASCADE
@@ -502,7 +504,7 @@ ALTER TABLE race_event ADD COLUMN last_link_ok BOOLEAN;
 ALTER TABLE race_event ADD COLUMN last_checked_at TIMESTAMP(3);
 CREATE TABLE IF NOT EXISTS race_sync_log (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,
-  triggered_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  triggered_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   trigger_type VARCHAR(20) NOT NULL,
   checked_count INTEGER NOT NULL DEFAULT 0,
   reachable_count INTEGER NOT NULL DEFAULT 0,
@@ -518,8 +520,8 @@ CREATE TABLE IF NOT EXISTS user_hr_param_history (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,
   user_id BIGINT NOT NULL,age INTEGER,max_heart_rate INTEGER,resting_heart_rate INTEGER,
   lactate_threshold_heart_rate INTEGER,zone_model VARCHAR(20),source VARCHAR(32),
-  data_confidence VARCHAR(20),effective_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  data_confidence VARCHAR(20),effective_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   CONSTRAINT fk_hr_history_owner FOREIGN KEY(user_id) REFERENCES sys_user(id) ON DELETE CASCADE
 );
 CREATE INDEX idx_hr_history_user_time ON user_hr_param_history(user_id,effective_at DESC);
