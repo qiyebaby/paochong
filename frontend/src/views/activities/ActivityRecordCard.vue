@@ -103,7 +103,7 @@ function number(value: number | null | undefined) { return value == null || !Num
 .run-pace-content,.run-duration-content{display:flex;flex-direction:column;align-items:flex-start;gap:3px}
 .run-pace-content{min-width:88px}.run-duration-content{min-width:100px}
 .run-distance{display:block;width:100%;padding-block:0;background:none;border-top:0;border-right:0;border-bottom:0;font:inherit;color:inherit;text-align:left;cursor:pointer}.run-distance:hover .run-value strong{color:var(--blue)}.run-distance:focus-visible{outline:2px solid var(--blue);outline-offset:2px;border-radius:6px}
-.run-distance-content{display:grid;grid-template-columns:88px auto;align-items:center;column-gap:14px;min-width:204px}
+.run-distance-content{display:grid;grid-template-columns:88px minmax(0,1fr);align-items:center;column-gap:14px;width:264px}
 .run-distance-metric{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0}.run-distance-training{display:flex;align-items:center;justify-content:flex-start;min-width:0}
 .run-distance-training :deep(.training-label){justify-content:flex-start}.run-distance-training :deep(.training-badge){justify-content:flex-start;text-align:left}
 .run-value{display:flex;align-items:baseline;gap:4px;white-space:nowrap;font-variant-numeric:tabular-nums}.run-value strong{font-size:var(--record-distance-size,26px);font-weight:700;line-height:1.1;letter-spacing:-.4px}.run-value small{font-size:12px;color:var(--muted);font-weight:400}
