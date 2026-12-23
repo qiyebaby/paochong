@@ -36,23 +36,23 @@ function number(value: number | null | undefined) { return value == null || !Num
                     class="run-type">{{ sport(record.sportType) }}</span>
             </span></button>
         <button type="button" class="run-primary run-distance" :aria-label="'查看详情：运动距离 ' + distance(record.distanceM) + '公里'" @click="emit('detail')">
-            <div class="run-distance-metric">
+            <div class="cell-content run-distance-content"><div class="run-distance-metric">
                 <div class="run-value"><strong>{{ distance(record.distanceM) }}</strong><small>km</small></div>
                 <span class="run-value-label"><StudioIcon name="route"/>运动距离</span>
             </div>
-            <div class="run-distance-training"><ActivityTrainingLabel :record="record" /></div>
+            <div class="run-distance-training"><ActivityTrainingLabel :record="record" /></div></div>
         </button>
-        <div class="run-primary run-pace" :aria-label="'平均配速：' + pace(record.averagePaceSeconds)">
+        <div class="run-primary run-pace" :aria-label="'平均配速：' + pace(record.averagePaceSeconds)"><div class="cell-content run-pace-content">
             <div class="run-value">
                 <strong>{{ pace(record.averagePaceSeconds).replace('/km', '') }}</strong><small>/km</small></div><span
                 class="run-value-label"><StudioIcon name="gauge"/>平均配速</span>
-        </div>
-        <div class="run-primary run-duration" :aria-label="'总运动时长：' + duration(record.durationS)">
+        </div></div>
+        <div class="run-primary run-duration" :aria-label="'总运动时长：' + duration(record.durationS)"><div class="cell-content run-duration-content">
             <div class="run-value"><strong>{{ duration(record.durationS) }}</strong></div><span class="run-value-label">
                 <StudioIcon name="clock" />总运动时长
             </span>
-        </div>
-        <div class="run-secondary">
+        </div></div>
+        <div class="run-secondary"><div class="cell-content run-secondary-content">
             <Tooltip :title="record.maxHeartRate == null ? '平均心率' : '平均心率 · 最高心率 ' + number(record.maxHeartRate) + ' bpm'"
                 :color="appearance.surface" :overlay-inner-style="tooltipStyle" :trigger="['hover', 'focus']"
                 :mouse-enter-delay="0.15"><span class="run-secondary-item heart-metric" tabindex="0"
@@ -78,7 +78,7 @@ function number(value: number | null | undefined) { return value == null || !Num
                     <ActivitySportIcon sport-type="OUTDOOR_RUN" />
                     <b>{{ number(record.averageCadence) }}</b><small>spm</small>
                 </span></Tooltip>
-        </div>
+        </div></div>
         <div class="run-source-column">
             <SourceBrand :provider="record.providerCode" :label="record.sourceLabel" />
         </div>
@@ -98,28 +98,33 @@ function number(value: number | null | undefined) { return value == null || !Num
 .run-date-line{display:flex;gap:6px;align-items:center;justify-content:flex-start;white-space:nowrap}.run-date-line svg{width:16px;height:16px;color:var(--muted);flex-shrink:0}.run-date-line strong{font-size:var(--record-date-size,17px);font-weight:600;letter-spacing:0}.run-date-line>span{font-size:12px;color:var(--muted)}
 .run-info-line{display:flex;align-items:center;justify-content:flex-start;gap:5px;color:var(--muted);font-size:13px;white-space:nowrap}.run-info-line svg{width:15px;height:15px;color:var(--muted)}.run-info-line time{font-variant-numeric:tabular-nums}
 .run-type{color:var(--muted);font-size:12px;background:var(--soft);padding:1px 4px;border-radius:4px;line-height:16px}
-.run-primary{display:flex;flex-direction:column;gap:3px;min-width:0;padding-inline:8px;border-left:1px solid var(--border)}
-.run-distance{display:grid;grid-template-columns:88px auto;align-items:center;justify-content:start;column-gap:14px;row-gap:4px;width:100%;padding-block:0;background:none;border-top:0;border-right:0;border-bottom:0;font:inherit;color:inherit;text-align:left;cursor:pointer}.run-distance:hover .run-value strong{color:var(--blue)}.run-distance:focus-visible{outline:2px solid var(--blue);outline-offset:2px;border-radius:6px}
+.run-primary{min-width:0;padding-inline:8px;border-left:1px solid var(--border)}
+.cell-content{width:fit-content;max-width:100%;margin:0 auto;text-align:left}
+.run-pace-content,.run-duration-content{display:flex;flex-direction:column;align-items:flex-start;gap:3px}
+.run-pace-content{min-width:88px}.run-duration-content{min-width:100px}
+.run-distance{display:block;width:100%;padding-block:0;background:none;border-top:0;border-right:0;border-bottom:0;font:inherit;color:inherit;text-align:left;cursor:pointer}.run-distance:hover .run-value strong{color:var(--blue)}.run-distance:focus-visible{outline:2px solid var(--blue);outline-offset:2px;border-radius:6px}
+.run-distance-content{display:grid;grid-template-columns:88px auto;align-items:center;column-gap:14px;min-width:204px}
 .run-distance-metric{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0}.run-distance-training{display:flex;align-items:center;justify-content:flex-start;min-width:0}
 .run-distance-training :deep(.training-label){justify-content:flex-start}.run-distance-training :deep(.training-badge){justify-content:flex-start;text-align:left}
 .run-value{display:flex;align-items:baseline;gap:4px;white-space:nowrap;font-variant-numeric:tabular-nums}.run-value strong{font-size:var(--record-distance-size,26px);font-weight:700;line-height:1.1;letter-spacing:-.4px}.run-value small{font-size:12px;color:var(--muted);font-weight:400}
 .run-pace .run-value strong{font-size:var(--record-pace-size,25px);color:var(--pace);letter-spacing:-.2px}.run-duration .run-value strong{font-size:var(--record-duration-size,22px);letter-spacing:0;font-weight:600}
 .run-value-label{display:flex;align-items:center;gap:4px;font-size:var(--record-label-size,13px);line-height:17px;color:var(--muted);font-weight:500;white-space:nowrap}.run-value-label svg{width:13px;height:13px}
 .run-distance .run-value-label svg{color:var(--muted)}.run-pace .run-value-label svg{color:var(--pace)}.run-duration .run-value-label svg{color:var(--muted)}
-.run-pace{align-items:flex-start;text-align:left}.run-duration{align-items:center;text-align:center}.run-secondary{display:grid;align-content:center;grid-template-columns:92px auto;justify-content:start;justify-items:start;gap:7px 20px;border-left:1px solid var(--border);padding-inline:8px;min-width:0}
+.run-secondary{border-left:1px solid var(--border);padding-inline:8px;min-width:0}
+.run-secondary-content{display:grid;align-content:center;grid-template-columns:92px auto;justify-content:start;justify-items:start;gap:7px 20px;min-width:186px}
 .run-secondary-item{display:flex;gap:5px;align-items:center;justify-content:flex-start;text-align:left;font-size:var(--record-secondary-size,15px);line-height:18px;white-space:nowrap;font-variant-numeric:tabular-nums;cursor:help;min-width:0}
 .run-secondary-item b{font-weight:600}.run-secondary-item small{font-size:11px;color:var(--muted)}.run-secondary-item svg{width:16px;height:16px;flex-shrink:0;color:var(--muted)}
 .heart-metric svg{color:#cd586c}.ascent-metric svg{color:var(--muted)}.calories-metric svg{color:#bb752b}.cadence-metric svg{color:var(--muted)}
 .run-source-column{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;border-left:1px solid var(--border);padding-inline:8px;min-width:0}
 .run-source-column :deep(.source-brand){gap:7px;font-size:14px;font-weight:550}.run-source-column :deep(.source-brand-mark){width:36px;height:25px;padding:4px}.run-source-column :deep(.source-brand-mark.manual),.run-source-column :deep(.source-brand-mark.fit_file),.run-source-column :deep(.source-brand-mark.local_import){width:27px;height:25px}
 .run-actions{display:flex;justify-content:flex-end;align-items:center;min-width:0;padding-right:12px}.run-detail{display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:5px 9px;font-size:var(--record-detail-size,14px);height:var(--record-detail-height,34px);border-radius:6px}.run-detail svg{width:13px;height:13px}
-@container (max-width:940px){
+@container (max-width:1180px){
  .run-record{grid-template-columns:96px 122px minmax(180px,1fr) minmax(84px,.7fr) minmax(100px,.8fr) 86px}
  .run-map-column{grid-column:1;grid-row:1/3}.run-info{grid-column:2;grid-row:1;gap:4px}
- .run-distance{grid-column:3;grid-row:1;grid-template-columns:78px minmax(0,1fr);column-gap:8px}
+ .run-distance{grid-column:3;grid-row:1}.run-distance-content{grid-template-columns:78px minmax(0,1fr);column-gap:8px;min-width:0;width:100%}
  .run-pace{grid-column:4;grid-row:1}.run-duration{grid-column:5;grid-row:1}
  .run-source-column{grid-column:2;grid-row:2;flex-direction:row;justify-content:flex-start;align-items:center;border:0;padding:0 0 0 4px}
- .run-secondary{grid-column:3/6;grid-row:2;grid-template-columns:84px 76px 92px auto;justify-content:start;padding-left:8px;gap:6px 18px}
+ .run-secondary{grid-column:3/6;grid-row:2;padding-left:8px}.run-secondary-content{grid-template-columns:84px 76px 92px auto;gap:6px 18px;min-width:0}
  .run-actions{grid-column:6;grid-row:1/3}
  .run-pace .run-value strong{font-size:calc(var(--record-pace-size,25px) - 1px)}.run-duration .run-value strong{font-size:calc(var(--record-duration-size,22px) - 1px)}
 }
@@ -127,14 +132,14 @@ function number(value: number | null | undefined) { return value == null || !Num
  .run-record{grid-template-columns:92px minmax(0,1fr) minmax(0,1fr);gap:10px 12px;padding:var(--record-padding,12px)}
  .run-map-column{grid-column:1;grid-row:1/3}.run-info{grid-column:2/-1;grid-row:1;padding-left:0}
  .run-source-column{grid-column:2/-1;grid-row:2;padding:0}
- .run-distance{grid-column:1;grid-row:3;border:0;padding:0;grid-template-columns:minmax(0,1fr);gap:5px}
+ .run-distance{grid-column:1;grid-row:3;border:0;padding:0}.run-distance-content{grid-template-columns:minmax(0,1fr);gap:5px;min-width:0;margin:0}
  .run-pace{grid-column:2;grid-row:3}.run-duration{grid-column:3;grid-row:3}
- .run-secondary{grid-column:1/-1;grid-row:4;grid-template-columns:84px 76px 92px auto;justify-content:start;border:0;border-top:1px solid var(--border);padding:8px 0 0;gap:8px 18px}
+ .run-secondary{grid-column:1/-1;grid-row:4;border:0;border-top:1px solid var(--border);padding:8px 0 0}.run-secondary-content{grid-template-columns:84px 76px 92px auto;gap:8px 18px;min-width:0;margin:0}
  .run-actions{grid-column:1/-1;grid-row:5}.run-value strong{font-size:24px}
 }
 @container (max-width:420px){
  .run-record{grid-template-columns:80px minmax(0,1fr) minmax(0,1fr);gap:10px 8px}
- .run-secondary{grid-template-columns:92px auto}.run-pace .run-value strong{font-size:calc(var(--record-pace-size,25px) - 3px)}.run-duration .run-value strong{font-size:calc(var(--record-duration-size,22px) - 3px)}
+ .run-secondary-content{grid-template-columns:92px auto}.run-pace .run-value strong{font-size:calc(var(--record-pace-size,25px) - 3px)}.run-duration .run-value strong{font-size:calc(var(--record-duration-size,22px) - 3px)}
  .run-primary{padding-left:6px}.run-distance{padding-left:0}.run-value{gap:2px}.run-value small{font-size:11px}
 }
 @media(prefers-reduced-motion:reduce){.run-record{transition:none}}
