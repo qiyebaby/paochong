@@ -135,8 +135,8 @@ public class ClubStatsService {
         if (limit > 0) { sql.append(" LIMIT ?"); args.add(limit); }
         List<Act> all = jdbc.query(sql.toString(), (r, i) -> {
                     long actId = r.getLong("id");
-                    Integer hr = (Integer) r.getObject("average_heart_rate");
-                    Integer cad = (Integer) r.getObject("average_cadence");
+                    Integer hr = com.running.studio.common.DbValues.integer(r.getObject("average_heart_rate"));
+                    Integer cad = com.running.studio.common.DbValues.integer(r.getObject("average_cadence"));
                     Map<String, Double> summary = sampleSummary(member.userId(), actId);
                     if (hr == null && summary.get("averageHeartRate") != null) hr = (int) Math.round(summary.get("averageHeartRate"));
                     if (cad == null && summary.get("averageCadence") != null) cad = (int) Math.round(summary.get("averageCadence"));
@@ -145,7 +145,7 @@ public class ClubStatsService {
                             : BigDecimal.valueOf(summary.get("averagePowerW"));
                     return new Act(actId, r.getLong("user_id"),
                             r.getString("activity_name"), r.getTimestamp("start_time").toInstant(), r.getBigDecimal("distance_m"),
-                            (Integer) r.getObject("duration_s"), hr, cad, r.getBigDecimal("vo2max"), r.getBoolean("hidden"), power);
+                            com.running.studio.common.DbValues.integer(r.getObject("duration_s")), hr, cad, r.getBigDecimal("vo2max"), r.getBoolean("hidden"), power);
                 },
                 args.toArray());
         return all;

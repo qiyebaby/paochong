@@ -266,9 +266,9 @@ public class RunnerFriendService {
                     (row, index) -> new RecentActivity(String.valueOf(row.getLong("id")),
                     row.getString("activity_name"), row.getString("sport_type"),
                     row.getTimestamp("start_time") == null ? null : row.getTimestamp("start_time").toInstant().toString(),
-                    row.getBigDecimal("distance_m"), (Integer) row.getObject("duration_s"),
-                    self || shareHr ? (Integer) row.getObject("average_heart_rate") : null,
-                    self || shareDyn ? (Integer) row.getObject("average_cadence") : null,
+                    row.getBigDecimal("distance_m"), com.running.studio.common.DbValues.integer(row.getObject("duration_s")),
+                    self || shareHr ? com.running.studio.common.DbValues.integer(row.getObject("average_heart_rate")) : null,
+                    self || shareDyn ? com.running.studio.common.DbValues.integer(row.getObject("average_cadence")) : null,
                     row.getString("training_label")),
                     target, cutoff, self, size, (current - 1) * size);
         }

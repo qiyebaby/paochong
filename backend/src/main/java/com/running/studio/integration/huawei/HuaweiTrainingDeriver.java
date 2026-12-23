@@ -21,7 +21,7 @@ public final class HuaweiTrainingDeriver {
         Integer profileMax = null, age = null;
         try {
             var rows = jdbc.query("SELECT max_heart_rate, birth_year, birth_month FROM user_profile WHERE user_id=?",
-                (rs, i) -> new Integer[]{(Integer) rs.getObject(1), (Integer) rs.getObject(2), (Integer) rs.getObject(3)}, user);
+                (rs, i) -> new Integer[]{com.running.studio.common.DbValues.integer(rs.getObject(1)), com.running.studio.common.DbValues.integer(rs.getObject(2)), com.running.studio.common.DbValues.integer(rs.getObject(3))}, user);
             if (!rows.isEmpty()) { profileMax = rows.get(0)[0];
                 age = com.running.studio.profile.BirthAge.currentAge(rows.get(0)[1], rows.get(0)[2]); }
         } catch (Exception ignored) { }

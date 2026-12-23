@@ -91,7 +91,7 @@ public class GlobalRankingService {
         if (to != null) { sql.append(" AND a.start_time<?"); args.add(Timestamp.from(to)); }
         Map<Long, List<Act>> byUser = new HashMap<>();
         jdbc.query(sql.toString(), (r, i) -> new Act(r.getLong("user_id"),
-                r.getBigDecimal("distance_m"), (Integer) r.getObject("duration_s")), args.toArray())
+                r.getBigDecimal("distance_m"), com.running.studio.common.DbValues.integer(r.getObject("duration_s"))), args.toArray())
                 .forEach(a -> byUser.computeIfAbsent(a.userId(), k -> new ArrayList<>()).add(a));
         return byUser;
     }
@@ -256,8 +256,8 @@ public class GlobalRankingService {
                       AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
                       AND (? OR COALESCE(v.hidden,FALSE)=FALSE) AND a.start_time>=?
                     """, Timestamp.from(since), target, self, historyCutoff);
-            last30 = (BigDecimal) sums.get(0).get("last30");
-            total = (BigDecimal) sums.get(0).get("total");
+            last30 = com.running.studio.common.DbValues.decimal(sums.get(0).get("last30"));
+            total = com.running.studio.common.DbValues.decimal(sums.get(0).get("total"));
             count = ((Number) sums.get(0).get("cnt")).longValue();
             boolean hr = self || com.running.studio.common.DbValues.bool(r.get("share_hr"));
             boolean dyn = self || com.running.studio.common.DbValues.bool(r.get("share_dyn"));
@@ -273,9 +273,9 @@ public class GlobalRankingService {
                     """, (row, i) -> new ProfileActivity(String.valueOf(row.getLong("id")),
                             row.getString("activity_name"), row.getString("sport_type"),
                             row.getTimestamp("start_time").toInstant(), row.getBigDecimal("distance_m"),
-                            (Integer) row.getObject("duration_s"),
-                            hr ? (Integer) row.getObject("average_heart_rate") : null,
-                            dyn ? (Integer) row.getObject("average_cadence") : null,
+                            com.running.studio.common.DbValues.integer(row.getObject("duration_s")),
+                            hr ? com.running.studio.common.DbValues.integer(row.getObject("average_heart_rate")) : null,
+                            dyn ? com.running.studio.common.DbValues.integer(row.getObject("average_cadence")) : null,
                             row.getBoolean("hidden"), detail), target, self, historyCutoff);
         }
         return new RunnerProfile(String.valueOf(target), (String) r.get("nickname"), (String) r.get("avatar"),
@@ -305,7 +305,7 @@ public class GlobalRankingService {
         if (!self && com.running.studio.common.DbValues.bool(r.get("hidden")))
             throw new ApiException(403, "该跑友未共享这条运动记录");
         int historyDays = ((Number) profile.get("share_history_days")).intValue();
-        if (!self && historyDays > 0 && ((Timestamp) r.get("start_time")).toInstant()
+        if (!self && historyDays > 0 && com.running.studio.common.DbValues.instant(r.get("start_time"))
                 .isBefore(Instant.now().minusSeconds(historyDays * 24L * 3600)))
             throw new ApiException(403, "该记录不在该跑友的历史共享范围内");
         boolean hr = self || com.running.studio.common.DbValues.bool(profile.get("share_hr"));
@@ -314,13 +314,13 @@ public class GlobalRankingService {
         return new RunnerActivityDetail(String.valueOf(activityId), String.valueOf(target),
                 (String) profile.get("nickname"), (String) profile.get("avatar"),
                 (String) r.get("activity_name"), (String) r.get("sport_type"),
-                ((Timestamp) r.get("start_time")).toInstant(), (BigDecimal) r.get("distance_m"),
-                (Integer) r.get("duration_s"), (Integer) r.get("moving_duration_s"),
-                hr ? (Integer) r.get("average_heart_rate") : null,
-                hr ? (Integer) r.get("max_heart_rate") : null,
-                dyn ? (Integer) r.get("average_cadence") : null,
-                (BigDecimal) r.get("total_ascent"), (BigDecimal) r.get("calories"),
-                (BigDecimal) r.get("vo2max"), gps, gps ? route(activityId, target) : List.of());
+                com.running.studio.common.DbValues.instant(r.get("start_time")), com.running.studio.common.DbValues.decimal(r.get("distance_m")),
+                com.running.studio.common.DbValues.integer(r.get("duration_s")), com.running.studio.common.DbValues.integer(r.get("moving_duration_s")),
+                hr ? com.running.studio.common.DbValues.integer(r.get("average_heart_rate")) : null,
+                hr ? com.running.studio.common.DbValues.integer(r.get("max_heart_rate")) : null,
+                dyn ? com.running.studio.common.DbValues.integer(r.get("average_cadence")) : null,
+                com.running.studio.common.DbValues.decimal(r.get("total_ascent")), com.running.studio.common.DbValues.decimal(r.get("calories")),
+                com.running.studio.common.DbValues.decimal(r.get("vo2max")), gps, gps ? route(activityId, target) : List.of());
     }
 
     private List<List<Point>> route(long activityId, long owner) {
