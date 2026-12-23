@@ -19,8 +19,8 @@
 .records-list-toolbar span{color:var(--page-muted,var(--muted));font-size:12px}
 .records-list-options :deep(.ant-select){width:170px}.records-list-options :deep(.ant-btn){color:var(--muted);height:30px}
 .records-scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;padding:1px 4px 3px 1px;overscroll-behavior:contain;scrollbar-width:thin}
-.record-cards{display:flex;flex-direction:column;gap:6px;container-type:inline-size;--record-padding:9px 12px;--record-distance-size:26px;--route-preview-height:72px;--record-row-gap:6px}
-.record-cards.compact{--record-padding:8px 12px;--record-distance-size:24px;--route-preview-height:64px;--record-row-gap:3px}
+.record-cards{display:flex;flex-direction:column;gap:7px;container-type:inline-size;--record-padding:12px 14px;--record-distance-size:30px;--route-preview-height:84px;--record-row-gap:8px;--record-date-size:17px;--record-pace-size:25px;--record-duration-size:22px;--record-secondary-size:15px;--record-label-size:13px;--record-detail-size:14px;--record-detail-height:34px}
+.record-cards.compact{gap:6px;--record-padding:10px 14px;--record-distance-size:27px;--route-preview-height:72px;--record-row-gap:5px;--record-date-size:16px;--record-pace-size:23px;--record-duration-size:20px;--record-secondary-size:14px;--record-label-size:13px;--record-detail-size:13px;--record-detail-height:32px}
 .records-empty{padding:28px 20px;text-align:center;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius,12px);color:var(--text)}.records-empty p{margin:0 0 14px;font-size:13px}
 .records-pagination{flex-shrink:0;border-top:1px solid var(--border);padding:6px 3px 0;color:var(--page-text,var(--text))}
 .records-pagination :deep(.ant-pagination){display:flex;align-items:center;flex-wrap:wrap;gap:3px}.records-pagination :deep(.ant-pagination-total-text){margin-right:auto;font-size:13px}

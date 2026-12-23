@@ -29,10 +29,10 @@ function number(value: number | null | undefined) { return value == null || !Num
         </div>
         <button type="button" class="run-info" :aria-label="'查看详情：' + record.activityName + '，' + date.full"
             @click="emit('detail')"><time class="run-date-line"
-                :datetime="record.startTime"><strong>{{ date.day }}</strong><span>{{ date.weekday }}</span></time><span
+                :datetime="record.startTime"><StudioIcon name="calendar"/><strong>{{ date.day }}</strong><span>{{ date.weekday }}</span></time><span
                 class="run-info-line">
-                <ActivitySportIcon :sport-type="record.sportType" /><time
-                    :datetime="record.startTime">{{ date.time }}</time><span
+                <StudioIcon name="clock" /><time
+                    :datetime="record.startTime">{{ date.time }}</time><ActivitySportIcon :sport-type="record.sportType" /><span
                     class="run-type">{{ sport(record.sportType) }}</span>
             </span></button>
         <button type="button" class="run-primary run-distance" :aria-label="'查看详情：运动距离 ' + distance(record.distanceM) + '公里'" @click="emit('detail')">
@@ -90,29 +90,29 @@ function number(value: number | null | undefined) { return value == null || !Num
 </template>
 
 <style scoped>
-.run-record{display:grid;grid-template-columns:104px minmax(102px,1fr) minmax(192px,1.6fr) minmax(86px,1.1fr) minmax(100px,1.2fr) minmax(156px,1.5fr) minmax(74px,.8fr) 84px;align-items:center;gap:var(--record-row-gap,6px) 10px;padding:var(--record-padding,9px 12px);background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:var(--radius,12px);box-shadow:0 2px 8px #14284a04;transition:border-color .18s,box-shadow .18s;min-width:0;line-height:1.4}
+.run-record{display:grid;grid-template-columns:112px minmax(108px,1fr) minmax(200px,1.6fr) minmax(92px,1.1fr) minmax(106px,1.2fr) minmax(164px,1.5fr) minmax(94px,.95fr) 94px;align-items:center;gap:var(--record-row-gap,6px) 10px;padding:var(--record-padding,9px 12px);background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:var(--radius,12px);box-shadow:0 2px 8px #14284a04;transition:border-color .18s,box-shadow .18s;min-width:0;line-height:1.4}
 .run-record:hover,.run-record:focus-within{border-color:color-mix(in srgb,var(--accent) 40%,var(--border));box-shadow:0 3px 12px #14284a08}
 .run-map-column{min-width:0}
-.run-info{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0;width:100%;border:0;background:none;padding:0;text-align:center;cursor:pointer;color:var(--text)}
+.run-info{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;width:100%;border:0;background:none;padding:0 0 0 4px;text-align:left;cursor:pointer;color:var(--text)}
 .run-info:hover .run-date-line strong{color:var(--blue)}
-.run-date-line{display:flex;gap:6px;align-items:baseline;white-space:nowrap}.run-date-line strong{font-size:15px;font-weight:600;letter-spacing:0}.run-date-line>span{font-size:12px;color:var(--muted)}
-.run-info-line{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:12px;white-space:nowrap}.run-info-line svg{width:15px;height:15px;color:var(--muted)}.run-info-line time{font-variant-numeric:tabular-nums}
+.run-date-line{display:flex;gap:6px;align-items:center;justify-content:flex-start;white-space:nowrap}.run-date-line svg{width:16px;height:16px;color:var(--muted);flex-shrink:0}.run-date-line strong{font-size:var(--record-date-size,17px);font-weight:600;letter-spacing:0}.run-date-line>span{font-size:12px;color:var(--muted)}
+.run-info-line{display:flex;align-items:center;justify-content:flex-start;gap:5px;color:var(--muted);font-size:13px;white-space:nowrap}.run-info-line svg{width:15px;height:15px;color:var(--muted)}.run-info-line time{font-variant-numeric:tabular-nums}
 .run-type{color:var(--muted);font-size:12px;background:var(--soft);padding:1px 4px;border-radius:4px;line-height:16px}
 .run-primary{display:flex;flex-direction:column;gap:3px;min-width:0;padding-inline:8px;border-left:1px solid var(--border)}
 .run-distance{display:grid;grid-template-columns:88px auto;align-items:center;justify-content:start;column-gap:14px;row-gap:4px;width:100%;padding-block:0;background:none;border-top:0;border-right:0;border-bottom:0;font:inherit;color:inherit;text-align:left;cursor:pointer}.run-distance:hover .run-value strong{color:var(--blue)}.run-distance:focus-visible{outline:2px solid var(--blue);outline-offset:2px;border-radius:6px}
 .run-distance-metric{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0}.run-distance-training{display:flex;align-items:center;justify-content:flex-start;min-width:0}
 .run-distance-training :deep(.training-label){justify-content:flex-start}.run-distance-training :deep(.training-badge){justify-content:flex-start;text-align:left}
 .run-value{display:flex;align-items:baseline;gap:4px;white-space:nowrap;font-variant-numeric:tabular-nums}.run-value strong{font-size:var(--record-distance-size,26px);font-weight:700;line-height:1.1;letter-spacing:-.4px}.run-value small{font-size:12px;color:var(--muted);font-weight:400}
-.run-pace .run-value strong{font-size:22px;color:var(--pace);letter-spacing:-.2px}.run-duration .run-value strong{font-size:19px;letter-spacing:0;font-weight:600}
-.run-value-label{display:flex;align-items:center;gap:4px;font-size:12px;line-height:17px;color:var(--muted);font-weight:500;white-space:nowrap}.run-value-label svg{width:13px;height:13px}
+.run-pace .run-value strong{font-size:var(--record-pace-size,25px);color:var(--pace);letter-spacing:-.2px}.run-duration .run-value strong{font-size:var(--record-duration-size,22px);letter-spacing:0;font-weight:600}
+.run-value-label{display:flex;align-items:center;gap:4px;font-size:var(--record-label-size,13px);line-height:17px;color:var(--muted);font-weight:500;white-space:nowrap}.run-value-label svg{width:13px;height:13px}
 .run-distance .run-value-label svg{color:var(--muted)}.run-pace .run-value-label svg{color:var(--pace)}.run-duration .run-value-label svg{color:var(--muted)}
-.run-pace,.run-duration{align-items:center;text-align:center}.run-secondary{display:grid;align-content:center;grid-template-columns:92px auto;justify-content:start;justify-items:start;gap:7px 20px;border-left:1px solid var(--border);padding-inline:8px;min-width:0}
-.run-secondary-item{display:flex;gap:4px;align-items:center;justify-content:flex-start;text-align:left;font-size:13px;line-height:18px;white-space:nowrap;font-variant-numeric:tabular-nums;cursor:help;min-width:0}
-.run-secondary-item b{font-weight:600}.run-secondary-item small{font-size:11px;color:var(--muted)}.run-secondary-item svg{width:14px;height:14px;flex-shrink:0;color:var(--muted)}
+.run-pace{align-items:flex-start;text-align:left}.run-duration{align-items:center;text-align:center}.run-secondary{display:grid;align-content:center;grid-template-columns:92px auto;justify-content:start;justify-items:start;gap:7px 20px;border-left:1px solid var(--border);padding-inline:8px;min-width:0}
+.run-secondary-item{display:flex;gap:5px;align-items:center;justify-content:flex-start;text-align:left;font-size:var(--record-secondary-size,15px);line-height:18px;white-space:nowrap;font-variant-numeric:tabular-nums;cursor:help;min-width:0}
+.run-secondary-item b{font-weight:600}.run-secondary-item small{font-size:11px;color:var(--muted)}.run-secondary-item svg{width:16px;height:16px;flex-shrink:0;color:var(--muted)}
 .heart-metric svg{color:#cd586c}.ascent-metric svg{color:var(--muted)}.calories-metric svg{color:#bb752b}.cadence-metric svg{color:var(--muted)}
 .run-source-column{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;border-left:1px solid var(--border);padding-inline:8px;min-width:0}
-.run-source-column :deep(.source-brand){gap:5px;font-size:12px}.run-source-column :deep(.source-brand-mark){width:26px;height:18px;padding:3px}.run-source-column :deep(.source-brand-mark.manual),.run-source-column :deep(.source-brand-mark.fit_file),.run-source-column :deep(.source-brand-mark.local_import){width:20px}
-.run-actions{display:flex;justify-content:flex-end;align-items:center;min-width:0}.run-detail{display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:4px 7px;font-size:13px;height:30px;border-radius:6px}.run-detail svg{width:13px;height:13px}
+.run-source-column :deep(.source-brand){gap:7px;font-size:14px;font-weight:550}.run-source-column :deep(.source-brand-mark){width:36px;height:25px;padding:4px}.run-source-column :deep(.source-brand-mark.manual),.run-source-column :deep(.source-brand-mark.fit_file),.run-source-column :deep(.source-brand-mark.local_import){width:27px;height:25px}
+.run-actions{display:flex;justify-content:flex-end;align-items:center;min-width:0;padding-right:12px}.run-detail{display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:5px 9px;font-size:var(--record-detail-size,14px);height:var(--record-detail-height,34px);border-radius:6px}.run-detail svg{width:13px;height:13px}
 @container (max-width:940px){
  .run-record{grid-template-columns:96px 122px minmax(180px,1fr) minmax(84px,.7fr) minmax(100px,.8fr) 86px}
  .run-map-column{grid-column:1;grid-row:1/3}.run-info{grid-column:2;grid-row:1;gap:4px}
@@ -121,7 +121,7 @@ function number(value: number | null | undefined) { return value == null || !Num
  .run-source-column{grid-column:2;grid-row:2;flex-direction:row;justify-content:flex-start;align-items:center;border:0;padding:0 0 0 4px}
  .run-secondary{grid-column:3/6;grid-row:2;grid-template-columns:84px 76px 92px auto;justify-content:start;padding-left:8px;gap:6px 18px}
  .run-actions{grid-column:6;grid-row:1/3}
- .run-pace .run-value strong{font-size:21px}.run-duration .run-value strong{font-size:18px}
+ .run-pace .run-value strong{font-size:calc(var(--record-pace-size,25px) - 1px)}.run-duration .run-value strong{font-size:calc(var(--record-duration-size,22px) - 1px)}
 }
 @container (max-width:740px){
  .run-record{grid-template-columns:92px minmax(0,1fr) minmax(0,1fr);gap:10px 12px;padding:var(--record-padding,12px)}
@@ -134,7 +134,7 @@ function number(value: number | null | undefined) { return value == null || !Num
 }
 @container (max-width:420px){
  .run-record{grid-template-columns:80px minmax(0,1fr) minmax(0,1fr);gap:10px 8px}
- .run-secondary{grid-template-columns:92px auto}.run-pace .run-value strong{font-size:20px}.run-duration .run-value strong{font-size:17px}
+ .run-secondary{grid-template-columns:92px auto}.run-pace .run-value strong{font-size:calc(var(--record-pace-size,25px) - 3px)}.run-duration .run-value strong{font-size:calc(var(--record-duration-size,22px) - 3px)}
  .run-primary{padding-left:6px}.run-distance{padding-left:0}.run-value{gap:2px}.run-value small{font-size:11px}
 }
 @media(prefers-reduced-motion:reduce){.run-record{transition:none}}
