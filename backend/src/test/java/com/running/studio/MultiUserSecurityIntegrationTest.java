@@ -7,7 +7,7 @@ class MultiUserSecurityIntegrationTest {
  static final Path ROOT=Path.of(System.getProperty("user.dir")).getFileName().toString().equals("backend")?Path.of(System.getProperty("user.dir")).getParent():Path.of(System.getProperty("user.dir"));
  static final Path DIRECTORY=ROOT.resolve("data/tests/multiuser-"+UUID.randomUUID());static final String DB_PASSWORD=UUID.randomUUID().toString();
  @DynamicPropertySource static void properties(DynamicPropertyRegistry registry){registry.add("studio.data-directory",()->DIRECTORY.toString().replace('\\','/'));registry.add("spring.datasource.password",()->DB_PASSWORD);registry.add("studio.accounts.bootstrap-enabled",()->true);registry.add("studio.accounts.legacy-setup-enabled",()->false);}
- @Autowired MockMvc mvc;@Autowired ObjectMapper json;@Autowired JdbcTemplate jdbc;@Autowired LocalAccountService accounts;@Autowired PasswordEncoder encoder;@Autowired AccountBootstrap bootstrap;@Autowired LoginLimiter limiter;@Autowired DatabaseBackupService backup;@Autowired DatabaseRecoveryService recovery;
+ @Autowired MockMvc mvc;@Autowired ObjectMapper json;@Autowired JdbcTemplate jdbc;@Autowired LocalAccountService accounts;@Autowired PasswordEncoder encoder;@Autowired AccountBootstrap bootstrap;@Autowired LoginLimiter limiter;@Autowired RememberMeService remember;@Autowired DatabaseBackupService backup;@Autowired DatabaseRecoveryService recovery;
  @BeforeEach void clean(){for(String table:List.of("coros_activity_detail","coros_sync_state","coros_data_snapshot","coros_login_session","provider_sync_log","device_authorization","user_device_config","running_activity","sys_user_permission","sys_admin_audit"))jdbc.update("DELETE FROM "+table);jdbc.update("DELETE FROM sys_user WHERE username<>'admin' AND id<>1");jdbc.update("UPDATE sys_user SET enabled=TRUE,auth_version=0,permissions_custom=FALSE");jdbc.update("UPDATE sys_user SET password_hash=? WHERE username='admin'",encoder.encode("123456"));jdbc.update("DELETE FROM sys_role_permission");for(String permission:PermissionCatalog.ADMIN.keySet())jdbc.update("INSERT INTO sys_role_permission(role_code,permission_code) VALUES('ADMIN',?)",permission);for(String permission:PermissionCatalog.USER.keySet())jdbc.update("INSERT INTO sys_role_permission(role_code,permission_code) VALUES('USER',?)",permission);jdbc.update("UPDATE sys_platform SET enabled=TRUE,version=0");limiter.succeeded("127.0.0.1:register");}
  MvcResult write(MockHttpServletRequestBuilder builder,MockHttpSession session,Object body,int expected)throws Exception{var csrf= get("/api/auth/csrf");if(session!=null)csrf.session(session);var token=mvc.perform(csrf).andReturn();var data=json.readTree(token.getResponse().getContentAsString()).path("data");var actual=(MockHttpSession)token.getRequest().getSession(false);builder.session(actual).header(data.path("headerName").asText(),data.path("token").asText());if(body!=null)builder.contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body));return mvc.perform(builder).andExpect(status().is(expected)).andReturn();}
  JsonNode data(MvcResult result)throws Exception{return json.readTree(result.getResponse().getContentAsString()).path("data");}
@@ -28,7 +28,7 @@ class MultiUserSecurityIntegrationTest {
  @Test void rememberCookieRestoresLoginAfterSessionLossAndLogoutRevokes()throws Exception{
   var created=register("remember_user");
   var cookie=created.getResponse().getCookie("PAOCHONG_REMEMBER");
-  assertNotNull(cookie);assertTrue(cookie.isHttpOnly());assertTrue(cookie.getMaxAge()>=29*24*3600);
+  assertNotNull(cookie);assertTrue(cookie.isHttpOnly());assertEquals(7*24*3600,cookie.getMaxAge());
   // 模拟后端重启：不带 session，只带长效 cookie，应自动恢复登录并轮换 token
   var restored=mvc.perform(get("/api/auth/status").cookie(cookie)).andExpect(status().isOk())
    .andExpect(jsonPath("$.data.authenticated").value(true))
@@ -45,6 +45,34 @@ class MultiUserSecurityIntegrationTest {
   var fresh=relogin.getResponse().getCookie("PAOCHONG_REMEMBER");assertNotNull(fresh);
   write(post("/api/auth/logout").cookie(fresh),session(relogin),null,200);
   mvc.perform(get("/api/auth/status").cookie(fresh)).andExpect(jsonPath("$.data.authenticated").value(false));
+ }
+
+ @Test void rememberMeChoiceControlsSevenDayCookieAndLegacyTokensAreTruncated()throws Exception{
+  var created=register("choice_user");
+  var old=created.getResponse().getCookie("PAOCHONG_REMEMBER");assertNotNull(old);
+  assertEquals(604800,old.getMaxAge());
+  // 不勾选：只留会话登录，清掉旧 remember cookie 且吊销旧 token，旧 cookie 不能再恢复
+  var shortLogin=write(post("/api/auth/login").cookie(old),null,Map.of("username","choice_user","password","running-password","rememberMe",false),200);
+  var cleared=shortLogin.getResponse().getCookie("PAOCHONG_REMEMBER");
+  assertNotNull(cleared);assertEquals(0,cleared.getMaxAge());assertTrue(cleared.getValue()==null||cleared.getValue().isBlank());
+  mvc.perform(get("/api/auth/status").session(session(shortLogin))).andExpect(jsonPath("$.data.authenticated").value(true));
+  mvc.perform(get("/api/auth/status").cookie(old)).andExpect(jsonPath("$.data.authenticated").value(false));
+  // 勾选：7 天 cookie，DB 过期时间也在 7 天内
+  var remembered=write(post("/api/auth/login"),null,Map.of("username","choice_user","password","running-password","rememberMe",true),200);
+  var cookie=remembered.getResponse().getCookie("PAOCHONG_REMEMBER");assertNotNull(cookie);
+  assertEquals(604800,cookie.getMaxAge());
+  var expires=jdbc.queryForObject("SELECT MAX(expires_at) FROM auth_remember_token",java.sql.Timestamp.class);
+  assertTrue(expires.toInstant().isBefore(java.time.Instant.now().plus(java.time.Duration.ofDays(7)).plusSeconds(60)));
+  assertTrue(expires.toInstant().isAfter(java.time.Instant.now().plus(java.time.Duration.ofDays(6))));
+  // 旧客户端不传 rememberMe：默认记住（7 天），兼容旧版无条件长效登录
+  var legacy=write(post("/api/auth/login"),null,Map.of("username","choice_user","password","running-password"),200);
+  assertEquals(604800,legacy.getResponse().getCookie("PAOCHONG_REMEMBER").getMaxAge());
+  // 存量 30 天 token：启动截断后不超过 7 天，不继续 30 天
+  jdbc.update("UPDATE auth_remember_token SET expires_at=DATEADD('DAY',30,CURRENT_TIMESTAMP)");
+  remember.truncateLegacyTokens();
+  var truncated=jdbc.queryForObject("SELECT MAX(expires_at) FROM auth_remember_token",java.sql.Timestamp.class);
+  assertTrue(truncated.toInstant().isBefore(java.time.Instant.now().plus(java.time.Duration.ofDays(7)).plusSeconds(60)),"存量 token 应截断到 7 天内: "+truncated);
+  assertTrue(truncated.toInstant().isAfter(java.time.Instant.now().plus(java.time.Duration.ofDays(6))));
  }
 
  @Test void adminCanImpersonateNormalUserWithIsolatedTokenAndAudit()throws Exception{
