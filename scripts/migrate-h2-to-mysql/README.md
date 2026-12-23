@@ -19,7 +19,7 @@
 4. 下载两个驱动 jar（只需一次，放在本目录）：
    - H2：https://repo.maven.apache.org/maven2/com/h2database/h2/2.2.224/h2-2.2.224.jar
    - MySQL：https://repo.maven.apache.org/maven2/com/mysql/mysql-connector-j/9.4.0/mysql-connector-j-9.4.0.jar
-5. 编译并运行（Windows 用 `;` 分隔 classpath，Linux/macOS 用 `:`）：
+5. 编译并运行（脚本 Java 8+ 即可编译，命令行 javac 是旧版也没关系；或用项目 JDK17 的 javac 全路径。Windows 用 `;` 分隔 classpath，Linux/macOS 用 `:`）：
    ```
    javac -encoding UTF-8 H2ToMysqlMigrate.java
    java -cp .;h2-2.2.224.jar;mysql-connector-j-9.4.0.jar H2ToMysqlMigrate ^

@@ -1,5 +1,6 @@
 import java.sql.*;
 import java.util.*;
+import java.util.stream.Collectors;
 
 /**
  * H2 -> MySQL 全量数据迁移工具（一次性使用，不进后端生产代码）。
@@ -68,15 +69,15 @@ public class H2ToMysqlMigrate {
         targetColumns.addAll(columns(mysql,
                 "SELECT column_name FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=?", target));
         List<String> common = sourceColumns.stream()
-                .filter(c -> targetColumns.contains(c.toLowerCase(Locale.ROOT))).toList();
+                .filter(c -> targetColumns.contains(c.toLowerCase(Locale.ROOT))).collect(Collectors.toList());
         if (common.isEmpty()) throw new IllegalStateException("表 " + target + " 两边无共同列");
-        String columnList = String.join(",", common.stream().map(c -> "`" + c.toLowerCase(Locale.ROOT) + "`").toList());
+        String columnList = String.join(",", common.stream().map(c -> "`" + c.toLowerCase(Locale.ROOT) + "`").collect(Collectors.toList()));
         String placeholders = String.join(",", Collections.nCopies(common.size(), "?"));
         try (Statement st = mysql.createStatement()) {
             st.execute("DELETE FROM `" + target + "`");
         }
         long copied = 0;
-        String select = "SELECT " + String.join(",", common.stream().map(c -> "\"" + c + "\"").toList())
+        String select = "SELECT " + String.join(",", common.stream().map(c -> "\"" + c + "\"").collect(Collectors.toList()))
                 + " FROM \"" + source + "\"";
         try (Statement query = h2.createStatement();
              ResultSet rows = query.executeQuery(select);
@@ -122,8 +123,8 @@ public class H2ToMysqlMigrate {
     }
 
     private static Object convert(Object value) throws Exception {
-        if (value instanceof Clob clob) return clob.getSubString(1, (int) clob.length());
-        if (value instanceof Blob blob) return blob.getBytes(1, (int) blob.length());
+        if (value instanceof Clob) { Clob clob = (Clob) value; return clob.getSubString(1, (int) clob.length()); }
+        if (value instanceof Blob) { Blob blob = (Blob) value; return blob.getBytes(1, (int) blob.length()); }
         return value;
     }
 
@@ -165,7 +166,7 @@ public class H2ToMysqlMigrate {
 
     private static String required(Map<String, String> opt, String key) {
         String value = opt.get(key);
-        if (value == null || value.isBlank()) throw new IllegalArgumentException("缺少必填参数 --" + key);
+        if (value == null || value.trim().isEmpty()) throw new IllegalArgumentException("缺少必填参数 --" + key);
         return value;
     }
 }
