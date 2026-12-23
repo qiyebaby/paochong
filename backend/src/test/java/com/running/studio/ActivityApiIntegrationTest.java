@@ -5,7 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.running.studio.config.DatabasePathInitializer;
+import com.running.studio.config.DataDirectoryInitializer;
 import com.running.studio.activity.entity.RunningActivity;
 import com.running.studio.activity.mapper.RunningActivityMapper;
 import com.running.studio.system.entity.StudioUser;
@@ -27,10 +27,10 @@ import org.springframework.test.web.servlet.*;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 @SpringBootTest @AutoConfigureMockMvc @ActiveProfiles("test")
-@ContextConfiguration(initializers=DatabasePathInitializer.class)
+@ContextConfiguration(initializers=DataDirectoryInitializer.class)
 class ActivityApiIntegrationTest {
     static final Path DIRECTORY=TestDatabase.directory();static final String DB_PASSWORD=UUID.randomUUID().toString();static final String PASSWORD=UUID.randomUUID().toString();
-    @DynamicPropertySource static void properties(DynamicPropertyRegistry values){values.add("studio.data-directory",()->DIRECTORY.toString().replace('\\','/'));values.add("spring.datasource.password",()->DB_PASSWORD);}
+    @DynamicPropertySource static void properties(DynamicPropertyRegistry values){values.add("studio.data-directory",()->DIRECTORY.toString().replace('\\','/')); TestDatabase.register(values, DIRECTORY);}
     @Autowired MockMvc mvc;@Autowired ObjectMapper json;@Autowired JdbcTemplate jdbc;@Autowired RunningActivityMapper records;@Autowired StudioUserMapper users;@Autowired PasswordEncoder encoder;
     @BeforeEach void fixtures(){jdbc.update("DELETE FROM running_activity");jdbc.update("DELETE FROM sys_user WHERE id<>1");jdbc.update("UPDATE sys_user SET password_hash=NULL WHERE id=1");}
     record Token(MockHttpSession session,String header,String value){}

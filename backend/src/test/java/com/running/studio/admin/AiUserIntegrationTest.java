@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.running.studio.TestDatabase;
 import com.running.studio.activity.route.ActivityRouteService;
 import com.running.studio.admin.aiuser.AiUserService;
-import com.running.studio.config.DatabasePathInitializer;
+import com.running.studio.config.DataDirectoryInitializer;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -21,12 +21,11 @@ import org.springframework.test.context.DynamicPropertySource;
 
 /** AI 用户：批量生成+历史数据、GPS 轨迹长度与距离一致、心率采样、加入跑团、
  *  批量清空运动数据、删除用户连带删除全部数据。 */
-@SpringBootTest @ActiveProfiles("test") @ContextConfiguration(initializers = DatabasePathInitializer.class)
+@SpringBootTest @ActiveProfiles("test") @ContextConfiguration(initializers = DataDirectoryInitializer.class)
 class AiUserIntegrationTest {
     static final Path DIRECTORY = TestDatabase.directory();
     @DynamicPropertySource static void properties(DynamicPropertyRegistry values) {
-        values.add("studio.data-directory", () -> DIRECTORY.toString().replace('\\', '/'));
-        values.add("spring.datasource.password", () -> "isolated-ai-user-tests");
+        values.add("studio.data-directory", () -> DIRECTORY.toString().replace('\\', '/')); com.running.studio.TestDatabase.register(values, DIRECTORY);
     }
     @Autowired JdbcTemplate jdbc;
     @Autowired AiUserService ai;

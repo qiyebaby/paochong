@@ -45,7 +45,7 @@ public class ClubMemberService {
 
     private void requireUser(Long user) {
         var rows = jdbc.queryForList("SELECT role,enabled FROM sys_user WHERE id=?", user);
-        if (rows.isEmpty() || !Boolean.TRUE.equals(rows.get(0).get("enabled")) || !"USER".equals(rows.get(0).get("role")))
+        if (rows.isEmpty() || !com.running.studio.common.DbValues.bool(rows.get(0).get("enabled")) || !"USER".equals(rows.get(0).get("role")))
             throw new ApiException(403, "当前账号不能使用跑团中心");
     }
 
@@ -159,9 +159,9 @@ public class ClubMemberService {
                   AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
                   AND (m.user_id=? OR (COALESCE(s.share_activity,TRUE)=TRUE
                     AND NOT EXISTS(SELECT 1 FROM running_activity_visibility vis WHERE vis.activity_id=a.id AND vis.hidden=TRUE)
-                    AND (COALESCE(s.share_history_days,30)=0 OR a.start_time>=DATEADD('DAY',-COALESCE(s.share_history_days,30),CURRENT_TIMESTAMP))))
+                    AND (COALESCE(s.share_history_days,30)=0 OR a.start_time>=DATE_ADD(CURRENT_TIMESTAMP,INTERVAL -COALESCE(s.share_history_days,30) DAY))))
                 WHERE m.club_id=? AND m.status='ACTIVE'
-                  AND (?='' OR u.nickname LIKE ? ESCAPE '\\' OR UPPER(COALESCE(p.runner_code,''))=UPPER(?))
+                  AND (?='' OR u.nickname LIKE ? ESCAPE '\\\\' OR UPPER(COALESCE(p.runner_code,''))=UPPER(?))
                 GROUP BY m.user_id,u.nickname,p.avatar,p.runner_code,m.role,m.joined_at,s.homepage_visible
                 ORDER BY CASE m.role WHEN 'OWNER' THEN 0 WHEN 'ADMIN' THEN 1 ELSE 2 END,total_d DESC,m.joined_at
                 """, (r, i) -> new Member(String.valueOf(r.getLong("user_id")), r.getString("nickname"), r.getString("avatar"),
@@ -353,7 +353,7 @@ public class ClubMemberService {
     @Transactional
     public JoinResult dissolveAsAdmin(Long adminId, long clubId, DissolveInput input) {
         var admins = jdbc.queryForList("SELECT role,enabled FROM sys_user WHERE id=?", adminId);
-        if (admins.isEmpty() || !Boolean.TRUE.equals(admins.get(0).get("enabled"))
+        if (admins.isEmpty() || !com.running.studio.common.DbValues.bool(admins.get(0).get("enabled"))
                 || !"ADMIN".equals(admins.get(0).get("role")))
             throw new ApiException(403, "只有管理员可以解散跑团");
         ClubRow club = club(clubId);

@@ -2,7 +2,7 @@ package com.running.studio.system;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.running.studio.RunningStudioApplication;
-import com.running.studio.config.DatabasePathInitializer;
+import com.running.studio.config.DataDirectoryInitializer;
 import com.running.studio.system.entity.SystemSetting;
 import com.running.studio.system.mapper.SystemSettingMapper;
 import com.running.studio.system.service.DatabaseBackupService;
@@ -17,7 +17,7 @@ public class DatabaseMaintenance {
     public static void main(String[] args) throws Exception {
         if (args.length == 0) throw new IllegalArgumentException("Use backup, verify-backup, write-probe, read-probe or clear-probe");
         try (var context = new SpringApplicationBuilder(RunningStudioApplication.class).web(WebApplicationType.NONE)
-                .initializers(new DatabasePathInitializer()).properties("studio.backup-enabled=false").run()) {
+                .initializers(new DataDirectoryInitializer()).properties("studio.backup-enabled=false").run()) {
             var mapper = context.getBean(SystemSettingMapper.class);
             var query = new LambdaQueryWrapper<SystemSetting>().eq(SystemSetting::getSettingKey, "verification.persistence");
             switch (args[0]) {

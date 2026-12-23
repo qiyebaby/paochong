@@ -14,7 +14,7 @@ public class DatabaseBackupScheduler {
     public DatabaseBackupScheduler(DatabaseBackupService service) { this.service = service; }
     @Scheduled(cron = "${studio.backup-cron}")
     public void backup() {
-        try { service.createSnapshot(); LOG.info("Daily H2 backup completed"); }
-        catch (Exception exception) { LOG.error("Daily H2 backup failed", exception); }
+        try { service.createSnapshot(); LOG.info("Daily MySQL backup completed"); }
+        catch (Exception exception) { LOG.error("Daily MySQL backup failed", exception); }
     }
 }

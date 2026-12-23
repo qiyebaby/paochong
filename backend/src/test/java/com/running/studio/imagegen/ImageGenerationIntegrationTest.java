@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.running.studio.TestDatabase;
 import com.running.studio.common.ApiException;
-import com.running.studio.config.DatabasePathInitializer;
+import com.running.studio.config.DataDirectoryInitializer;
 import com.running.studio.race.RaceService;
 import java.awt.Color;
 import java.awt.Graphics2D;
@@ -37,7 +37,7 @@ import org.springframework.test.context.DynamicPropertySource;
  * 按 image.mlgb7.com 实测形态模拟：async 202 + poll_url + items/results、同步 url/b64、错误透传；
  * 另测配置加密、四宫格裁剪与只填无图入库。
  */
-@SpringBootTest @ActiveProfiles("test") @ContextConfiguration(initializers = DatabasePathInitializer.class)
+@SpringBootTest @ActiveProfiles("test") @ContextConfiguration(initializers = DataDirectoryInitializer.class)
 class ImageGenerationIntegrationTest {
     static final Path DIRECTORY = TestDatabase.directory();
     static final String MOCK_BASE = "https://image.example.com";
@@ -48,8 +48,7 @@ class ImageGenerationIntegrationTest {
     static byte[] pngBytes;
 
     @DynamicPropertySource static void properties(DynamicPropertyRegistry values) {
-        values.add("studio.data-directory", () -> DIRECTORY.toString().replace('\\', '/'));
-        values.add("spring.datasource.password", () -> "isolated-imagegen-tests");
+        values.add("studio.data-directory", () -> DIRECTORY.toString().replace('\\', '/')); com.running.studio.TestDatabase.register(values, DIRECTORY);
         values.add("STUDIO_CREDENTIAL_KEY",
             () -> Base64.getEncoder().encodeToString(new byte[32]));
     }

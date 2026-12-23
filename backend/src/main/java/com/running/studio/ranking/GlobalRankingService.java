@@ -236,9 +236,9 @@ public class GlobalRankingService {
         var r = profileRow(target);
         boolean self = viewer == target;
         // 主页关闭时榜单点开也只剩公开资料，不展示统计与记录。
-        boolean homepageOpen = self || Boolean.TRUE.equals(r.get("homepage_visible"));
-        boolean share = homepageOpen && (self || Boolean.TRUE.equals(r.get("share_activity")));
-        boolean detail = homepageOpen && (self || Boolean.TRUE.equals(r.get("share_detail")));
+        boolean homepageOpen = self || com.running.studio.common.DbValues.bool(r.get("homepage_visible"));
+        boolean share = homepageOpen && (self || com.running.studio.common.DbValues.bool(r.get("share_activity")));
+        boolean detail = homepageOpen && (self || com.running.studio.common.DbValues.bool(r.get("share_detail")));
         BigDecimal last30 = null, total = null;
         Long count = null;
         List<ProfileActivity> activities = List.of();
@@ -259,8 +259,8 @@ public class GlobalRankingService {
             last30 = (BigDecimal) sums.get(0).get("last30");
             total = (BigDecimal) sums.get(0).get("total");
             count = ((Number) sums.get(0).get("cnt")).longValue();
-            boolean hr = self || Boolean.TRUE.equals(r.get("share_hr"));
-            boolean dyn = self || Boolean.TRUE.equals(r.get("share_dyn"));
+            boolean hr = self || com.running.studio.common.DbValues.bool(r.get("share_hr"));
+            boolean dyn = self || com.running.studio.common.DbValues.bool(r.get("share_dyn"));
             activities = jdbc.query("""
                     SELECT a.id,a.activity_name,a.sport_type,a.start_time,a.distance_m,a.duration_s,
                       a.average_heart_rate,a.average_cadence,COALESCE(v.hidden,FALSE) AS hidden
@@ -280,18 +280,18 @@ public class GlobalRankingService {
         }
         return new RunnerProfile(String.valueOf(target), (String) r.get("nickname"), (String) r.get("avatar"),
                 (String) r.get("runner_code"), (String) r.get("signature"), self,
-                Boolean.TRUE.equals(r.get("share_activity")), detail, last30, total, count, activities);
+                com.running.studio.common.DbValues.bool(r.get("share_activity")), detail, last30, total, count, activities);
     }
 
     /** 跑友单次运动详情：需对方同时开启基础共享与详情共享（本人除外），GPS/心率/动态按各自开关脱敏。 */
     public RunnerActivityDetail activityDetail(Long viewer, long target, long activityId) {
         var profile = profileRow(target);
         boolean self = viewer == target;
-        if (!self && !Boolean.TRUE.equals(profile.get("homepage_visible")))
+        if (!self && !com.running.studio.common.DbValues.bool(profile.get("homepage_visible")))
             throw new ApiException(403, "该跑友已关闭跑友主页");
-        if (!self && !Boolean.TRUE.equals(profile.get("share_activity")))
+        if (!self && !com.running.studio.common.DbValues.bool(profile.get("share_activity")))
             throw new ApiException(403, "该跑友未开放运动记录查看");
-        if (!self && !Boolean.TRUE.equals(profile.get("share_detail")))
+        if (!self && !com.running.studio.common.DbValues.bool(profile.get("share_detail")))
             throw new ApiException(403, "该跑友未开放运动详情查看");
         var rows = jdbc.queryForList("""
                 SELECT a.*,COALESCE(v.hidden,FALSE) AS hidden
@@ -302,15 +302,15 @@ public class GlobalRankingService {
                 """, activityId, target);
         if (rows.isEmpty()) throw new ApiException(404, "运动记录不存在");
         var r = rows.get(0);
-        if (!self && Boolean.TRUE.equals(r.get("hidden")))
+        if (!self && com.running.studio.common.DbValues.bool(r.get("hidden")))
             throw new ApiException(403, "该跑友未共享这条运动记录");
         int historyDays = ((Number) profile.get("share_history_days")).intValue();
         if (!self && historyDays > 0 && ((Timestamp) r.get("start_time")).toInstant()
                 .isBefore(Instant.now().minusSeconds(historyDays * 24L * 3600)))
             throw new ApiException(403, "该记录不在该跑友的历史共享范围内");
-        boolean hr = self || Boolean.TRUE.equals(profile.get("share_hr"));
-        boolean dyn = self || Boolean.TRUE.equals(profile.get("share_dyn"));
-        boolean gps = self || Boolean.TRUE.equals(profile.get("share_gps"));
+        boolean hr = self || com.running.studio.common.DbValues.bool(profile.get("share_hr"));
+        boolean dyn = self || com.running.studio.common.DbValues.bool(profile.get("share_dyn"));
+        boolean gps = self || com.running.studio.common.DbValues.bool(profile.get("share_gps"));
         return new RunnerActivityDetail(String.valueOf(activityId), String.valueOf(target),
                 (String) profile.get("nickname"), (String) profile.get("avatar"),
                 (String) r.get("activity_name"), (String) r.get("sport_type"),

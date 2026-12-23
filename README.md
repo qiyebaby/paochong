@@ -1,5 +1,10 @@
 # AI Running Studio
 
+最新（mysql_update 分支）：数据库已从 H2 全面迁移到 MySQL 8（utf8mb4），不保留 H2。
+建库执行一次 `backend/src/main/resources/sql/mysql_master.sql`，后续增量 SQL 放同目录
+`V002__*.sql` 起、后端启动自动执行未登记的；H2 旧数据全量迁移见
+`scripts/migrate-h2-to-mysql/`。本地步骤详见 [MySQL 迁移说明](docs/mysql-migration.md)。
+
 最新：已合入远程 muse/general 的 4 个相关回滚提交，修复佳明后端参数不匹配、前端重复同步请求及教程遗漏，保留之前的数据补齐功能。最终前后端编译通过；IDEA Rebuild Project 后启动后端、刷新前端即可测试。详见 [合并修复记录](docs/MERGE_REPAIR_20261218.md)。
 
 最新：修复佳明详情未加载轨迹/采样、已有记录不能补齐的问题，增加功率/步幅/下降/训练效果与标准 FIT 汇总、原始 JSON/FIT 导出。后端隔离编译及前端类型/Vite 构建通过；在 IDEA 重新编译重启后端后，进入佳明连接再次同步即可补齐旧记录。真实同步结果待用户验收，详见 [佳明数据补齐](docs/GARMIN_SYNC.md)。

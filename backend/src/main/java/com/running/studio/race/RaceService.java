@@ -61,7 +61,7 @@ public class RaceService {
             str(r.get("official_website")), str(r.get("registration_url")), str(r.get("route_map_url")),
             str(r.get("status_note")), str(r.get("source_url")), str(r.get("image_url")), str(r.get("landmark")),
             r.get("source_verified_at") == null ? null : r.get("source_verified_at").toString(),
-            Boolean.TRUE.equals(r.get("favorite")));
+            com.running.studio.common.DbValues.bool(r.get("favorite")));
     }
     private static LocalDate date(Object v) { return v == null ? null : ((Date) v).toLocalDate(); }
     private static String str(Object v) {
@@ -96,7 +96,7 @@ public class RaceService {
             && !r.raceDate().isAfter(t.plusDays(30))).count();
         long year = all.stream().filter(r -> r.raceDate() != null && r.raceDate().getYear() == t.getYear()).count();
         long finished = all.stream().filter(r -> "已完赛".equals(r.status())).count();
-        String updated = jdbc.queryForObject("SELECT CAST(MAX(source_verified_at) AS VARCHAR) FROM race_event", String.class);
+        String updated = jdbc.queryForObject("SELECT CAST(MAX(source_verified_at) AS CHAR) FROM race_event", String.class);
         return new Board(filtered, provinces, monthCount, upcoming, year, finished, updated);
     }
 
@@ -106,7 +106,7 @@ public class RaceService {
         var anns = jdbc.queryForList("SELECT * FROM race_announcement WHERE race_id=? ORDER BY category, published_at DESC, id DESC", id)
             .stream().map(r -> new Announcement(num(r.get("id")), num(r.get("race_id")), str(r.get("category")),
                 str(r.get("title")), str(r.get("url")), str(r.get("source_name")), date(r.get("published_at")),
-                Boolean.TRUE.equals(r.get("is_official")))).toList();
+                com.running.studio.common.DbValues.bool(r.get("is_official")))).toList();
         return new Detail(map(rows.get(0)), anns);
     }
 
@@ -114,7 +114,7 @@ public class RaceService {
     public void favorite(long userId, long raceId) {
         Integer exists = jdbc.queryForObject("SELECT COUNT(*) FROM race_event WHERE id=?", Integer.class, raceId);
         if (exists == null || exists == 0) throw new ApiException(404, "赛事不存在");
-        jdbc.update("MERGE INTO user_race_favorite(user_id,race_id,kind,created_at) KEY(user_id,race_id) VALUES(?,?,'FAVORITE',CURRENT_TIMESTAMP)",
+        jdbc.update("INSERT INTO user_race_favorite(user_id,race_id,kind,created_at) VALUES(?,?,'FAVORITE',CURRENT_TIMESTAMP) ON DUPLICATE KEY UPDATE kind='FAVORITE'",
             userId, raceId);
     }
 

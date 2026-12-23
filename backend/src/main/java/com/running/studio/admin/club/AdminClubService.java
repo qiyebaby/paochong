@@ -82,8 +82,8 @@ public class AdminClubService {
             if (term.length() > 100 || term.chars().anyMatch(Character::isISOControl))
                 throw new ApiException(400, "搜索关键词不合法");
             String like = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
-            where.append(" AND (c.club_name LIKE ? ESCAPE '\\' OR c.region LIKE ? ESCAPE '\\'"
-                    + " OR owner.nickname LIKE ? ESCAPE '\\' OR owner.username LIKE ? ESCAPE '\\'"
+            where.append(" AND (c.club_name LIKE ? ESCAPE '\\\\' OR c.region LIKE ? ESCAPE '\\\\'"
+                    + " OR owner.nickname LIKE ? ESCAPE '\\\\' OR owner.username LIKE ? ESCAPE '\\\\'"
                     + " OR UPPER(c.club_code)=?) ");
             args.add(like); args.add(like); args.add(like); args.add(like);
             args.add(term.toUpperCase(Locale.ROOT));

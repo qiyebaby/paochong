@@ -8,7 +8,7 @@ import com.running.studio.activity.entity.RunningActivity;
 import com.running.studio.activity.mapper.RunningActivityMapper;
 import com.running.studio.analytics.RunningAnalyticsService;
 import com.running.studio.common.ApiException;
-import com.running.studio.config.DatabasePathInitializer;
+import com.running.studio.config.DataDirectoryInitializer;
 import com.running.studio.device.service.DeviceService;
 import java.math.BigDecimal;
 import java.nio.file.Path;
@@ -28,10 +28,10 @@ import org.springframework.test.context.*;
 import org.springframework.test.web.servlet.MockMvc;
 
 @SpringBootTest(classes={RunningStudioApplication.class,RunningAnalyticsIntegrationTest.FrozenClock.class})
-@AutoConfigureMockMvc @ActiveProfiles("test") @ContextConfiguration(initializers=DatabasePathInitializer.class)
+@AutoConfigureMockMvc @ActiveProfiles("test") @ContextConfiguration(initializers=DataDirectoryInitializer.class)
 class RunningAnalyticsIntegrationTest {
     static final Path DIRECTORY=TestDatabase.directory();
-    @DynamicPropertySource static void properties(DynamicPropertyRegistry values){values.add("studio.data-directory",()->DIRECTORY.toString().replace('\\','/'));values.add("spring.datasource.password",()->"isolated-analytics");}
+    @DynamicPropertySource static void properties(DynamicPropertyRegistry values){values.add("studio.data-directory",()->DIRECTORY.toString().replace('\\','/')); TestDatabase.register(values, DIRECTORY);}
     @TestConfiguration static class FrozenClock{@Bean @Primary Clock fixedClock(){return Clock.fixed(Instant.parse("2026-12-14T04:00:00Z"),ZoneOffset.UTC);}}
     @Autowired RunningAnalyticsService service;@Autowired RunningActivityMapper mapper;@Autowired JdbcTemplate jdbc;@Autowired MockMvc mvc;@Autowired ObjectMapper json;
     @BeforeEach void reset(){jdbc.update("DELETE FROM running_activity");jdbc.update("DELETE FROM sys_user WHERE id<>1");jdbc.update("UPDATE sys_user SET password_hash=NULL WHERE id=1");}

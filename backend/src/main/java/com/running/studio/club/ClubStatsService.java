@@ -82,7 +82,7 @@ public class ClubStatsService {
 
     private String requireMember(Long user, long clubId) {
         var rows = jdbc.queryForList("SELECT role,enabled FROM sys_user WHERE id=?", user);
-        if (rows.isEmpty() || !Boolean.TRUE.equals(rows.get(0).get("enabled")) || !"USER".equals(rows.get(0).get("role")))
+        if (rows.isEmpty() || !com.running.studio.common.DbValues.bool(rows.get(0).get("enabled")) || !"USER".equals(rows.get(0).get("role")))
             throw new ApiException(403, "当前账号不能使用跑团中心");
         var club = jdbc.queryForList("SELECT id FROM running_club WHERE id=? AND status='ACTIVE' AND deleted=FALSE", clubId);
         if (club.isEmpty()) throw new ApiException(404, "跑团不存在");

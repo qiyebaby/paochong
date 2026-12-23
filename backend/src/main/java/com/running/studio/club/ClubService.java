@@ -49,7 +49,7 @@ public class ClubService {
 
     private void requireUser(Long user) {
         var rows = jdbc.queryForList("SELECT role,enabled FROM sys_user WHERE id=?", user);
-        if (rows.isEmpty() || !Boolean.TRUE.equals(rows.get(0).get("enabled")) || !"USER".equals(rows.get(0).get("role")))
+        if (rows.isEmpty() || !com.running.studio.common.DbValues.bool(rows.get(0).get("enabled")) || !"USER".equals(rows.get(0).get("role")))
             throw new ApiException(403, "当前账号不能使用跑团中心");
     }
 
@@ -135,7 +135,7 @@ public class ClubService {
                   (SELECT COUNT(*) FROM running_club_member m WHERE m.user_id=u.id AND m.status='ACTIVE') AS clubs
                 FROM sys_user u JOIN user_profile p ON p.user_id=u.id
                 WHERE u.role='USER' AND u.enabled=TRUE AND p.runner_code IS NOT NULL
-                  AND (UPPER(p.runner_code)=? OR u.nickname LIKE ? ESCAPE '\\')
+                  AND (UPPER(p.runner_code)=? OR u.nickname LIKE ? ESCAPE '\\\\')
                 ORDER BY CASE WHEN UPPER(p.runner_code)=? THEN 0 ELSE 1 END,u.id LIMIT 20
                 """, (row, index) -> new Runner(String.valueOf(row.getLong("id")), row.getString("nickname"),
                         row.getString("avatar"), row.getString("runner_code"), row.getBigDecimal("last30"),

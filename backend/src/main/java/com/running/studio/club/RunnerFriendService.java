@@ -42,14 +42,14 @@ public class RunnerFriendService {
 
     private void requireUser(Long user) {
         var rows = jdbc.queryForList("SELECT role,enabled FROM sys_user WHERE id=?", user);
-        if (rows.isEmpty() || !Boolean.TRUE.equals(rows.get(0).get("enabled")) || !"USER".equals(rows.get(0).get("role")))
+        if (rows.isEmpty() || !com.running.studio.common.DbValues.bool(rows.get(0).get("enabled")) || !"USER".equals(rows.get(0).get("role")))
             throw new ApiException(403, "当前账号不能使用跑友功能");
     }
 
     private void requireTarget(Long user, Long target) {
         if (target == null || target.equals(user)) throw new ApiException(400, "不能添加自己为跑友");
         var rows = jdbc.queryForList("SELECT role,enabled FROM sys_user WHERE id=?", target);
-        if (rows.isEmpty() || !Boolean.TRUE.equals(rows.get(0).get("enabled")) || !"USER".equals(rows.get(0).get("role")))
+        if (rows.isEmpty() || !com.running.studio.common.DbValues.bool(rows.get(0).get("enabled")) || !"USER".equals(rows.get(0).get("role")))
             throw new ApiException(404, "跑友不存在");
     }
 
@@ -63,14 +63,14 @@ public class RunnerFriendService {
                  WHERE a.user_id=u.id AND a.deleted=FALSE
                    AND (a.user_id=? OR (COALESCE(s.share_activity,TRUE)=TRUE
                      AND NOT EXISTS(SELECT 1 FROM running_activity_visibility vis WHERE vis.activity_id=a.id AND vis.hidden=TRUE)
-                     AND (COALESCE(s.share_history_days,30)=0 OR a.start_time>=DATEADD('DAY',-COALESCE(s.share_history_days,30),CURRENT_TIMESTAMP))))
+                     AND (COALESCE(s.share_history_days,30)=0 OR a.start_time>=DATE_ADD(CURRENT_TIMESTAMP,INTERVAL -COALESCE(s.share_history_days,30) DAY))))
                    AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN') AND a.start_time>=?) AS last30,
               (SELECT COALESCE(SUM(a.distance_m),0) FROM running_activity a
                  LEFT JOIN running_data_sharing s ON s.user_id=a.user_id
                  WHERE a.user_id=u.id AND a.deleted=FALSE
                    AND (a.user_id=? OR (COALESCE(s.share_activity,TRUE)=TRUE
                      AND NOT EXISTS(SELECT 1 FROM running_activity_visibility vis WHERE vis.activity_id=a.id AND vis.hidden=TRUE)
-                     AND (COALESCE(s.share_history_days,30)=0 OR a.start_time>=DATEADD('DAY',-COALESCE(s.share_history_days,30),CURRENT_TIMESTAMP))))
+                     AND (COALESCE(s.share_history_days,30)=0 OR a.start_time>=DATE_ADD(CURRENT_TIMESTAMP,INTERVAL -COALESCE(s.share_history_days,30) DAY))))
                    AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')) AS total,
               (SELECT COUNT(*) FROM running_club_member m WHERE m.user_id=u.id AND m.status='ACTIVE') AS clubs,
               f.id AS friend_id,f.requester_id,f.status AS friend_status,f.updated_at AS friend_since,
@@ -123,7 +123,7 @@ public class RunnerFriendService {
             if (term.length() > 100 || term.chars().anyMatch(Character::isISOControl))
                 throw new ApiException(400, "搜索关键词不合法");
             String like = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
-            filter = " AND (UPPER(p.runner_code)=? OR u.nickname LIKE ? ESCAPE '\\')";
+            filter = " AND (UPPER(p.runner_code)=? OR u.nickname LIKE ? ESCAPE '\\\\')";
             extra = new Object[]{term.toUpperCase(Locale.ROOT), like};
         }
         String condition = " AND f.status='ACCEPTED'" + filter;
@@ -143,7 +143,7 @@ public class RunnerFriendService {
         String like = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
         String upper = term.toUpperCase(Locale.ROOT);
         return jdbc.query(friendSelect()
-                        + " AND (UPPER(p.runner_code)=? OR u.nickname LIKE ? ESCAPE '\\')"
+                        + " AND (UPPER(p.runner_code)=? OR u.nickname LIKE ? ESCAPE '\\\\')"
                         + " ORDER BY CASE WHEN UPPER(p.runner_code)=? THEN 0 ELSE 1 END,u.id LIMIT 20",
                 (row, index) -> map(user, row), concat(baseArgs(user), upper, like, upper));
     }
@@ -240,10 +240,10 @@ public class RunnerFriendService {
         if (!self && !card.homepageVisible()) throw new ApiException(403, "对方已关闭跑友主页");
         var sharing = jdbc.queryForList(
                 "SELECT share_activity,share_detail,share_heart_rate,share_running_dynamics,COALESCE(share_history_days,30) AS days FROM running_data_sharing WHERE user_id=?", target);
-        boolean shareActivity = sharing.isEmpty() || Boolean.TRUE.equals(sharing.get(0).get("share_activity"));
-        boolean shareDetail = !sharing.isEmpty() && Boolean.TRUE.equals(sharing.get(0).get("share_detail"));
-        boolean shareHr = !sharing.isEmpty() && Boolean.TRUE.equals(sharing.get(0).get("share_heart_rate"));
-        boolean shareDyn = !sharing.isEmpty() && Boolean.TRUE.equals(sharing.get(0).get("share_running_dynamics"));
+        boolean shareActivity = sharing.isEmpty() || com.running.studio.common.DbValues.bool(sharing.get(0).get("share_activity"));
+        boolean shareDetail = !sharing.isEmpty() && com.running.studio.common.DbValues.bool(sharing.get(0).get("share_detail"));
+        boolean shareHr = !sharing.isEmpty() && com.running.studio.common.DbValues.bool(sharing.get(0).get("share_heart_rate"));
+        boolean shareDyn = !sharing.isEmpty() && com.running.studio.common.DbValues.bool(sharing.get(0).get("share_running_dynamics"));
         int historyDays = sharing.isEmpty() ? 30 : ((Number) sharing.get(0).get("days")).intValue();
         boolean visible = self || shareActivity;
         int size = Math.min(Math.max(pageSize, 1), 50);
@@ -281,7 +281,7 @@ public class RunnerFriendService {
     private void requireTargetExists(Long target) {
         if (target == null) throw new ApiException(404, "跑友不存在");
         var rows = jdbc.queryForList("SELECT role,enabled FROM sys_user WHERE id=?", target);
-        if (rows.isEmpty() || !Boolean.TRUE.equals(rows.get(0).get("enabled")) || !"USER".equals(rows.get(0).get("role")))
+        if (rows.isEmpty() || !com.running.studio.common.DbValues.bool(rows.get(0).get("enabled")) || !"USER".equals(rows.get(0).get("role")))
             throw new ApiException(404, "跑友不存在");
     }
 }

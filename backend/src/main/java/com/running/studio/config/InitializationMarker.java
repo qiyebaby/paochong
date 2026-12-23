@@ -14,6 +14,6 @@ public class InitializationMarker {
     @EventListener(ApplicationReadyEvent.class)
     public void ready() throws IOException {
         String version=jdbc.queryForObject("SELECT setting_value FROM sys_setting WHERE setting_key='schema.version'",String.class);
-        Files.writeString(properties.dataDirectory().resolve("h2/.initialized"), "schema="+version+"\n");
+        Files.writeString(properties.dataDirectory().resolve(".initialized"), "schema="+version+"\n");
     }
 }

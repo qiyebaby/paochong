@@ -3,7 +3,7 @@ package com.running.studio.ranking;
 import static org.junit.jupiter.api.Assertions.*;
 import com.running.studio.TestDatabase;
 import com.running.studio.club.ClubService;
-import com.running.studio.config.DatabasePathInitializer;
+import com.running.studio.config.DataDirectoryInitializer;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -21,12 +21,11 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 /** 全站排行榜：跑量/成绩榜排序、共享关闭与隐藏不计入、我的排名与差距。 */
-@SpringBootTest @ActiveProfiles("test") @ContextConfiguration(initializers=DatabasePathInitializer.class)
+@SpringBootTest @ActiveProfiles("test") @ContextConfiguration(initializers=DataDirectoryInitializer.class)
 class GlobalRankingIntegrationTest {
     static final Path DIRECTORY = TestDatabase.directory();
     @DynamicPropertySource static void properties(DynamicPropertyRegistry values) {
-        values.add("studio.data-directory", () -> DIRECTORY.toString().replace('\\', '/'));
-        values.add("spring.datasource.password", () -> "isolated-ranking-tests");
+        values.add("studio.data-directory", () -> DIRECTORY.toString().replace('\\', '/')); com.running.studio.TestDatabase.register(values, DIRECTORY);
     }
     @Autowired JdbcTemplate jdbc;
     @Autowired GlobalRankingService ranking;

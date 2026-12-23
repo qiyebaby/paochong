@@ -68,10 +68,10 @@ public class ClubManagementService {
     private UserFlags requireUser(Long user) {
         var rows = jdbc.queryForList(
                 "SELECT role,enabled,COALESCE(is_ai,FALSE) AS is_ai,COALESCE(permissions_custom,FALSE) AS permissions_custom FROM sys_user WHERE id=?", user);
-        if (rows.isEmpty() || !Boolean.TRUE.equals(rows.get(0).get("enabled")) || !"USER".equals(rows.get(0).get("role")))
+        if (rows.isEmpty() || !com.running.studio.common.DbValues.bool(rows.get(0).get("enabled")) || !"USER".equals(rows.get(0).get("role")))
             throw new ApiException(403, "当前账号不能使用跑团中心");
-        return new UserFlags(Boolean.TRUE.equals(rows.get(0).get("is_ai")),
-                Boolean.TRUE.equals(rows.get(0).get("permissions_custom")));
+        return new UserFlags(com.running.studio.common.DbValues.bool(rows.get(0).get("is_ai")),
+                com.running.studio.common.DbValues.bool(rows.get(0).get("permissions_custom")));
     }
 
     /** 创建跑团独立权限 club:create：按用户独立权限或角色默认权限判定，默认不授予普通用户。 */
@@ -276,7 +276,7 @@ public class ClubManagementService {
                   AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
                   AND COALESCE(sharing.share_activity,TRUE)=TRUE
                   AND NOT EXISTS(SELECT 1 FROM running_activity_visibility vis WHERE vis.activity_id=a.id AND vis.hidden=TRUE)
-                  AND (COALESCE(sharing.share_history_days,30)=0 OR a.start_time>=DATEADD('DAY',-COALESCE(sharing.share_history_days,30),CURRENT_TIMESTAMP))
+                  AND (COALESCE(sharing.share_history_days,30)=0 OR a.start_time>=DATE_ADD(CURRENT_TIMESTAMP,INTERVAL -COALESCE(sharing.share_history_days,30) DAY))
                 """;
     }
 
@@ -341,7 +341,7 @@ public class ClubManagementService {
             if (term.length() > 100 || term.chars().anyMatch(Character::isISOControl))
                 throw new ApiException(400, "搜索关键词不合法");
             String like = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
-            where.append(" AND (c.club_name LIKE ? ESCAPE '\\' OR c.description LIKE ? ESCAPE '\\' OR c.region LIKE ? ESCAPE '\\' OR UPPER(c.club_code)=?) ");
+            where.append(" AND (c.club_name LIKE ? ESCAPE '\\\\' OR c.description LIKE ? ESCAPE '\\\\' OR c.region LIKE ? ESCAPE '\\\\' OR UPPER(c.club_code)=?) ");
             args.add(like); args.add(like); args.add(like); args.add(term.toUpperCase(Locale.ROOT));
         }
         String regionTerm = region == null ? "" : region.trim();
@@ -394,7 +394,7 @@ public class ClubManagementService {
                       AND ua.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
                       AND COALESCE(ush.share_activity,TRUE)=TRUE
                       AND NOT EXISTS(SELECT 1 FROM running_activity_visibility uvis WHERE uvis.activity_id=ua.id AND uvis.hidden=TRUE)
-                      AND (COALESCE(ush.share_history_days,30)=0 OR ua.start_time>=DATEADD('DAY',-COALESCE(ush.share_history_days,30),CURRENT_TIMESTAMP))
+                      AND (COALESCE(ush.share_history_days,30)=0 OR ua.start_time>=DATE_ADD(CURRENT_TIMESTAMP,INTERVAL -COALESCE(ush.share_history_days,30) DAY))
                       AND ua.start_time>COALESCE(rs.last_read_at,mine.joined_at)
                     """, Long.parseLong(card.id()), Long.parseLong(card.id()), user,
                     Long.parseLong(card.id()), user, user);
@@ -436,7 +436,7 @@ public class ClubManagementService {
         var member = jdbc.queryForList(
                 "SELECT user_id FROM running_club_member WHERE club_id=? AND user_id=? AND status='ACTIVE'", clubId, user);
         if (member.isEmpty()) throw new ApiException(403, "只有跑团成员可以标记动态已读");
-        jdbc.update("MERGE INTO running_club_read_state(club_id,user_id,last_read_at) KEY(club_id,user_id) VALUES(?,?,CURRENT_TIMESTAMP)",
+        jdbc.update("INSERT INTO running_club_read_state(club_id,user_id,last_read_at) VALUES(?,?,CURRENT_TIMESTAMP) ON DUPLICATE KEY UPDATE last_read_at=CURRENT_TIMESTAMP",
                 clubId, user);
     }
 
