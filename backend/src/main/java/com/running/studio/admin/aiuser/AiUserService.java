@@ -146,7 +146,7 @@ public class AiUserService {
         String order = switch (sort == null ? "" : sort) {
             case "distance" -> " ORDER BY total_km DESC";
             case "created" -> " ORDER BY u.created_at DESC";
-            default -> " ORDER BY c.last_active_at DESC NULLS LAST, u.created_at DESC";
+            default -> " ORDER BY c.last_active_at IS NULL, c.last_active_at DESC, u.created_at DESC";
         };
         Instant since30 = Instant.now().minus(Duration.ofDays(30));
         List<Object> queryArgs = new ArrayList<>();
