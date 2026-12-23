@@ -5,7 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.running.studio.config.DatabasePathInitializer;
+import com.running.studio.config.DataDirectoryInitializer;
 import com.running.studio.device.dto.DeviceDtos;
 import com.running.studio.device.service.DeviceService;
 import com.running.studio.device.mapper.DeviceAuthorizationMapper;
@@ -31,12 +31,12 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 @SpringBootTest @AutoConfigureMockMvc @ActiveProfiles("test")
-@ContextConfiguration(initializers=DatabasePathInitializer.class)
+@ContextConfiguration(initializers=DataDirectoryInitializer.class)
 class DeviceApiIntegrationTest {
     private static final Path DIRECTORY=TestDatabase.directory();
     private static final String DB_PASSWORD=UUID.randomUUID().toString();
     private static final String PASSWORD=UUID.randomUUID().toString();
-    @DynamicPropertySource static void properties(DynamicPropertyRegistry values){values.add("studio.data-directory",()->DIRECTORY.toString().replace('\\','/'));values.add("spring.datasource.password",()->DB_PASSWORD);}
+    @DynamicPropertySource static void properties(DynamicPropertyRegistry values){values.add("studio.data-directory",()->DIRECTORY.toString().replace('\\','/')); TestDatabase.register(values, DIRECTORY);}
     @Autowired MockMvc mvc; @Autowired ObjectMapper json; @Autowired JdbcTemplate jdbc;
     @Autowired StudioUserMapper users; @Autowired PasswordEncoder encoder; @Autowired DeviceService devices; @Autowired DeviceAuthorizationMapper authorization;
     @BeforeEach void resetIsolatedFixtures(){jdbc.update("DELETE FROM provider_sync_log");jdbc.update("DELETE FROM device_authorization");jdbc.update("DELETE FROM user_device_config");jdbc.update("DELETE FROM sys_user WHERE id<>1");jdbc.update("UPDATE sys_user SET password_hash=NULL WHERE id=1");}

@@ -81,7 +81,7 @@ public class LocalDevelopmentEnvironment implements EnvironmentPostProcessor, Or
         for (int depth = 0; path != null && depth < 8; depth++, path = path.getParent()) if (isRoot(path)) return path;
         return null;
     }
-    private boolean isRoot(Path root) { return Files.isRegularFile(root.resolve("backend/pom.xml")) && Files.isRegularFile(root.resolve("database/schema.sql")); }
+    private boolean isRoot(Path root) { return Files.isRegularFile(root.resolve("backend/pom.xml")) && Files.isRegularFile(root.resolve("backend/src/main/resources/sql/mysql_master.sql")); }
     private String portable(Path path) { return path.toAbsolutePath().normalize().toString().replace('\\', '/'); }
     private JsonNode read(Path file) {
         try { return new ObjectMapper().readTree(Files.readString(file)); }

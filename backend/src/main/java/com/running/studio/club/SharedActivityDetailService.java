@@ -75,9 +75,9 @@ public class SharedActivityDetailService {
         if (rows.isEmpty()) throw new ApiException(404, "跑友不存在");
         var profile = rows.get(0);
         boolean self = viewer == target;
-        if (!self && !Boolean.TRUE.equals(profile.get("homepage_visible")))
+        if (!self && !com.running.studio.common.DbValues.bool(profile.get("homepage_visible")))
             throw new ApiException(403, "该跑友已关闭跑友主页");
-        if (!self && !Boolean.TRUE.equals(profile.get("share_activity")))
+        if (!self && !com.running.studio.common.DbValues.bool(profile.get("share_activity")))
             throw new ApiException(403, "该跑友未开放运动记录查看");
 
         var row = activities.owned(target, activityId);
@@ -86,7 +86,7 @@ public class SharedActivityDetailService {
         if (!self) {
             var hidden = jdbc.queryForList(
                     "SELECT hidden FROM running_activity_visibility WHERE activity_id=?", activityId);
-            if (!hidden.isEmpty() && Boolean.TRUE.equals(hidden.get(0).get("hidden")))
+            if (!hidden.isEmpty() && com.running.studio.common.DbValues.bool(hidden.get(0).get("hidden")))
                 throw new ApiException(403, "该跑友未共享这条运动记录");
             int historyDays = ((Number) profile.get("share_history_days")).intValue();
             if (historyDays > 0 && row.getStartTime() != null
@@ -96,10 +96,10 @@ public class SharedActivityDetailService {
         }
 
         Sharing sharing = new Sharing(
-                self || Boolean.TRUE.equals(profile.get("share_detail")),
-                self || Boolean.TRUE.equals(profile.get("share_hr")),
-                self || Boolean.TRUE.equals(profile.get("share_dyn")),
-                self || Boolean.TRUE.equals(profile.get("share_gps")));
+                self || com.running.studio.common.DbValues.bool(profile.get("share_detail")),
+                self || com.running.studio.common.DbValues.bool(profile.get("share_hr")),
+                self || com.running.studio.common.DbValues.bool(profile.get("share_dyn")),
+                self || com.running.studio.common.DbValues.bool(profile.get("share_gps")));
 
         ActivityDtos.View base = activities.view(row);
         ActivityDtos.View activity = new ActivityDtos.View(

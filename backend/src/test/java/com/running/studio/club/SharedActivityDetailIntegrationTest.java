@@ -2,7 +2,7 @@ package com.running.studio.club;
 
 import static org.junit.jupiter.api.Assertions.*;
 import com.running.studio.TestDatabase;
-import com.running.studio.config.DatabasePathInitializer;
+import com.running.studio.config.DataDirectoryInitializer;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
@@ -18,12 +18,11 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 /** 跑友共享详情复用本人详情形状：详细/心率/动态/GPS 开关组合脱敏。 */
-@SpringBootTest @ActiveProfiles("test") @ContextConfiguration(initializers=DatabasePathInitializer.class)
+@SpringBootTest @ActiveProfiles("test") @ContextConfiguration(initializers=DataDirectoryInitializer.class)
 class SharedActivityDetailIntegrationTest {
     static final Path DIRECTORY = TestDatabase.directory();
     @DynamicPropertySource static void properties(DynamicPropertyRegistry values) {
-        values.add("studio.data-directory", () -> DIRECTORY.toString().replace('\\', '/'));
-        values.add("spring.datasource.password", () -> "isolated-shared-detail-tests");
+        values.add("studio.data-directory", () -> DIRECTORY.toString().replace('\\', '/')); com.running.studio.TestDatabase.register(values, DIRECTORY);
     }
     @Autowired JdbcTemplate jdbc;
     @Autowired SharedActivityDetailService shared;

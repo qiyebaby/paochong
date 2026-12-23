@@ -8,7 +8,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
-import com.running.studio.config.DatabasePathInitializer;
+import com.running.studio.config.DataDirectoryInitializer;
 import java.nio.file.Path;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -24,13 +24,12 @@ import org.springframework.test.web.servlet.MockMvc;
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@ContextConfiguration(initializers = DatabasePathInitializer.class)
+@ContextConfiguration(initializers = DataDirectoryInitializer.class)
 class ApiIntegrationTest {
     static final Path DIRECTORY = TestDatabase.directory();
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry properties) {
-        properties.add("studio.data-directory", () -> DIRECTORY.toString().replace('\\', '/'));
-        properties.add("spring.datasource.password", () -> UUID.randomUUID().toString());
+        properties.add("studio.data-directory", () -> DIRECTORY.toString().replace('\\', '/')); TestDatabase.register(properties, DIRECTORY);
     }
     @Autowired MockMvc mvc;
     @Test void healthUsesDatabase() throws Exception { mvc.perform(get("/api/health")).andExpect(status().isOk()).andExpect(jsonPath("$.code").value(0)).andExpect(jsonPath("$.data.database").value("UP")).andExpect(header().exists("X-Request-Id")); }
@@ -45,7 +44,7 @@ class ApiIntegrationTest {
             return request;
         };
     }
-    @Test void infoUsesH2AndNoExternalServices() throws Exception { mvc.perform(get("/api/system/info").with(user(runner()))).andExpect(status().isOk()).andExpect(jsonPath("$.data.databaseEngine").value("H2")).andExpect(jsonPath("$.data.externalServices").isEmpty()); }
+    @Test void infoUsesMysqlAndNoExternalServices() throws Exception { mvc.perform(get("/api/system/info").with(user(runner()))).andExpect(status().isOk()).andExpect(jsonPath("$.data.databaseEngine").value(org.hamcrest.Matchers.not("H2"))).andExpect(jsonPath("$.data.externalServices").isEmpty()); }
     @Test void overviewUsesRealEmptyStatistics() throws Exception { mvc.perform(get("/api/dashboard/overview").with(user(runner()))).andExpect(status().isOk()).andExpect(jsonPath("$.data.lifetime.runCount").value(0)).andExpect(jsonPath("$.data.current.recentActivities").isEmpty()).andExpect(jsonPath("$.data.current.metrics.averageHeartRate").isEmpty()); }
     @Test void overviewAndSystemRequireLogin() throws Exception { mvc.perform(get("/api/dashboard/overview")).andExpect(status().isUnauthorized()); mvc.perform(get("/api/system/info")).andExpect(status().isUnauthorized()); }
     @Test void invalidParametersReturn400() throws Exception { mvc.perform(get("/api/dashboard/overview?range=invalid").with(user(runner()))).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(400)); }

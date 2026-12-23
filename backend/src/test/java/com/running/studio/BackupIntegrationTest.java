@@ -16,8 +16,8 @@ class BackupIntegrationTest {
             var backup = context.getBean(DatabaseBackupService.class).createSnapshot();
             var recovery = context.getBean(DatabaseRecoveryService.class);
             var restored = recovery.verify(backup);
-            assertTrue(Files.exists(restored.resolve("ai_running_studio.mv.db")));
-            assertNotEquals(directory.resolve("h2"), restored);
+            assertTrue(Files.exists(restored.resolve("database.sql")));
+            assertNotEquals(directory, restored);
             Files.write(backup.resolve("database.zip"), new byte[]{0, 1, 2});
             assertThrows(IOException.class, () -> recovery.verify(backup));
             assertThrows(IllegalArgumentException.class, () -> recovery.verify(directory));

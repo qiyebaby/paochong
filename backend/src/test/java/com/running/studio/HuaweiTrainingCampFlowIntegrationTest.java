@@ -7,7 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.running.studio.config.DatabasePathInitializer;
+import com.running.studio.config.DataDirectoryInitializer;
 import com.running.studio.integration.huawei.HuaweiTrainingCampClient;
 import java.nio.file.Path;
 import java.util.*;
@@ -25,14 +25,13 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 
 /** 华为训练营粘贴连接全流程：连接→已连接→同步最新5条→断开清除→未连接。 */
 @SpringBootTest @AutoConfigureMockMvc @ActiveProfiles("test")
-@ContextConfiguration(initializers=DatabasePathInitializer.class)
+@ContextConfiguration(initializers=DataDirectoryInitializer.class)
 class HuaweiTrainingCampFlowIntegrationTest {
     private static final Path DIRECTORY=TestDatabase.directory();
     private static final String DB_PASSWORD="test-db-"+UUID.randomUUID();
     private static final String PASSWORD="Test-"+UUID.randomUUID();
     @DynamicPropertySource static void properties(DynamicPropertyRegistry v){
-        v.add("studio.data-directory",()->DIRECTORY.toString().replace('\\','/'));
-        v.add("spring.datasource.password",()->DB_PASSWORD);
+        v.add("studio.data-directory",()->DIRECTORY.toString().replace('\\','/')); TestDatabase.register(v, DIRECTORY);
         v.add("STUDIO_CREDENTIAL_KEY",()->Base64.getEncoder().encodeToString(new byte[32]));
     }
     @Autowired MockMvc mvc; @Autowired ObjectMapper json; @Autowired JdbcTemplate jdbc;

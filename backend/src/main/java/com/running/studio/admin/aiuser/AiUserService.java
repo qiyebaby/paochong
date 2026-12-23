@@ -818,7 +818,7 @@ public class AiUserService {
                 SELECT c.id,c.club_name,c.join_type FROM running_club c
                 WHERE c.deleted=FALSE AND c.status='ACTIVE'
                 AND NOT EXISTS(SELECT 1 FROM running_club_member m WHERE m.club_id=c.id AND m.user_id=? AND m.status='ACTIVE')
-                ORDER BY CASE WHEN c.region=? THEN 0 ELSE 1 END, RANDOM() LIMIT ?""", userId, cfg.city(), want);
+                ORDER BY CASE WHEN c.region=? THEN 0 ELSE 1 END, RAND() LIMIT ?""", userId, cfg.city(), want);
         for (var c : clubs) {
             long clubId = ((Number) c.get("id")).longValue();
             String joinType = String.valueOf(c.get("join_type"));
@@ -851,7 +851,7 @@ public class AiUserService {
                 WHERE NOT EXISTS(SELECT 1 FROM running_club WHERE owner_user_id=c.user_id AND deleted=FALSE)
                 AND (SELECT COALESCE(SUM(distance_m),0) FROM running_activity WHERE user_id=c.user_id AND deleted=FALSE
                      AND start_time>=?) >= 100000
-                ORDER BY RANDOM() LIMIT ?""", Timestamp(Instant.now().minus(Duration.ofDays(30))), 3 - clubs);
+                ORDER BY RAND() LIMIT ?""", Timestamp(Instant.now().minus(Duration.ofDays(30))), 3 - clubs);
         for (var cand : candidates) {
             long owner = ((Number) cand.get("user_id")).longValue();
             String name = pick(CLUB_NAMES);
@@ -868,7 +868,7 @@ public class AiUserService {
             log(owner, "CREATE_CLUB", "创建跑团「" + name + "」");
             // 其他 AI 用户随即加入新团
             for (Map<String, Object> u : jdbc.queryForList(
-                    "SELECT user_id FROM ai_user_config WHERE running=TRUE AND auto_club=TRUE AND user_id<>? ORDER BY RANDOM() LIMIT 6", owner))
+                    "SELECT user_id FROM ai_user_config WHERE running=TRUE AND auto_club=TRUE AND user_id<>? ORDER BY RAND() LIMIT 6", owner))
                 if (random.nextInt(100) < 42) { long uid = ((Number) u.get("user_id")).longValue(); joinClubs(uid, configOf(uid), 1); }
         }
     }

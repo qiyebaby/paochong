@@ -21,15 +21,14 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.*;
-import com.running.studio.config.DatabasePathInitializer;
+import com.running.studio.config.DataDirectoryInitializer;
 
 @SpringBootTest(classes={RunningStudioApplication.class,CorosIntegrationTest.Fakes.class})
-@ActiveProfiles("test") @ContextConfiguration(initializers=DatabasePathInitializer.class)
+@ActiveProfiles("test") @ContextConfiguration(initializers=DataDirectoryInitializer.class)
 class CorosIntegrationTest {
     static final Path DIRECTORY=TestDatabase.directory();
     @DynamicPropertySource static void properties(DynamicPropertyRegistry values){
-        values.add("studio.data-directory",()->DIRECTORY.toString().replace('\\','/'));
-        values.add("spring.datasource.password",()->"isolated-coros-test");
+        values.add("studio.data-directory",()->DIRECTORY.toString().replace('\\','/')); TestDatabase.register(values, DIRECTORY);
         values.add("STUDIO_CREDENTIAL_KEY",()->Base64.getEncoder().encodeToString(new byte[32]));
     }
     @TestConfiguration static class Fakes {

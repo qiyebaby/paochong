@@ -16,7 +16,7 @@ class LocalDevelopmentEnvironmentTest {
     @TempDir Path root;
     MockEnvironment environment(String... profiles) throws Exception {
         Files.createDirectories(root.resolve("backend"));Files.writeString(root.resolve("backend/pom.xml"),"fixture");
-        Files.createDirectories(root.resolve("database"));Files.writeString(root.resolve("database/schema.sql"),"fixture");
+        Files.createDirectories(root.resolve("backend/src/main/resources/sql"));Files.writeString(root.resolve("backend/src/main/resources/sql/mysql_master.sql"),"fixture");
         Files.createDirectories(root.resolve(".runtime"));
         var environment=new MockEnvironment().withProperty("studio.project-root",root.toString());
         environment.setActiveProfiles(profiles);return environment;

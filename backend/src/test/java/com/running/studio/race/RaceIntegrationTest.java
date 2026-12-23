@@ -2,7 +2,7 @@ package com.running.studio.race;
 
 import static org.junit.jupiter.api.Assertions.*;
 import com.running.studio.TestDatabase;
-import com.running.studio.config.DatabasePathInitializer;
+import com.running.studio.config.DataDirectoryInitializer;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,12 +16,11 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 /** 马历：状态推导、筛选、收藏提醒、管理端 CRUD。 */
-@SpringBootTest @ActiveProfiles("test") @ContextConfiguration(initializers = DatabasePathInitializer.class)
+@SpringBootTest @ActiveProfiles("test") @ContextConfiguration(initializers = DataDirectoryInitializer.class)
 class RaceIntegrationTest {
     static final Path DIRECTORY = TestDatabase.directory();
     @DynamicPropertySource static void properties(DynamicPropertyRegistry values) {
-        values.add("studio.data-directory", () -> DIRECTORY.toString().replace('\\', '/'));
-        values.add("spring.datasource.password", () -> "isolated-race-tests");
+        values.add("studio.data-directory", () -> DIRECTORY.toString().replace('\\', '/')); com.running.studio.TestDatabase.register(values, DIRECTORY);
     }
     @Autowired JdbcTemplate jdbc;
     @Autowired RaceService races;

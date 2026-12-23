@@ -1,3 +1,10 @@
+spring:
+  datasource:
+    # 集成测试专用库（不要指向正式库 paochong）；先建库 CREATE DATABASE paochong_test_main CHARACTER SET utf8mb4;
+    url: ${STUDIO_TEST_DB_URL:jdbc:mysql://127.0.0.1:3306/paochong_test_main?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true&maxAllowedPacket=67108864}
+    driver-class-name: ${STUDIO_TEST_DB_DRIVER:com.mysql.cj.jdbc.Driver}
+    username: ${STUDIO_DB_USER:paochong}
+    password: ${STUDIO_DB_PASSWORD:}
 studio:
   profile:
     auto-sync-enabled: false

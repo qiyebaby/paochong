@@ -29,9 +29,9 @@ public class ProfileSyncWorker {
         var cached=jdbc.query("SELECT response_json FROM coros_data_snapshot WHERE user_id=? AND device_config_id=? AND tool_name='queryUserInfo' ORDER BY captured_at DESC LIMIT 1",(row,index)->row.getString(1),user,device);
         if(!cached.isEmpty())try{profiles.applyDevice(user,mapper.map(json.readTree(cached.get(0))));}catch(Exception ignored){}
         jdbc.update("INSERT INTO user_profile_sync(device_config_id,user_id) SELECT ?,? WHERE NOT EXISTS(SELECT 1 FROM user_profile_sync WHERE device_config_id=?)",device,user,device);
-        if(jdbc.update("UPDATE user_profile_sync SET status='IN_PROGRESS',next_attempt_at=DATEADD('MINUTE',5,CURRENT_TIMESTAMP),updated_at=CURRENT_TIMESTAMP WHERE device_config_id=? AND user_id=? AND next_attempt_at<=CURRENT_TIMESTAMP",device,user)!=1)continue;
-        try{var raw=coros.invoke(user,device,"queryUserInfo",Map.of());snapshots.snapshot(UUID.randomUUID().toString(),user,device,"queryUserInfo","{}",json.writeValueAsString(raw));profiles.applyDevice(user,mapper.map(raw));jdbc.update("UPDATE user_profile_sync SET status='AVAILABLE',next_attempt_at=DATEADD('DAY',1,CURRENT_TIMESTAMP),updated_at=CURRENT_TIMESTAMP WHERE device_config_id=? AND user_id=?",device,user);}
-        catch(Exception e){jdbc.update("UPDATE user_profile_sync SET status='RETRY',next_attempt_at=DATEADD('MINUTE',15,CURRENT_TIMESTAMP),updated_at=CURRENT_TIMESTAMP WHERE device_config_id=? AND user_id=?",device,user);}
+        if(jdbc.update("UPDATE user_profile_sync SET status='IN_PROGRESS',next_attempt_at=DATE_ADD(CURRENT_TIMESTAMP,INTERVAL 5 MINUTE),updated_at=CURRENT_TIMESTAMP WHERE device_config_id=? AND user_id=? AND next_attempt_at<=CURRENT_TIMESTAMP(3)",device,user)!=1)continue;
+        try{var raw=coros.invoke(user,device,"queryUserInfo",Map.of());snapshots.snapshot(UUID.randomUUID().toString(),user,device,"queryUserInfo","{}",json.writeValueAsString(raw));profiles.applyDevice(user,mapper.map(raw));jdbc.update("UPDATE user_profile_sync SET status='AVAILABLE',next_attempt_at=DATE_ADD(CURRENT_TIMESTAMP,INTERVAL 1 DAY),updated_at=CURRENT_TIMESTAMP WHERE device_config_id=? AND user_id=?",device,user);}
+        catch(Exception e){jdbc.update("UPDATE user_profile_sync SET status='RETRY',next_attempt_at=DATE_ADD(CURRENT_TIMESTAMP,INTERVAL 15 MINUTE),updated_at=CURRENT_TIMESTAMP WHERE device_config_id=? AND user_id=?",device,user);}
     }}
     @PreDestroy public void stop(){executor.shutdownNow();}
 }

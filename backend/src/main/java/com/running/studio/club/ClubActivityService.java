@@ -46,7 +46,7 @@ public class ClubActivityService {
 
     private void requireUser(Long user) {
         var rows = jdbc.queryForList("SELECT role,enabled FROM sys_user WHERE id=?", user);
-        if (rows.isEmpty() || !Boolean.TRUE.equals(rows.get(0).get("enabled")) || !"USER".equals(rows.get(0).get("role")))
+        if (rows.isEmpty() || !com.running.studio.common.DbValues.bool(rows.get(0).get("enabled")) || !"USER".equals(rows.get(0).get("role")))
             throw new ApiException(403, "当前账号不能使用跑团中心");
     }
 
@@ -76,7 +76,7 @@ public class ClubActivityService {
                 WHERE a.deleted=FALSE AND a.sport_type IN %s
                   AND (a.user_id=? OR COALESCE(s.share_activity,TRUE)=TRUE)
                   AND (a.user_id=? OR COALESCE(v.hidden,FALSE)=FALSE)
-                  AND (a.user_id=? OR (COALESCE(s.share_history_days,30)=0 OR a.start_time>=DATEADD('DAY',-COALESCE(s.share_history_days,30),CURRENT_TIMESTAMP)))
+                  AND (a.user_id=? OR (COALESCE(s.share_history_days,30)=0 OR a.start_time>=DATE_ADD(CURRENT_TIMESTAMP,INTERVAL -COALESCE(s.share_history_days,30) DAY)))
                 """.formatted(RUN_TYPES);
         Long total = jdbc.queryForObject("SELECT COUNT(*) " + where, Long.class, clubId, user, user, user);
         List<FeedItem> records = jdbc.query("""
@@ -122,17 +122,17 @@ public class ClubActivityService {
         var r = rows.get(0);
         boolean self = ((Number) r.get("user_id")).longValue() == user;
         if (!self) {
-            if (!Boolean.TRUE.equals(r.get("share_activity")) || Boolean.TRUE.equals(r.get("hidden")))
+            if (!com.running.studio.common.DbValues.bool(r.get("share_activity")) || com.running.studio.common.DbValues.bool(r.get("hidden")))
                 throw new ApiException(403, "该成员未共享这条运动记录");
             int historyDays = ((Number) r.get("share_history_days")).intValue();
             if (historyDays > 0 && ((Timestamp) r.get("start_time")).toInstant().isBefore(Instant.now().minus(Duration.ofDays(historyDays))))
                 throw new ApiException(403, "该记录不在该成员的历史共享范围内");
-            if (!Boolean.TRUE.equals(r.get("share_detail")))
+            if (!com.running.studio.common.DbValues.bool(r.get("share_detail")))
                 throw new ApiException(403, "该成员未开放运动详情查看");
         }
-        boolean hr = self || Boolean.TRUE.equals(r.get("share_hr"));
-        boolean dyn = self || Boolean.TRUE.equals(r.get("share_dyn"));
-        boolean gps = self || Boolean.TRUE.equals(r.get("share_gps"));
+        boolean hr = self || com.running.studio.common.DbValues.bool(r.get("share_hr"));
+        boolean dyn = self || com.running.studio.common.DbValues.bool(r.get("share_dyn"));
+        boolean gps = self || com.running.studio.common.DbValues.bool(r.get("share_gps"));
         return new ActivityDetail(String.valueOf(((Number) r.get("id")).longValue()), String.valueOf(((Number) r.get("user_id")).longValue()),
                 (String) r.get("nickname"), (String) r.get("avatar"), (String) r.get("activity_name"),
                 (String) r.get("sport_type"), ((Timestamp) r.get("start_time")).toInstant(), (BigDecimal) r.get("distance_m"),
@@ -141,7 +141,7 @@ public class ClubActivityService {
                 hr ? (Integer) r.get("max_heart_rate") : null,
                 dyn ? (Integer) r.get("average_cadence") : null,
                 (BigDecimal) r.get("total_ascent"), (BigDecimal) r.get("calories"), (BigDecimal) r.get("vo2max"),
-                self, Boolean.TRUE.equals(r.get("hidden")), gps, gps ? route(activityId, ((Number) r.get("user_id")).longValue()) : List.of());
+                self, com.running.studio.common.DbValues.bool(r.get("hidden")), gps, gps ? route(activityId, ((Number) r.get("user_id")).longValue()) : List.of());
     }
 
     private List<List<Point>> route(long activityId, long owner) {

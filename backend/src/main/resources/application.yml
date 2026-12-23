@@ -17,29 +17,25 @@ spring:
   profiles:
     default: dev
   datasource:
-    url: jdbc:h2:file:${studio.data-directory}/h2/ai_running_studio;DB_CLOSE_ON_EXIT=FALSE;AUTO_SERVER=FALSE;LOCK_TIMEOUT=10000
-    driver-class-name: org.h2.Driver
-    username: ${STUDIO_DB_USER:running_studio}
+    # MySQL 8（utf8mb4）。本地先建库：CREATE DATABASE paochong CHARACTER SET utf8mb4;
+    # 账号密码走环境变量 STUDIO_DB_USER / STUDIO_DB_PASSWORD，不要把真实密码写进仓库。
+    url: ${STUDIO_DB_URL:jdbc:mysql://127.0.0.1:3306/paochong?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true&maxAllowedPacket=67108864}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    username: ${STUDIO_DB_USER:paochong}
     password: ${STUDIO_DB_PASSWORD}
     hikari:
-      connection-init-sql: SET TIME ZONE 'UTC'
-      maximum-pool-size: 5
+      connection-init-sql: SET time_zone = '+00:00'
+      maximum-pool-size: 10
       minimum-idle: 1
       connection-timeout: 10000
   sql:
     init:
-      mode: always
-      schema-locations: classpath:db/schema.sql
-      data-locations: classpath:db/data.sql
-      encoding: UTF-8
-      continue-on-error: false
+      # 建表/升级/种子由 MysqlSchemaInitializer 幂等执行（处理 MySQL 不支持的 IF NOT EXISTS 语法）
+      mode: never
   jackson:
     time-zone: UTC
     deserialization:
       fail-on-unknown-properties: true
-  h2:
-    console:
-      enabled: false
 studio:
   data-directory: ${STUDIO_DATA_DIR:F:/project/paochong/data}
   backup-enabled: true
