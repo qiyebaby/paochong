@@ -10,6 +10,7 @@ import maleRunnerDark from '../../assets/images/runner-male-dark.webp';
 import {useThemeStore} from '../../stores/theme';
 import {distance,duration,pace,sport} from './format';
 import StudioIcon from '../../components/StudioIcon.vue';
+import SourceBrand from '../../components/SourceBrand.vue';
 const props=defineProps<{activity:Activity;averagePace:number|null|undefined}>();
 const auth=useAuthStore();const themeStore=useThemeStore();
 const runner=computed(()=>themeStore.theme==='dark'?(auth.gender==='FEMALE'?femaleRunnerDark:maleRunnerDark):(auth.gender==='FEMALE'?femaleRunner:maleRunner));
@@ -26,44 +27,49 @@ const elapsed=computed(()=>duration(props.activity.durationS).replace(/^00:/,'')
  <section class="overview-hero" :style="{'--hero-edge':runnerEdge}" aria-label="本次运动核心指标">
   <div class="hero-art" :style="{backgroundImage:'url('+runner+')'}" aria-hidden="true"/>
   <div class="hero-content">
-   <header class="hero-meta"><time :datetime="activity.startTime">{{started}}</time><span class="hero-source" :title="source">{{source}}</span><span v-if="training" class="hero-training" :title="training">{{training}}</span></header>
+   <header class="hero-meta"><time :datetime="activity.startTime">{{started}}</time><SourceBrand :provider="activity.providerCode" :label="activity.sourceLabel" compact class="hero-source-brand"/><span class="hero-source" :title="source">{{source}}</span><span v-if="training" class="hero-training" :title="training">{{training}}</span></header>
    <div class="hero-main">
     <div class="hero-primary"><div class="hero-metric"><span>运动距离</span><strong>{{distance(activity.distanceM)}}<small>km</small></strong></div><div class="hero-metric"><span>总用时</span><strong>{{elapsed}}</strong></div><div class="hero-metric"><span>平均配速</span><strong>{{pace(averagePace).replace('/km','')}}<small v-if="averagePace!=null">/km</small></strong></div></div>
-    <div class="hero-secondary"><div v-if="activity.averageHeartRate!=null"><span class="hero-label"><StudioIcon name="heart" class="icon-heart"/>平均心率</span><b>{{Math.round(activity.averageHeartRate)}} <small>bpm</small></b></div><div v-if="activity.averageCadence!=null"><span class="hero-label"><StudioIcon name="footprints" class="icon-cadence"/>平均步频</span><b>{{Math.round(activity.averageCadence)}} <small>spm</small></b></div><div v-if="activity.totalAscent!=null"><span class="hero-label"><StudioIcon name="mountain" class="icon-ascent"/>累计爬升</span><b>{{Math.round(activity.totalAscent)}} <small>m</small></b></div><div v-if="activity.calories!=null"><span class="hero-label"><StudioIcon name="flame" class="icon-cal"/>卡路里</span><b>{{Math.round(activity.calories)}} <small>kcal</small></b></div></div>
+    <div v-if="activity.averageHeartRate!=null||activity.averageCadence!=null||activity.totalAscent!=null||activity.calories!=null" class="hero-secondary"><div v-if="activity.averageHeartRate!=null"><span class="hero-label"><StudioIcon name="heart" class="icon-heart"/>平均心率</span><b>{{Math.round(activity.averageHeartRate)}} <small>bpm</small></b></div><div v-if="activity.averageCadence!=null"><span class="hero-label"><StudioIcon name="footprints" class="icon-cadence"/>平均步频</span><b>{{Math.round(activity.averageCadence)}} <small>spm</small></b></div><div v-if="activity.totalAscent!=null"><span class="hero-label"><StudioIcon name="mountain" class="icon-ascent"/>累计爬升</span><b>{{Math.round(activity.totalAscent)}} <small>m</small></b></div><div v-if="activity.calories!=null"><span class="hero-label"><StudioIcon name="flame" class="icon-cal"/>卡路里</span><b>{{Math.round(activity.calories)}} <small>kcal</small></b></div></div>
 <div class="hero-ring"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" fill="none" stroke="var(--hero-line)" stroke-width="7"/><circle cx="50" cy="50" r="44" fill="none" stroke="#36a174" stroke-width="7" stroke-linecap="round" stroke-dasharray="276" stroke-dashoffset="60" transform="rotate(-90 50 50)"/></svg><div><strong :style="{fontSize:ringFontSize+'px'}">{{ringLabel}}</strong><span>本次训练</span></div></div></div>
   </div>
  </section>
 </template>
 <style scoped>
-.overview-hero{--hero-art-space:clamp(100px,calc(100cqw - 800px),340px);--hero-muted:#60796b;--hero-ink:#143b2b;--hero-line:#abcdbb;container-type:inline-size;position:relative;height:156px;min-height:150px;max-height:160px;overflow:hidden;border-radius:16px;background:var(--hero-edge,#fefefe);color:var(--hero-ink);min-width:0}
+.overview-hero{--hero-art-space:clamp(100px,calc(100cqw - 860px),300px);--hero-muted:#60796b;--hero-ink:#143b2b;--hero-line:#abcdbb;container-type:inline-size;position:relative;height:156px;min-height:150px;max-height:160px;overflow:hidden;border-radius:16px;background:var(--hero-edge,#fefefe);color:var(--hero-ink);min-width:0}
 .hero-art{position:absolute;inset:0 auto 0 0;width:min(610px,100%);background-repeat:no-repeat;background-size:auto 100%;background-position:left center;mask-image:linear-gradient(to right,black 55%,transparent 100%);-webkit-mask-image:linear-gradient(to right,black 55%,transparent 100%);pointer-events:none}
-.hero-content{position:relative;z-index:1;height:100%;width:calc(100% - var(--hero-art-space));margin-left:var(--hero-art-space);padding:15px 48px 15px 24px;display:flex;flex-direction:column;justify-content:center;gap:12px;min-width:0}
+.hero-content{position:relative;z-index:1;height:100%;width:calc(100% - var(--hero-art-space));margin-left:var(--hero-art-space);padding:15px 32px 15px 24px;display:flex;flex-direction:column;justify-content:center;gap:12px;min-width:0}
 .hero-meta{display:flex;align-items:center;gap:12px;min-width:0;line-height:20px;white-space:nowrap}
 .hero-meta time{flex-shrink:0;font-size:12px;color:var(--hero-muted);font-variant-numeric:tabular-nums}
 .hero-source{font-size:11px;color:var(--hero-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex-shrink:1}
 .hero-training{flex-shrink:0;max-width:170px;padding:2px 8px;border:1px solid #8bc5a5;border-radius:6px;background:#f0fbf4;color:#26714b;font-size:11px;line-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hero-main{display:flex;align-items:center;gap:0;min-width:0}
-.hero-primary{display:flex;align-items:baseline;flex:1;min-width:0;justify-content:space-between;max-width:640px}
-.hero-metric{display:flex;flex-direction:column;gap:4px;min-width:0}
-.hero-metric+.hero-metric{margin-left:36px;padding-left:36px;border-left:1px solid var(--hero-line)}
-.hero-metric:nth-child(2){min-width:156px}
+.hero-main{display:flex;align-items:center;gap:clamp(24px,3cqw,56px);width:100%;min-width:0}
+.hero-primary{display:flex;align-items:baseline;flex:1.7 1 0;min-width:0}
+.hero-metric{display:flex;flex-direction:column;gap:4px;flex:1 1 0;min-width:0}
+.hero-metric+.hero-metric{margin-left:clamp(16px,2cqw,36px);padding-left:clamp(16px,2cqw,36px);border-left:1px solid var(--hero-line)}
+.hero-metric:nth-child(2){flex-grow:1.15}
 .hero-metric>span{font-size:12px;line-height:16px;color:var(--hero-muted)}
 .hero-metric strong{font-size:clamp(36px,3.3cqw,42px);line-height:1.18;letter-spacing:-.8px;white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:700}
 .hero-metric strong small{font-size:12px;font-weight:500;letter-spacing:0;margin-left:4px}
-.hero-secondary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 26px;width:216px;flex-shrink:0;margin-left:40px;padding-left:40px;border-left:1px solid var(--hero-line);min-width:0}
+.hero-secondary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px clamp(20px,2cqw,40px);flex:1 1 0;min-width:200px;padding-left:clamp(20px,2.4cqw,44px);border-left:1px solid var(--hero-line)}
 .hero-secondary>div{display:flex;flex-direction:column;gap:3px;min-width:0}
 .hero-secondary>div:last-child:nth-child(odd){grid-column:1/-1}
 .hero-secondary span{font-size:11px;line-height:14px;color:var(--hero-muted);white-space:nowrap}
 .hero-secondary b{font-size:16px;line-height:19px;font-weight:650;white-space:nowrap}
 .hero-secondary small{font-size:10px;font-weight:400;color:var(--hero-muted)}
+@container (max-width:1100px){.hero-main{gap:20px}.hero-metric+.hero-metric{margin-left:16px;padding-left:16px}.hero-secondary{min-width:180px;padding-left:20px;gap:14px 20px}}
 @container (max-width:900px){.hero-art{display:none}.hero-content{width:100%;margin-left:0;padding:15px 24px}}
-@container (max-width:700px){.hero-content{padding:16px 20px}.hero-metric+.hero-metric{margin-left:12px;padding-left:12px}.hero-metric:nth-child(2){min-width:132px}.hero-secondary{width:190px;margin-left:18px;padding-left:18px;gap:12px 18px}.hero-secondary b{font-size:14px}}
-@container (max-width:620px){.hero-content{padding:10px 14px;gap:8px}.hero-meta{gap:8px}.hero-meta time{font-size:11px}.hero-source{font-size:10px}.hero-training{max-width:125px;padding:1px 5px;font-size:10px}.hero-main{flex-direction:column;align-items:flex-start;gap:6px}.hero-primary{flex:0 0 auto}.hero-metric strong{font-size:32px}.hero-metric>span{font-size:10px;line-height:12px}.hero-metric{gap:2px}.hero-metric+.hero-metric{margin-left:8px;padding-left:8px}.hero-metric:nth-child(2){min-width:0}.hero-secondary{width:100%;margin-left:0;padding-left:0;border-left:0;gap:4px 14px}.hero-secondary>div{flex-direction:row;align-items:baseline;gap:6px}.hero-secondary span{font-size:10px}.hero-secondary b{font-size:12px;line-height:16px}.hero-secondary small{font-size:9px}}
+@container (max-width:700px){.hero-content{padding:16px 20px}.hero-main{gap:18px}.hero-metric+.hero-metric{margin-left:12px;padding-left:12px}.hero-secondary{min-width:170px;padding-left:18px;gap:12px 18px}.hero-secondary b{font-size:14px}}
+@container (max-width:620px){.hero-content{padding:10px 14px;gap:8px}.hero-meta{gap:8px}.hero-meta time{font-size:11px}.hero-source{font-size:10px}.hero-training{max-width:125px;padding:1px 5px;font-size:10px}.hero-main{flex-direction:column;align-items:flex-start;gap:6px}.hero-primary{flex:0 0 auto;width:100%}.hero-metric strong{font-size:32px}.hero-metric>span{font-size:10px;line-height:12px}.hero-metric{gap:2px}.hero-metric+.hero-metric{margin-left:8px;padding-left:8px}.hero-metric:nth-child(2){min-width:0}.hero-secondary{width:100%;flex:none;min-width:0;padding-left:0;border-left:0;gap:4px 14px}.hero-secondary>div{flex-direction:row;align-items:baseline;gap:6px}.hero-secondary span{font-size:10px}.hero-secondary b{font-size:12px;line-height:16px}.hero-secondary small{font-size:9px}}
 @container (max-width:380px){.hero-metric strong{font-size:28px}.hero-metric+.hero-metric{margin-left:6px;padding-left:6px}.hero-training{max-width:102px}}
 :global(html[data-theme='dark'] .overview-hero){--hero-muted:#b9cec2;--hero-ink:#f4f8f5;--hero-line:#33503f;color:#f4f8f5}
 :global(html[data-theme='dark'] .hero-metric strong),:global(html[data-theme='dark'] .hero-secondary b){color:#f4f8f5}
 :global(html[data-theme='dark'] .hero-metric strong small),:global(html[data-theme='dark'] .hero-secondary small){color:#b9cec2}
 :global(html[data-theme='dark'] .hero-training){border-color:#2f6b4a;background:#12291c;color:#7fd6a8}
 .hero-label{display:flex;align-items:center;gap:4px}.hero-label svg{width:13px;height:13px;flex-shrink:0}.icon-heart{color:#ef646f}.icon-cadence{color:#e8a13a}.icon-ascent{color:#36a174}.icon-cal{color:#f0762b}
-.hero-ring{position:relative;width:104px;height:104px;flex-shrink:0;margin-left:36px}.hero-ring svg{width:104px;height:104px}.hero-ring>div{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}.hero-ring strong{font-size:17px;text-align:center;line-height:1.25;padding:0 14px;word-break:break-all}.hero-ring span{font-size:10px;color:var(--hero-muted)}@container (max-width:900px){.hero-ring{display:none}}
+.hero-ring{position:relative;width:104px;height:104px;flex-shrink:0}.hero-ring svg{width:104px;height:104px}.hero-ring>div{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}.hero-ring strong{font-size:17px;text-align:center;line-height:1.25;padding:0 14px;word-break:break-all}.hero-ring span{font-size:10px;color:var(--hero-muted)}@container (max-width:900px){.hero-ring{display:none}}
+</style>
+
+<style scoped>
+.hero-source-brand{flex-shrink:0}.hero-meta :deep(.source-brand-mark){width:46px;height:28px;padding:3px}.hero-meta :deep(.source-brand-mark.manual),.hero-meta :deep(.source-brand-mark.fit_file),.hero-meta :deep(.source-brand-mark.local_import){width:30px}
 </style>
