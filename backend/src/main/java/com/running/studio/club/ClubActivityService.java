@@ -92,8 +92,8 @@ public class ClubActivityService {
                         r.getString("nickname"), r.getString("avatar"), r.getString("runner_code"),
                         r.getString("activity_name"), r.getString("sport_type"),
                         r.getTimestamp("start_time").toInstant(), r.getBigDecimal("distance_m"),
-                        (Integer) r.getObject("duration_s"), (Integer) r.getObject("hr"),
-                        (Integer) r.getObject("cadence"), r.getLong("user_id") == user,
+                        com.running.studio.common.DbValues.integer(r.getObject("duration_s")), com.running.studio.common.DbValues.integer(r.getObject("hr")),
+                        com.running.studio.common.DbValues.integer(r.getObject("cadence")), r.getLong("user_id") == user,
                         r.getBoolean("hidden"), r.getBoolean("detail_ok"), r.getBoolean("gps_ok")),
                 user, user, user, user, clubId, user, user, user, safeSize, (long) (safePage - 1) * safeSize);
         return new FeedPage(records, total == null ? 0 : total, safePage, safeSize);
@@ -125,7 +125,7 @@ public class ClubActivityService {
             if (!com.running.studio.common.DbValues.bool(r.get("share_activity")) || com.running.studio.common.DbValues.bool(r.get("hidden")))
                 throw new ApiException(403, "该成员未共享这条运动记录");
             int historyDays = ((Number) r.get("share_history_days")).intValue();
-            if (historyDays > 0 && ((Timestamp) r.get("start_time")).toInstant().isBefore(Instant.now().minus(Duration.ofDays(historyDays))))
+            if (historyDays > 0 && com.running.studio.common.DbValues.instant(r.get("start_time")).isBefore(Instant.now().minus(Duration.ofDays(historyDays))))
                 throw new ApiException(403, "该记录不在该成员的历史共享范围内");
             if (!com.running.studio.common.DbValues.bool(r.get("share_detail")))
                 throw new ApiException(403, "该成员未开放运动详情查看");
@@ -135,12 +135,12 @@ public class ClubActivityService {
         boolean gps = self || com.running.studio.common.DbValues.bool(r.get("share_gps"));
         return new ActivityDetail(String.valueOf(((Number) r.get("id")).longValue()), String.valueOf(((Number) r.get("user_id")).longValue()),
                 (String) r.get("nickname"), (String) r.get("avatar"), (String) r.get("activity_name"),
-                (String) r.get("sport_type"), ((Timestamp) r.get("start_time")).toInstant(), (BigDecimal) r.get("distance_m"),
-                (Integer) r.get("duration_s"), (Integer) r.get("moving_duration_s"),
-                hr ? (Integer) r.get("average_heart_rate") : null,
-                hr ? (Integer) r.get("max_heart_rate") : null,
-                dyn ? (Integer) r.get("average_cadence") : null,
-                (BigDecimal) r.get("total_ascent"), (BigDecimal) r.get("calories"), (BigDecimal) r.get("vo2max"),
+                (String) r.get("sport_type"), com.running.studio.common.DbValues.instant(r.get("start_time")), com.running.studio.common.DbValues.decimal(r.get("distance_m")),
+                com.running.studio.common.DbValues.integer(r.get("duration_s")), com.running.studio.common.DbValues.integer(r.get("moving_duration_s")),
+                hr ? com.running.studio.common.DbValues.integer(r.get("average_heart_rate")) : null,
+                hr ? com.running.studio.common.DbValues.integer(r.get("max_heart_rate")) : null,
+                dyn ? com.running.studio.common.DbValues.integer(r.get("average_cadence")) : null,
+                com.running.studio.common.DbValues.decimal(r.get("total_ascent")), com.running.studio.common.DbValues.decimal(r.get("calories")), com.running.studio.common.DbValues.decimal(r.get("vo2max")),
                 self, com.running.studio.common.DbValues.bool(r.get("hidden")), gps, gps ? route(activityId, ((Number) r.get("user_id")).longValue()) : List.of());
     }
 
