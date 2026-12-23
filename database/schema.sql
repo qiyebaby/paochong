@@ -413,7 +413,7 @@ CREATE TABLE IF NOT EXISTS running_runner_friend (
 CREATE INDEX IF NOT EXISTS idx_runner_friend_addressee ON running_runner_friend(addressee_id,status);
 CREATE INDEX IF NOT EXISTS idx_runner_friend_requester ON running_runner_friend(requester_id,status);
 
--- 长效保持登录：30 天滑动续期 token（只存哈希），后端重启不掉登录。
+-- 记住我：7 天滑动续期 token（只存哈希），勾选时后端重启不掉登录；旧 30 天存量启动时截断到 7 天。
 CREATE TABLE IF NOT EXISTS auth_remember_token (
   token_hash VARCHAR(64) PRIMARY KEY,
   user_id BIGINT NOT NULL,

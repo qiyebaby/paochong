@@ -12,7 +12,8 @@ public class RememberMeFilter extends OncePerRequestFilter{
   var auth=SecurityContextHolder.getContext().getAuthentication();
   boolean loggedIn=auth!=null&&auth.getPrincipal() instanceof StudioPrincipal;
   if(!loggedIn&&request.getHeader(ImpersonationFilter.HEADER)==null
-      &&!"/api/auth/logout".equals(request.getRequestURI())){
+      &&!"/api/auth/logout".equals(request.getRequestURI())
+      &&!("/api/auth/login".equals(request.getRequestURI())||"/api/auth/register".equals(request.getRequestURI())||"/api/auth/setup".equals(request.getRequestURI()))){ // 登录/注册显式建会话，不先消费旧 remember cookie，避免未勾选时轮换残留
    var remembered=remember.consume(request,response);
    if(remembered!=null){
     var user=accounts.byId(remembered.userId());
