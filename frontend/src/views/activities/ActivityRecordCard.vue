@@ -90,30 +90,30 @@ function number(value: number | null | undefined) { return value == null || !Num
 </template>
 
 <style scoped>
-.run-record{display:grid;grid-template-columns:104px minmax(118px,.9fr) minmax(208px,1.35fr) minmax(96px,.85fr) minmax(112px,.95fr) minmax(168px,1.15fr) minmax(88px,.65fr) 86px;align-items:center;gap:var(--record-row-gap,6px) 8px;padding:var(--record-padding,9px 12px);background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:var(--radius,12px);box-shadow:0 2px 8px #14284a04;transition:border-color .18s,box-shadow .18s;min-width:0;line-height:1.4}
+.run-record{display:grid;grid-template-columns:104px minmax(102px,1fr) minmax(192px,1.6fr) minmax(86px,1.1fr) minmax(100px,1.2fr) minmax(156px,1.5fr) minmax(74px,.8fr) 84px;align-items:center;gap:var(--record-row-gap,6px) 10px;padding:var(--record-padding,9px 12px);background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:var(--radius,12px);box-shadow:0 2px 8px #14284a04;transition:border-color .18s,box-shadow .18s;min-width:0;line-height:1.4}
 .run-record:hover,.run-record:focus-within{border-color:color-mix(in srgb,var(--accent) 40%,var(--border));box-shadow:0 3px 12px #14284a08}
 .run-map-column{min-width:0}
-.run-info{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;width:100%;border:0;background:none;padding:0 0 0 4px;text-align:left;cursor:pointer;color:var(--text)}
+.run-info{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0;width:100%;border:0;background:none;padding:0;text-align:center;cursor:pointer;color:var(--text)}
 .run-info:hover .run-date-line strong{color:var(--blue)}
 .run-date-line{display:flex;gap:6px;align-items:baseline;white-space:nowrap}.run-date-line strong{font-size:15px;font-weight:600;letter-spacing:0}.run-date-line>span{font-size:12px;color:var(--muted)}
 .run-info-line{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:12px;white-space:nowrap}.run-info-line svg{width:15px;height:15px;color:var(--muted)}.run-info-line time{font-variant-numeric:tabular-nums}
 .run-type{color:var(--muted);font-size:12px;background:var(--soft);padding:1px 4px;border-radius:4px;line-height:16px}
-.run-primary{display:flex;flex-direction:column;gap:3px;min-width:0;padding-left:8px;border-left:1px solid var(--border)}
-.run-distance{display:grid;grid-template-columns:82px minmax(0,1fr);align-items:center;column-gap:10px;row-gap:4px}
-.run-distance-metric{display:flex;flex-direction:column;gap:3px;min-width:0}.run-distance-training{display:flex;align-items:center;justify-content:flex-start;min-width:0}
-.run-distance-training :deep(.training-label){width:100%;justify-content:flex-start}.run-distance-training :deep(.training-badge){justify-content:flex-start;text-align:left}
+.run-primary{display:flex;flex-direction:column;gap:3px;min-width:0;padding-inline:8px;border-left:1px solid var(--border)}
+.run-distance{display:grid;grid-template-columns:auto auto;align-items:center;justify-content:center;column-gap:14px;row-gap:4px}
+.run-distance-metric{display:flex;flex-direction:column;gap:3px;min-width:0}.run-distance-training{display:flex;align-items:center;justify-content:center;min-width:0}
+.run-distance-training :deep(.training-label){justify-content:center}.run-distance-training :deep(.training-badge){justify-content:center;text-align:center}
 .run-value{display:flex;align-items:baseline;gap:4px;white-space:nowrap;font-variant-numeric:tabular-nums}.run-value strong{font-size:var(--record-distance-size,26px);font-weight:700;line-height:1.1;letter-spacing:-.4px}.run-value small{font-size:12px;color:var(--muted);font-weight:400}
 .run-pace .run-value strong{font-size:22px;color:var(--pace);letter-spacing:-.2px}.run-duration .run-value strong{font-size:19px;letter-spacing:0;font-weight:600}
 .run-value-label{display:flex;align-items:center;gap:4px;font-size:12px;line-height:17px;color:var(--muted);font-weight:500;white-space:nowrap}.run-value-label svg{width:13px;height:13px}
 .run-distance .run-value-label svg{color:var(--muted)}.run-pace .run-value-label svg{color:var(--pace)}.run-duration .run-value-label svg{color:var(--muted)}
-.run-pace,.run-duration{align-items:center;text-align:center}.run-secondary{display:grid;align-content:center;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 8px;border-left:1px solid var(--border);padding-left:8px;min-width:0}
+.run-pace,.run-duration{align-items:center;text-align:center}.run-secondary{display:grid;align-content:center;grid-template-columns:repeat(2,minmax(0,1fr));justify-items:center;gap:7px 8px;border-left:1px solid var(--border);padding-inline:8px;min-width:0}
 .run-secondary-item{display:flex;gap:4px;align-items:center;font-size:13px;line-height:18px;white-space:nowrap;font-variant-numeric:tabular-nums;cursor:help;min-width:0}
 .run-secondary-item b{font-weight:600}.run-secondary-item small{font-size:11px;color:var(--muted)}.run-secondary-item svg{width:14px;height:14px;flex-shrink:0;color:var(--muted)}
 .heart-metric svg{color:#cd586c}.ascent-metric svg{color:var(--muted)}.calories-metric svg{color:#bb752b}.cadence-metric svg{color:var(--muted)}
-.run-source-column{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;border-left:1px solid var(--border);padding-left:8px;min-width:0}
+.run-source-column{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;border-left:1px solid var(--border);padding-inline:8px;min-width:0}
 .run-source-column :deep(.source-brand){gap:5px;font-size:12px}.run-source-column :deep(.source-brand-mark){width:26px;height:18px;padding:3px}.run-source-column :deep(.source-brand-mark.manual),.run-source-column :deep(.source-brand-mark.fit_file),.run-source-column :deep(.source-brand-mark.local_import){width:20px}
 .run-actions{display:flex;justify-content:flex-end;align-items:center;min-width:0}.run-detail{display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:4px 7px;font-size:13px;height:30px;border-radius:6px}.run-detail svg{width:13px;height:13px}
-@container (max-width:1080px){
+@container (max-width:940px){
  .run-record{grid-template-columns:96px 122px minmax(180px,1fr) minmax(84px,.7fr) minmax(100px,.8fr) 86px}
  .run-map-column{grid-column:1;grid-row:1/3}.run-info{grid-column:2;grid-row:1;gap:4px}
  .run-distance{grid-column:3;grid-row:1;grid-template-columns:78px minmax(0,1fr);column-gap:8px}

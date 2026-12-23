@@ -1,4 +1,4 @@
-.activities-page.records-studio{height:100%;min-height:0;flex:1;gap:8px;color:var(--page-text,var(--text));width:100%;max-width:1560px;margin-inline:auto}
+.activities-page.records-studio{height:100%;min-height:0;flex:1;gap:8px;color:var(--page-text,var(--text));width:100%}
 .records-studio>.page-alert{margin:0;flex-shrink:0}
 .records-filters{flex-shrink:0;padding:8px 12px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius,12px);color:var(--text)}
 .records-filter-top{display:flex;gap:8px 12px;align-items:center;min-width:0;flex-wrap:wrap}
