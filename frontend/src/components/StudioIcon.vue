@@ -13,6 +13,7 @@ const paths: Record<string, string> = {
   list:'M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01',chart:'M4 20V10M10 20V4M16 20v-7M22 20H2',
   zones:'M4 6h16M4 12h11M4 18h6',
   users:'M16 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 20v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8',
+  user:'M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
   server: 'M3 3h18v7H3zM3 14h18v7H3zM7 6h.1M7 17h.1',
 };
 </script>
