@@ -10,6 +10,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.*;
 import java.util.*;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -19,15 +20,21 @@ public class DashboardService {
         RunningAnalyticsService.Metrics lifetime, RunningAnalyticsService.Metrics month,
         RunningAnalyticsService.Metrics recentWeek, RunningAnalyticsService.Metrics week,
         RunningAnalyticsService.Metrics lastMonth, int streakDays,
-        List<RunningAnalyticsService.Point> weeklyTrend, List<DuplicateGroup> duplicates) {}
+        List<RunningAnalyticsService.Point> weeklyTrend, List<DuplicateGroup> duplicates, Goals goals) {}
+    /** 跑步目标（km，可空=未设置）与本周期已完成跑量（km）。周目标默认 30，与旧前端写死值统一。 */
+    public record Goals(Double weekGoalKm, Double monthGoalKm, Double yearGoalKm,
+        double weekDoneKm, double monthDoneKm, double yearDoneKm) {}
+    public record GoalsRequest(Double weekGoalKm, Double monthGoalKm, Double yearGoalKm) {}
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private final RunningAnalyticsService analytics;
     private final RunningActivityMapper records;
     private final ActivityService activities;
     private final Clock clock;
+    private final JdbcTemplate jdbc;
     public DashboardService(RunningAnalyticsService analytics, RunningActivityMapper records,
-            ActivityService activities, Clock clock) {
+            ActivityService activities, Clock clock, JdbcTemplate jdbc) {
         this.analytics = analytics; this.records = records; this.activities = activities; this.clock = clock;
+        this.jdbc = jdbc;
     }
     public Overview overview(Long user, String range) {
         var current = analytics.overview(user, range, "Asia/Shanghai", null);
@@ -55,9 +62,42 @@ public class DashboardService {
             weekly.add(new RunningAnalyticsService.Point(start.toString(),
                 metrics(filter(rows, start, start.plusDays(6)))));
         }
+        var weekMetrics = metrics(weekRows);
+        double yearDoneKm = km(metrics(filter(rows, today.withDayOfYear(1), today)).distanceM());
         return new Overview(current, lifetime.metrics(), month.metrics(), weekRolling.metrics(),
-            metrics(weekRows), metrics(lastMonthRows), streak(rows, today),
-            List.copyOf(weekly), duplicates(rows));
+            weekMetrics, metrics(lastMonthRows), streak(rows, today),
+            List.copyOf(weekly), duplicates(rows),
+            goals(user, km(weekMetrics.distanceM()), km(month.metrics().distanceM()), yearDoneKm));
+    }
+    private double km(BigDecimal meters) { return meters == null ? 0 : meters.doubleValue() / 1000.0; }
+    private Goals goals(Long user, double weekDone, double monthDone, double yearDone) {
+        var found = jdbc.query("SELECT week_goal_km,month_goal_km,year_goal_km FROM user_profile WHERE user_id=?",
+            (rs, i) -> new Double[]{num(rs.getObject(1)), num(rs.getObject(2)), num(rs.getObject(3))}, user);
+        Double[] g = found.isEmpty() ? new Double[]{30.0, null, null} : found.get(0);
+        return new Goals(g[0], g[1], g[2], weekDone, monthDone, yearDone);
+    }
+    private Double num(Object v) { return v == null ? null : ((Number) v).doubleValue(); }
+    public Goals updateGoals(Long user, GoalsRequest req) {
+        validate(req.weekGoalKm(), 500, "周目标"); validate(req.monthGoalKm(), 2000, "月目标");
+        validate(req.yearGoalKm(), 20000, "年目标");
+        jdbc.update("INSERT INTO user_profile(user_id,week_goal_km,month_goal_km,year_goal_km) VALUES(?,?,?,?)"
+            + " ON DUPLICATE KEY UPDATE week_goal_km=VALUES(week_goal_km),month_goal_km=VALUES(month_goal_km),year_goal_km=VALUES(year_goal_km)",
+            user, req.weekGoalKm(), req.monthGoalKm(), req.yearGoalKm());
+        // 完成量口径与 overview 一致：自然周(周一)/自然月/自然年、跑步类型、未删除，Asia/Shanghai。
+        LocalDate today = LocalDate.now(clock.withZone(ZONE));
+        return goals(user, doneKm(user, today.with(DayOfWeek.MONDAY), today),
+            doneKm(user, today.withDayOfMonth(1), today), doneKm(user, today.withDayOfYear(1), today));
+    }
+    private double doneKm(Long user, LocalDate from, LocalDate to) {
+        var sum = jdbc.queryForObject("SELECT COALESCE(SUM(distance_m),0) FROM running_activity"
+            + " WHERE user_id=? AND deleted=FALSE AND sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')"
+            + " AND start_time>=? AND start_time<?", BigDecimal.class, user,
+            utc(from.atStartOfDay(ZONE).toInstant()), utc(to.plusDays(1).atStartOfDay(ZONE).toInstant()));
+        return km(sum);
+    }
+    private void validate(Double v, double max, String label) {
+        if (v != null && (!(v > 0) || v > max))
+            throw new IllegalArgumentException(label + "需在 0-" + (int) max + " km 之间，留空表示未设置");
     }
     private List<RunningActivity> filter(List<RunningActivity> rows, LocalDate from, LocalDate to) {
         return rows.stream().filter(r -> {
