@@ -6,7 +6,7 @@ import type {ActivitySamples} from '../views/activities/overview-data';
 
 export interface SharingSettings {
   shareActivity:boolean;shareDetail:boolean;shareHeartRate:boolean;
-  shareRunningDynamics:boolean;shareGps:boolean;shareHistory:boolean;shareHistoryDays:number;homepageVisible:boolean;
+  shareRunningDynamics:boolean;shareGps:boolean;shareHistory:boolean;shareHistoryDays:number;homepageVisible:boolean;gpsDisplayMode?:'DEFAULT'|'ROUTE_ONLY'|'WITH_MAP';
 }
 export interface MyRunner {
   userId:string;nickname:string;avatar:string|null;runnerCode:string;
@@ -20,6 +20,7 @@ export interface RunnerSearchResult {
 export const clubApi={
   me:()=>get<MyRunner>('/club/me'),
   search:(keyword:string)=>get<RunnerSearchResult[]>('/club/runners/search?keyword='+encodeURIComponent(keyword)),
+  sharing:()=>get<SharingSettings>('/club/sharing'),
   updateSharing:(sharing:SharingSettings)=>send<SharingSettings>('PUT','/club/sharing',sharing),
 };
 
@@ -183,7 +184,7 @@ export const friendApi={
 /** 跑友共享运动详情：与本人详情同形状，后端已按共享设置脱敏。 */
 export interface SharedFullDetail{
   ownerUserId:string;ownerNickname:string;ownerAvatar:string|null;self:boolean;
-  sharing:{detail:boolean;heartRate:boolean;dynamics:boolean;gps:boolean};
+  sharing:{detail:boolean;heartRate:boolean;dynamics:boolean;gps:boolean;gpsDisplayMode?:string};
   activity:Activity;providerDetail:CorosDetail|null;
   route:ActivityRoute;samples:ActivitySamples|null;
   ownerMaxHeartRate:number|null;ownerRestingHeartRate:number|null;heartRateZones:import('./hrzones').HeartRateZones|null;

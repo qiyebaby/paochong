@@ -4,6 +4,7 @@ import { Alert, Button, Checkbox, Input, InputNumber, Modal, Pagination, Radio, 
 import { aiUserApi } from '../../api/ai-users';
 import type { AiConfig, AiLog, AiOverview, AiUserRow } from '../../api/ai-users';
 import { errorMessage } from '../../api/client';
+import SourceBrand from '../../components/SourceBrand.vue';
 
 const LEVELS = [
   { value: 'BEGINNER', label: '新手' }, { value: 'NORMAL', label: '普通' },
@@ -33,7 +34,7 @@ const selected = ref<string[]>([]);
 
 const columns = [
   { title: '', key: 'check', width: 40 }, { title: '用户信息', key: 'user', width: 210 },
-  { title: '所在城市', key: 'city', width: 90 }, { title: '跑步水平', key: 'level', width: 90 },
+  { title: '所在城市', key: 'city', width: 90 }, { title: '数据来源', key: 'provider', width: 110 }, { title: '跑步水平', key: 'level', width: 90 },
   { title: '累计跑量', key: 'totalKm', width: 105 }, { title: '近30天', key: 'recentKm', width: 95 },
   { title: '记录', key: 'acts', width: 70 }, { title: '已加入跑团', key: 'clubs', width: 95 },
   { title: '最近活跃', key: 'active', width: 130 }, { title: '运行状态', key: 'status', width: 95 },
@@ -265,7 +266,7 @@ onActivated(() => { void load(); });
         <Button size="small" danger :disabled="!selected.length"
           @click="batchAction(selected, 'DELETE', `删除所选 ${selected.length} 个 AI 用户？其运动记录、跑团关系等数据将一并删除。`)">批量删除</Button>
       </div>
-      <Table :columns="columns" :data-source="records" :loading="busy" :pagination="false" row-key="id" size="middle" :scroll="{ x: 1420 }">
+      <Table :columns="columns" :data-source="records" :loading="busy" :pagination="false" row-key="id" size="middle" :scroll="{ x: 1530 }">
         <template #headerCell="{ column }">
           <Checkbox v-if="column.key === 'check'" :checked="allChecked" @change="(e: any) => toggleAll(e.target.checked)" />
         </template>
@@ -278,6 +279,7 @@ onActivated(() => { void load(); });
             <div><strong>{{ record.nickname }}</strong><small>{{ record.runnerCode ?? record.username }}</small></div>
           </div>
           <span v-else-if="column.key === 'city'">{{ record.city }}</span>
+          <SourceBrand v-else-if="column.key === 'provider'" :provider="record.providerCode || 'COROS'" />
           <span v-else-if="column.key === 'level'" class="ai-tag">{{ levelName(record.level) }}</span>
           <span v-else-if="column.key === 'totalKm'" class="ai-num">{{ record.totalKm }} km</span>
           <span v-else-if="column.key === 'recentKm'" class="ai-num">{{ record.recent30Km }} km</span>

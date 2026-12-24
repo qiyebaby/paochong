@@ -168,6 +168,15 @@ function toggleSharing(key:SharingSwitchKey,value:boolean){
   void applySharing(key,value);
 }
 
+const gpsModeOptions=[{value:'DEFAULT',label:'跟随后台默认'},{value:'ROUTE_ONLY',label:'纯轨迹'},{value:'WITH_MAP',label:'带地图'}];
+async function applyGpsMode(value:unknown){
+  if(!me.value||savingSharing.value||typeof value!=='string')return;
+  const previous=me.value.sharing;const next={...previous,gpsDisplayMode:value as 'DEFAULT'|'ROUTE_ONLY'|'WITH_MAP'};
+  me.value={...me.value,sharing:next};savingSharing.value=true;
+  try{const saved=await clubApi.updateSharing(next);if(me.value)me.value={...me.value,sharing:saved};message.success('GPS 显示形式已保存');}
+  catch(cause){if(me.value)me.value={...me.value,sharing:previous};error.value=errorMessage(cause);}
+  finally{savingSharing.value=false;}
+}
 const historyOptions=[{value:3,label:'最近 3 天'},{value:7,label:'最近 7 天'},{value:30,label:'最近 30 天（默认）'},
  {value:90,label:'最近 90 天'},{value:180,label:'最近半年'},{value:365,label:'最近 1 年'},{value:0,label:'全部历史'}];
 async function applyHistoryDays(value:unknown){
@@ -331,6 +340,11 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
         <div><strong>{{item.label}}</strong><span>{{item.hint}}</span></div>
         <Switch :checked="me.sharing[item.key]" :disabled="savingSharing"
          @change="(value)=>toggleSharing(item.key,value===true)"/>
+       </li>
+       <li>
+        <div><strong>GPS 显示形式</strong><span>你和跑友查看你的运动详情时，轨迹以纯轨迹还是带地图底图显示；未开放 GPS 时不显示轨迹</span></div>
+        <Select class="history-select" :value="me.sharing.gpsDisplayMode??'DEFAULT'" :options="gpsModeOptions"
+         :disabled="savingSharing" @change="applyGpsMode"/>
        </li>
        <li>
         <div><strong>共享历史运动记录</strong><span>跑友与跑团成员只能看到该范围内的记录，范围外不展示</span></div>
