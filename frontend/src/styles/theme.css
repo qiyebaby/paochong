@@ -47,3 +47,9 @@ main{max-width:none;margin:0;padding:14px 16px 12px}.topbar{padding:0 20px}foote
 
 /* 按钮加载圈：全局 svg 规则会吞掉 Ant loading 图标，全站统一恢复（各平台同步按钮共用） */
 .ant-btn-loading{opacity:1}.ant-btn-loading-icon{display:inline-flex;margin-right:6px;vertical-align:-2px}.ant-btn-loading-icon svg{width:14px;height:14px;fill:currentColor;stroke:none;animation:btn-spin 1s linear infinite}@keyframes btn-spin{to{transform:rotate(360deg)}}
+
+/* 页面级 loading 居中：Spin 子内容未渲染（详情/跑团详情/跑友主页/数据分析等初始加载）时，
+   Ant 会退化为独立小 spinner 贴在左上角；这里让它占满内容区并居中。
+   有子内容时的嵌套遮罩（.ant-spin-nested-loading 内）不受影响。 */
+main .ant-spin.ant-spin-spinning:not(.ant-spin-nested-loading .ant-spin){display:flex;width:100%;min-height:calc(100dvh - 280px);align-items:center;justify-content:center}
+.ant-modal .ant-spin.ant-spin-spinning:not(.ant-spin-nested-loading .ant-spin){display:flex;width:100%;min-height:240px;align-items:center;justify-content:center}
