@@ -10,6 +10,7 @@ import { distance, duration, pace, sport } from '../activities/format';
 import RunningTrendChart from '../analytics/RunningTrendChart.vue';
 import '../analytics/analytics.css';
 import StudioIcon from '../../components/StudioIcon.vue';
+import type {StudioIconName} from '../../types/icon';
 import VbenWorkbenchHeader from '../../components/vben/VbenWorkbenchHeader.vue';
 import VbenOverviewCards from '../../components/vben/VbenOverviewCards.vue';
 import SourceBrand from '../../components/SourceBrand.vue';
@@ -34,6 +35,16 @@ const cards=computed(()=>[
  {key:'month',title:'本月跑量',value:distance(data.value?.month.distanceM),unit:'km',hint:`${data.value?.month.runCount??0} 次${monthDistanceChange.value==null?'':` · 较上月 ${monthDistanceChange.value>=0?'+':''}${monthDistanceChange.value}%`}`,icon:'dashboard' as const,tone:'green'},
  {key:'streak',title:'连续跑步',value:data.value?.streakDays??0,unit:'天',hint:`累计 ${distance(data.value?.lifetime.distanceM)} km · ${data.value?.lifetime.runCount??0} 次`,icon:'trophy' as const,tone:'amber'},
  {key:'pace',title:'本月平均配速',value:pace(data.value?.month.averagePaceSeconds),hint:paceChange.value==null?'上月无可比数据':paceChange.value===0?'与上月持平':`较上月${paceChange.value<0?'快':'慢'} ${Math.abs(paceChange.value)} 秒/公里`,icon:'gauge' as const,tone:'rose'}]);
+const quickNav=computed(()=>{const items:{label:string;to:string;icon:StudioIconName;permission:string;tone:string}[]=[
+ {label:'运动记录',to:'/activities',icon:'run',permission:'running:access',tone:'#2563eb'},
+ {label:'设备管理',to:'/devices',icon:'server',permission:'device:manage',tone:'#0891b2'},
+ {label:'数据分析',to:'/analytics',icon:'chart',permission:'running:access',tone:'#7c3aed'},
+ {label:'手动导入',to:'/fit-import',icon:'file',permission:'fit:import',tone:'#d97706'},
+ {label:'跑团广场',to:'/club/plaza',icon:'users',permission:'club:access',tone:'#16a34a'},
+ {label:'全站排行榜',to:'/ranking',icon:'trophy',permission:'ranking:access',tone:'#ca8a04'},
+ {label:'马拉松日历',to:'/races',icon:'calendar',permission:'race:access',tone:'#db2777'},
+ {label:'个人中心',to:'/profile',icon:'user',permission:'running:access',tone:'#64748b'},
+ ];return items.filter(item=>auth.can(item.permission));});
 const trendMode=ref<'WEEK'|'MONTH'>('MONTH');
 const trendPoints=computed(()=>{
  if(trendMode.value==='WEEK')return data.value?.weeklyTrend??[];
@@ -79,6 +90,11 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(()=>{sto
   </VbenWorkbenchHeader>
   <div class="dashboard-sync-row"><AutoSyncStatus/></div>
   <VbenOverviewCards :items="cards"/>
+  <nav v-if="quickNav.length" class="quick-nav" aria-label="快捷导航">
+   <RouterLink v-for="item in quickNav" :key="item.to" :to="item.to" class="quick-nav-item" :style="{'--tone':item.tone}">
+    <span class="quick-nav-icon"><StudioIcon :name="item.icon"/></span><span>{{item.label}}</span>
+   </RouterLink>
+  </nav>
   <div class="workbench-body">
    <section class="panel workbench-trend">
     <div class="panel-heading"><div><h2 class="color-panel-title"><StudioIcon name="route"/>跑量趋势</h2><p>{{trendMode==='WEEK'?'近 12 周':'每月'}}跑步距离（公里）</p></div>
@@ -127,4 +143,11 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(()=>{sto
 .record-main:hover{text-decoration:none;color:var(--blue)}
 .record-detail{color:var(--muted)}
 @media(max-width:760px){.record-thumb{width:72px}}
+
+.quick-nav{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px;padding:8px;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow)}
+.quick-nav-item{flex:1 1 118px;display:flex;align-items:center;justify-content:center;gap:9px;min-width:0;padding:8px 10px;border-radius:8px;color:var(--text);font-size:13px;font-weight:550;white-space:nowrap;transition:background-color .15s ease,color .15s ease}
+.quick-nav-item:hover{background:var(--soft);color:var(--blue);text-decoration:none}
+.quick-nav-icon{display:grid;place-items:center;width:32px;height:32px;flex-shrink:0;border-radius:9px;color:var(--tone);background:color-mix(in srgb,var(--tone) 12%,transparent)}
+.quick-nav-icon svg{width:18px;height:18px}
+@media(max-width:760px){.quick-nav-item{flex-basis:calc(50% - 6px);justify-content:flex-start}}
 </style>
