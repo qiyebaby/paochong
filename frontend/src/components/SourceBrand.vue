@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed} from 'vue';import coros from '../assets/brands/coros.svg';import garmin from '../assets/brands/garmin.webp';import huawei from '../assets/brands/huawei.webp';import xiaomi from '../assets/brands/xiaomi.svg';import StudioIcon from './StudioIcon.vue';
+import {computed} from 'vue';import coros from '../assets/brands/coros.svg';import garmin from '../assets/brands/garmin.svg';import huawei from '../assets/brands/huawei.svg';import xiaomi from '../assets/brands/xiaomi.svg';import StudioIcon from './StudioIcon.vue';
 const props=defineProps<{provider:string;label?:string;compact?:boolean}>();const brandIcon=computed(()=>({COROS:coros,GARMIN:garmin,HUAWEI:huawei,XIAOMI:xiaomi} as Record<string,string>)[props.provider]);const name=computed(()=>({COROS:'高驰',GARMIN:'佳明',HUAWEI:'华为',XIAOMI:'小米',MANUAL:'手动录入',FIT_FILE:'手动录入',LOCAL_IMPORT:'文件导入'} as Record<string,string>)[props.provider]??props.label??props.provider);
 </script>
 <template><span class="source-brand" :class="{compact}"><span class="source-brand-mark" :class="provider.toLowerCase()"><img v-if="brandIcon" :src="brandIcon" :alt="name"/><StudioIcon v-else :name="provider==='MANUAL'||provider==='FIT_FILE'?'pen':'file'"/></span><span v-if="!compact">{{name}}</span></span></template>
