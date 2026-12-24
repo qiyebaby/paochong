@@ -247,20 +247,23 @@ public class ClubManagementService {
 
     /**
      * 卡片查询：成员数实时数 ACTIVE 成员；跑量汇总成员未关闭基础共享的跑步记录。
-     * 参数顺序固定：week, month, last30, month, last30, user(application), user(invite), user(role)。未读数在 mine/detail 独立回填。
+     * 聚合先在子查询里按 club_id 算完再 JOIN：club_logo/avatar 是 LONGTEXT（base64 可达上百 KB），
+     * 绝不能进 GROUP BY/排序键，否则 MySQL 排序行过大报 1038 Out of sort memory（H2 时代不爆）。
+     * 参数顺序固定：user(application), user(invite), user(role), week, month, last30, month, last30。
+     * 未读数在 mine/detail 独立回填。
      */
     private String cardSelect() {
         return """
                 SELECT c.id,c.club_code,c.club_name,c.club_logo,c.description,c.region,c.club_type,c.join_type,c.announcement,COALESCE(c.pinned,FALSE) AS pinned,COALESCE(c.heat_value,0) AS heat_value,c.pinned_at,
                   owner.nickname AS owner_nickname,owner_profile.avatar AS owner_avatar,c.created_at,
-                  (SELECT COUNT(*) FROM running_club_member m WHERE m.club_id=c.id AND m.status='ACTIVE') AS member_count,
-                  COALESCE(SUM(CASE WHEN a.start_time>=? THEN a.distance_m ELSE 0 END),0) AS week_distance,
-                  COALESCE(SUM(CASE WHEN a.start_time>=? THEN a.distance_m ELSE 0 END),0) AS month_distance,
-                  COALESCE(SUM(CASE WHEN a.start_time>=? THEN a.distance_m ELSE 0 END),0) AS last30_distance,
-                  COALESCE(SUM(a.distance_m),0) AS total_distance,
-                  COUNT(DISTINCT CASE WHEN a.start_time>=? THEN a.user_id END) AS month_active,
-                  COUNT(DISTINCT CASE WHEN a.start_time>=? THEN a.user_id END) AS last30_active,
-0 AS unread_count,
+                  COALESCE(stats.member_count,0) AS member_count,
+                  COALESCE(stats.week_distance,0) AS week_distance,
+                  COALESCE(stats.month_distance,0) AS month_distance,
+                  COALESCE(stats.last30_distance,0) AS last30_distance,
+                  COALESCE(stats.total_distance,0) AS total_distance,
+                  COALESCE(stats.month_active,0) AS month_active,
+                  COALESCE(stats.last30_active,0) AS last30_active,
+                  0 AS unread_count,
                   mine.role AS my_role,mine.joined_at,
                   CASE WHEN mine.user_id IS NOT NULL THEN 'JOINED'
                        WHEN EXISTS(SELECT 1 FROM running_club_application ap WHERE ap.club_id=c.id AND ap.user_id=? AND ap.status='PENDING') THEN 'PENDING'
@@ -270,19 +273,26 @@ public class ClubManagementService {
                 JOIN sys_user owner ON owner.id=c.owner_user_id
                 LEFT JOIN user_profile owner_profile ON owner_profile.user_id=owner.id
                 LEFT JOIN running_club_member mine ON mine.club_id=c.id AND mine.user_id=? AND mine.status='ACTIVE'
-                LEFT JOIN running_club_member member ON member.club_id=c.id AND member.status='ACTIVE'
-                LEFT JOIN running_data_sharing sharing ON sharing.user_id=member.user_id
-                LEFT JOIN running_activity a ON a.user_id=member.user_id AND a.deleted=FALSE
-                  AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
-                  AND COALESCE(sharing.share_activity,TRUE)=TRUE
-                  AND NOT EXISTS(SELECT 1 FROM running_activity_visibility vis WHERE vis.activity_id=a.id AND vis.hidden=TRUE)
-                  AND (COALESCE(sharing.share_history_days,30)=0 OR a.start_time>=DATE_ADD(CURRENT_TIMESTAMP,INTERVAL -COALESCE(sharing.share_history_days,30) DAY))
+                LEFT JOIN (
+                  SELECT member.club_id,
+                    COUNT(DISTINCT member.user_id) AS member_count,
+                    COALESCE(SUM(CASE WHEN a.start_time>=? THEN a.distance_m ELSE 0 END),0) AS week_distance,
+                    COALESCE(SUM(CASE WHEN a.start_time>=? THEN a.distance_m ELSE 0 END),0) AS month_distance,
+                    COALESCE(SUM(CASE WHEN a.start_time>=? THEN a.distance_m ELSE 0 END),0) AS last30_distance,
+                    COALESCE(SUM(a.distance_m),0) AS total_distance,
+                    COUNT(DISTINCT CASE WHEN a.start_time>=? THEN a.user_id END) AS month_active,
+                    COUNT(DISTINCT CASE WHEN a.start_time>=? THEN a.user_id END) AS last30_active
+                  FROM running_club_member member
+                  LEFT JOIN running_data_sharing sharing ON sharing.user_id=member.user_id
+                  LEFT JOIN running_activity a ON a.user_id=member.user_id AND a.deleted=FALSE
+                    AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
+                    AND COALESCE(sharing.share_activity,TRUE)=TRUE
+                    AND NOT EXISTS(SELECT 1 FROM running_activity_visibility vis WHERE vis.activity_id=a.id AND vis.hidden=TRUE)
+                    AND (COALESCE(sharing.share_history_days,30)=0 OR a.start_time>=DATE_ADD(CURRENT_TIMESTAMP,INTERVAL -COALESCE(sharing.share_history_days,30) DAY))
+                  WHERE member.status='ACTIVE'
+                  GROUP BY member.club_id
+                ) stats ON stats.club_id=c.id
                 """;
-    }
-
-    private String cardGroup() {
-        return " GROUP BY c.id,c.club_code,c.club_name,c.club_logo,c.description,c.region,c.club_type,c.join_type,"
-                + "c.announcement,c.pinned,c.heat_value,c.pinned_at,owner.nickname,owner_profile.avatar,c.created_at,mine.role,mine.joined_at,mine.user_id ";
     }
 
     private ClubCard mapCard(ResultSet row) throws SQLException {
@@ -308,9 +318,9 @@ public class ClubManagementService {
     private List<Object> cardArgs(Long user) {
         List<Object> args = new ArrayList<>();
         Timestamp last30 = Timestamp.from(Instant.now().minus(Duration.ofDays(30)));
+        args.add(user); args.add(user); args.add(user);
         args.add(weekStart()); args.add(monthStart());
         args.add(last30); args.add(monthStart()); args.add(last30);
-        args.add(user); args.add(user); args.add(user);
         return args;
     }
 
@@ -335,47 +345,53 @@ public class ClubManagementService {
         int safePage = Math.min(100000, Math.max(1, page));
         int safeSize = Math.min(50, Math.max(1, pageSize));
         StringBuilder where = new StringBuilder(" WHERE c.status='ACTIVE' AND c.deleted=FALSE ");
-        List<Object> args = cardArgs(user);
+        List<Object> filterArgs = new ArrayList<>();
         String term = keyword == null ? "" : keyword.trim();
         if (!term.isEmpty()) {
             if (term.length() > 100 || term.chars().anyMatch(Character::isISOControl))
                 throw new ApiException(400, "搜索关键词不合法");
             String like = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
             where.append(" AND (c.club_name LIKE ? ESCAPE '\\\\' OR c.description LIKE ? ESCAPE '\\\\' OR c.region LIKE ? ESCAPE '\\\\' OR UPPER(c.club_code)=?) ");
-            args.add(like); args.add(like); args.add(like); args.add(term.toUpperCase(Locale.ROOT));
+            filterArgs.add(like); filterArgs.add(like); filterArgs.add(like); filterArgs.add(term.toUpperCase(Locale.ROOT));
         }
         String regionTerm = region == null ? "" : region.trim();
-        if (!regionTerm.isEmpty()) { where.append(" AND c.region=? "); args.add(regionTerm); }
+        if (!regionTerm.isEmpty()) { where.append(" AND c.region=? "); filterArgs.add(regionTerm); }
         String typeTerm = clubType == null ? "" : clubType.trim().toUpperCase(Locale.ROOT);
         if (!typeTerm.isEmpty()) {
             if (!Set.of("GENERAL", "COMPETITIVE", "BEGINNER", "TRAIL", "CITY").contains(typeTerm))
                 throw new ApiException(400, "跑团类型筛选不支持");
-            where.append(" AND c.club_type=? "); args.add(typeTerm);
+            where.append(" AND c.club_type=? "); filterArgs.add(typeTerm);
         }
         String joinTerm = joinType == null ? "" : joinType.trim().toUpperCase(Locale.ROOT);
         if (!joinTerm.isEmpty()) {
             if (!Set.of("PUBLIC", "APPROVAL", "INVITE").contains(joinTerm))
                 throw new ApiException(400, "加入方式筛选不支持");
-            where.append(" AND c.join_type=? "); args.add(joinTerm);
+            where.append(" AND c.join_type=? "); filterArgs.add(joinTerm);
         }
         String sizeFilter = size == null ? "" : size.trim().toUpperCase(Locale.ROOT);
-        String having = switch (sizeFilter) {
+        // 规模筛选按 ACTIVE 成员数，用相关子查询写进 WHERE，count 与列表共用同一条件；
+        // 不能再用 HAVING 包完整聚合子查询数总数（大字段进排序行报 1038）。
+        String memberCount = "(SELECT COUNT(*) FROM running_club_member mc WHERE mc.club_id=c.id AND mc.status='ACTIVE')";
+        String sizeCondition = switch (sizeFilter) {
             case "" -> "";
-            case "SMALL" -> " HAVING member_count BETWEEN 1 AND 10 ";
-            case "MEDIUM" -> " HAVING member_count BETWEEN 11 AND 50 ";
-            case "LARGE" -> " HAVING member_count>50 ";
-            case "UNDER10" -> " HAVING member_count<10 ";
-            case "FROM10TO50" -> " HAVING member_count BETWEEN 10 AND 50 ";
-            case "FROM50TO100" -> " HAVING member_count BETWEEN 51 AND 100 ";
-            case "OVER100" -> " HAVING member_count>100 ";
+            case "SMALL" -> " AND " + memberCount + " BETWEEN 1 AND 10 ";
+            case "MEDIUM" -> " AND " + memberCount + " BETWEEN 11 AND 50 ";
+            case "LARGE" -> " AND " + memberCount + ">50 ";
+            case "UNDER10" -> " AND " + memberCount + "<10 ";
+            case "FROM10TO50" -> " AND " + memberCount + " BETWEEN 10 AND 50 ";
+            case "FROM50TO100" -> " AND " + memberCount + " BETWEEN 51 AND 100 ";
+            case "OVER100" -> " AND " + memberCount + ">100 ";
             default -> throw new ApiException(400, "成员规模筛选不支持");
         };
-        String base = cardSelect() + where + cardGroup() + having;
-        long total = count("SELECT COUNT(*) FROM (" + base + ") clubs", args.toArray());
-        List<Object> pageArgs = new ArrayList<>(args);
+        // 总数只数符合筛选的跑团，不跑卡片聚合、不 JOIN 活动。
+        long total = count("SELECT COUNT(*) FROM running_club c JOIN sys_user owner ON owner.id=c.owner_user_id"
+                + where + sizeCondition, filterArgs.toArray());
+        List<Object> pageArgs = cardArgs(user);
+        pageArgs.addAll(filterArgs);
         pageArgs.add(safeSize);
         pageArgs.add((long) (safePage - 1) * safeSize);
-        List<ClubCard> records = jdbc.query(base + " ORDER BY " + order + " LIMIT ? OFFSET ?",
+        List<ClubCard> records = jdbc.query(cardSelect() + where + sizeCondition
+                        + " ORDER BY " + order + " LIMIT ? OFFSET ?",
                 (row, index) -> mapCard(row), pageArgs.toArray());
         return new ClubPage(records, total, safePage, safeSize);
     }
@@ -411,7 +427,7 @@ public class ClubManagementService {
     public MyClubs mine(Long user) {
         requireUser(user);
         String sql = cardSelect() + " WHERE c.status='ACTIVE' AND c.deleted=FALSE AND mine.user_id IS NOT NULL "
-                + cardGroup() + " ORDER BY mine.joined_at DESC,c.id DESC";
+                + " ORDER BY mine.joined_at DESC,c.id DESC";
         List<ClubCard> all = withUnread(user, jdbc.query(sql, (row, index) -> mapCard(row), cardArgs(user).toArray()));
         return new MyClubs(
                 all.stream().filter(club -> "OWNER".equals(club.myRole())).toList(),
@@ -421,7 +437,7 @@ public class ClubManagementService {
     /** 跑团详情基础信息与统计；广场可见的跑团均可查看，成员数据在后续批次按共享权限开放。 */
     public ClubCard detail(Long user, long clubId) {
         requireUser(user);
-        String sql = cardSelect() + " WHERE c.id=? AND c.status='ACTIVE' AND c.deleted=FALSE " + cardGroup();
+        String sql = cardSelect() + " WHERE c.id=? AND c.status='ACTIVE' AND c.deleted=FALSE ";
         List<Object> args = cardArgs(user);
         args.add(clubId);
         var rows = jdbc.query(sql, (row, index) -> mapCard(row), args.toArray());

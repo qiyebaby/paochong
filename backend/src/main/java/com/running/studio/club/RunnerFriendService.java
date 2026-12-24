@@ -127,8 +127,13 @@ public class RunnerFriendService {
             extra = new Object[]{term.toUpperCase(Locale.ROOT), like};
         }
         String condition = " AND f.status='ACCEPTED'" + filter;
-        Long total = jdbc.queryForObject("SELECT COUNT(*) FROM (" + friendSelect() + condition + ") t",
-                Long.class, concat(baseArgs(user), extra));
+        // 总数只数符合条件的跑友行，不要包完整卡片查询（含 avatar LONGTEXT 与跑量标量子查询）再数。
+        Long total = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM sys_user u JOIN user_profile p ON p.user_id=u.id
+                LEFT JOIN running_runner_friend f
+                  ON (f.requester_id=? AND f.addressee_id=u.id) OR (f.requester_id=u.id AND f.addressee_id=?)
+                WHERE u.role='USER' AND u.enabled=TRUE AND p.runner_code IS NOT NULL
+                """ + condition, Long.class, concat(new Object[]{user, user}, extra));
         var records = jdbc.query(friendSelect() + condition + " ORDER BY f.updated_at DESC,u.id LIMIT ? OFFSET ?",
                 (row, index) -> map(user, row), concat(baseArgs(user), concat(extra, size, (current - 1) * size)));
         return new FriendPage(records, total == null ? 0 : total, current, size);
