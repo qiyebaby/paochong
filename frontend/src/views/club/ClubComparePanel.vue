@@ -46,6 +46,65 @@ const metricRows:{label:string;value:(p:ClubComparePerson)=>string}[]=[
  {label:'最佳半马',value:p=>clock(p.bestHalfSeconds)},
  {label:'最佳全马',value:p=>clock(p.bestFullSeconds)},
 ];
+
+// 单次 PK：逐项判胜负。心率不直接比大小，按跑步效率（速度/心率）计分；
+// 差距在平局阈值内不计分；缺失项跳过不判负。用时只展示不计分（距离+配速已覆盖）。
+interface PkRow{label:string;scored:boolean;value:(p:ClubComparePerson)=>string;
+ score:(p:ClubComparePerson)=>number|null;higher:boolean;tie:(best:number,second:number)=>boolean;}
+const relTie=(ratio:number)=>(best:number,second:number)=>Math.abs(best-second)<=Math.abs(best)*ratio;
+const pkRows:PkRow[]=[
+ {label:'距离',scored:true,value:p=>p.totalDistanceM==null?'-':km(p.totalDistanceM),
+  score:p=>p.totalDistanceM,higher:true,tie:relTie(0.01)},
+ {label:'平均配速',scored:true,value:p=>p.averagePaceSeconds==null?'-':pace(p.averagePaceSeconds),
+  score:p=>p.averagePaceSeconds,higher:false,tie:(b,s2)=>Math.abs(b-s2)<1},
+ {label:'用时',scored:false,value:p=>p.totalDurationS==null?'-':clock(p.totalDurationS),
+  score:p=>p.totalDurationS,higher:true,tie:()=>true},
+ {label:'平均心率',scored:true,
+  value:p=>p.averageHeartRate==null?'-':Math.round(p.averageHeartRate)+' bpm',
+  score:p=>(p.averageHeartRate&&p.averagePaceSeconds)?(1000/p.averagePaceSeconds)/p.averageHeartRate:null,
+  higher:true,tie:relTie(0.01)},
+ {label:'累计爬升',scored:true,value:p=>p.totalAscentM==null?'-':Math.round(p.totalAscentM)+' m',
+  score:p=>p.totalAscentM,higher:true,tie:(b,s2)=>Math.abs(b-s2)<5||relTie(0.01)(b,s2)},
+ {label:'卡路里',scored:true,value:p=>p.calories==null?'-':Math.round(p.calories)+' kcal',
+  score:p=>p.calories,higher:true,tie:relTie(0.01)},
+ {label:'平均步频',scored:true,value:p=>p.averageCadence==null?'-':Math.round(p.averageCadence)+' spm',
+  score:p=>p.averageCadence,higher:true,tie:(b,s2)=>Math.abs(b-s2)<1},
+ {label:'平均功率',scored:true,value:p=>p.averagePowerW==null?'-':Math.round(p.averagePowerW)+' W',
+  score:p=>p.averagePowerW,higher:true,tie:(b,s2)=>Math.abs(b-s2)<2||relTie(0.01)(b,s2)},
+];
+const isSingle=computed(()=>result.value?.type==='SINGLE');
+function rowWinner(row:PkRow):string|null{ // userId or null(draw/no data)
+ if(!row.scored)return null;
+ const scored=persons.value.map(p=>({id:p.userId,v:row.score(p)}))
+  .filter((x):x is {id:string;v:number}=>x.v!=null&&x.v>0);
+ if(scored.length<2)return null;
+ scored.sort((a,b)=>row.higher?b.v-a.v:a.v-b.v);
+ if(row.tie(scored[0].v,scored[1].v))return null;
+ return scored[0].id;
+}
+const pkPoints=computed(()=>{const pts:Record<string,number>={};
+ for(const p of persons.value)pts[p.userId]=0;
+ for(const row of pkRows){const w=rowWinner(row);if(w)pts[w]++;}
+ return pts;});
+const pkRanking=computed(()=>[...persons.value]
+ .sort((a,b)=>(pkPoints.value[b.userId]??0)-(pkPoints.value[a.userId]??0)));
+const pkTotalPoints=computed(()=>Object.values(pkPoints.value).reduce((a,b)=>a+b,0));
+function wonLabels(userId:string){return pkRows.filter(r=>rowWinner(r)===userId).map(r=>r.label);}
+const pkVerdict=computed(()=>{
+ if(persons.value.length<2)return '';
+ const [first,second]=pkRanking.value;
+ const fp=pkPoints.value[first.userId]??0,sp=pkPoints.value[second.userId]??0;
+ if(fp===sp){
+  const tied=pkRanking.value.filter(p=>(pkPoints.value[p.userId]??0)===fp);
+  const detail=tied.filter(p=>wonLabels(p.userId).length)
+   .map(p=>p.nickname+' 赢在'+wonLabels(p.userId).join('、')).join('，');
+  return '势均力敌，'+tied.map(p=>p.nickname).join('、')+' 以 '+fp+' 分并列'+(persons.value.length>2?'第一':'战平')+
+   (detail?'——'+detail:'——各项差距都在平局范围内');
+ }
+ const loserItems=wonLabels(second.userId);
+ return first.nickname+' 以 '+fp+' : '+sp+' 获胜，赢在'+wonLabels(first.userId).join('、')+
+  (loserItems.length?'；'+second.nickname+' 的'+loserItems.join('、')+'更强':'，全面领先');
+});
 function activityOptions(p:ClubComparePerson){
  return p.availableActivities.map(a=>({value:a.activityId,
   label:new Date(a.startTime).toLocaleDateString('zh-CN')+' · '+a.label+' · '+km(a.distanceM)}));
@@ -120,7 +179,8 @@ onBeforeUnmount(()=>{observer?.disconnect();chart?.dispose();});
    <DatePicker.RangePicker v-if="type==='CUSTOM'" v-model:value="range" value-format="YYYY-MM-DD"/>
    <button type="button" class="studio-button primary" :disabled="loading" @click="compare">开始对比</button>
   </div>
-  <p class="hint">只对比成员授权共享的记录；未共享或无真实数据的指标显示「暂无数据」。最佳成绩按达标记录平均配速折算。</p>
+  <p class="hint" v-if="type==='SINGLE'">单次 PK：逐项判胜负，每项胜者得 1 分；心率按跑步效率（同等心率下速度越快越好）计分，差距太小判平局，缺失项不判负。只对比成员授权共享的记录。</p>
+  <p class="hint" v-else>只对比成员授权共享的记录；未共享或无真实数据的指标显示「暂无数据」。最佳成绩按达标记录平均配速折算。</p>
   <template v-if="persons.length">
    <div v-if="type==='SINGLE'" class="single-pickers">
     <label v-for="p in persons" :key="p.userId"><span>{{p.nickname}} 的运动记录</span>
@@ -131,17 +191,38 @@ onBeforeUnmount(()=>{observer?.disconnect();chart?.dispose();});
     <span></span>
     <div v-for="(p,index) in persons" :key="p.userId" class="person-head">
      <img v-if="p.avatar" :src="p.avatar" alt=""/><i v-else :style="{background:colors[index]}">{{p.nickname.slice(0,1)}}</i>
-     <strong>{{p.nickname}}{{p.self?'（我）':''}}</strong>
+     <strong>{{p.nickname}}{{p.self?'（我）':''}}
+      <span v-if="isSingle" class="pk-score" :class="{champion:pkRanking[0]?.userId===p.userId&&(pkPoints[p.userId]??0)>(pkPoints[pkRanking[1]?.userId]??0)}">{{pkPoints[p.userId]??0}} 分<span v-if="pkRanking[0]?.userId===p.userId&&(pkPoints[p.userId]??0)>(pkPoints[pkRanking[1]?.userId]??0)"> · 胜者</span></span></strong>
      <small>{{type==='SINGLE'?(p.activityLabel||'暂无共享记录'):(p.runnerCode||'—')}}</small>
     </div>
    </div>
-   <div class="compare-table">
-    <div v-for="row in metricRows" :key="row.label" class="compare-row"
-     :style="{gridTemplateColumns:'150px repeat('+persons.length+',minmax(0,1fr))'}">
-     <span class="metric-label">{{row.label}}</span>
-     <span v-for="p in persons" :key="p.userId" :class="{missing:row.value(p)==='暂无数据'}">{{row.value(p)}}</span>
+   <div v-if="isSingle" class="pk-summary">
+    <div class="pk-bar" v-if="pkTotalPoints>0">
+     <i v-for="(p,index) in persons" :key="p.userId"
+      :style="{flexGrow:pkPoints[p.userId]??0,background:colors[index]}"></i>
     </div>
+    <p class="pk-verdict">{{pkVerdict}}</p>
+    <p v-if="persons.length>2" class="pk-ranking">排名：{{pkRanking.map((p,i)=>(i+1)+'. '+p.nickname+'（'+(pkPoints[p.userId]??0)+' 分）').join('　')}}</p>
    </div>
+   <div class="compare-table">
+    <template v-if="isSingle">
+     <div v-for="row in pkRows" :key="row.label" class="compare-row"
+      :style="{gridTemplateColumns:'150px repeat('+persons.length+',minmax(0,1fr))'}">
+      <span class="metric-label">{{row.label}}<small v-if="!row.scored">（不计分）</small></span>
+      <span v-for="p in persons" :key="p.userId"
+       :class="{missing:row.value(p)==='-',winner:rowWinner(row)===p.userId}">
+       {{row.value(p)}}<em v-if="rowWinner(row)===p.userId" class="win-badge">胜</em></span>
+     </div>
+    </template>
+    <template v-else>
+     <div v-for="row in metricRows" :key="row.label" class="compare-row"
+      :style="{gridTemplateColumns:'150px repeat('+persons.length+',minmax(0,1fr))'}">
+      <span class="metric-label">{{row.label}}</span>
+      <span v-for="p in persons" :key="p.userId" :class="{missing:row.value(p)==='暂无数据'}">{{row.value(p)}}</span>
+     </div>
+    </template>
+   </div>
+   <template v-if="!isSingle">
    <div class="chart-head">
     <h3>图表对比</h3>
     <Segmented v-model:value="chartMetric" :options="[
@@ -149,6 +230,7 @@ onBeforeUnmount(()=>{observer?.disconnect();chart?.dispose();});
      {value:'count',label:'次数'},{value:'longest',label:'最长距离'}]"/>
    </div>
    <div ref="host" class="compare-chart"></div>
+   </template>
   </template>
   <Empty v-else-if="!loading" description="选择 2～4 名成员后开始对比"/>
  </Spin>
@@ -174,6 +256,18 @@ onBeforeUnmount(()=>{observer?.disconnect();chart?.dispose();});
 .chart-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:20px 0 4px}
 .chart-head h3{margin:0;font-size:16px}
 .compare-chart{width:100%;height:320px}
+.pk-score{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;font-size:12px;
+ background:var(--surface-muted,rgba(127,127,127,.14));color:var(--muted);vertical-align:2px}
+.pk-score.champion{background:var(--accent);color:var(--on-accent,#fff)}
+.pk-summary{margin:0 0 14px}
+.pk-bar{display:flex;gap:3px;height:8px;border-radius:999px;overflow:hidden;margin-bottom:8px}
+.pk-bar i{display:block;min-width:0;flex-basis:0}
+.pk-verdict{margin:0;font-size:14px;font-weight:600}
+.pk-ranking{margin:4px 0 0;color:var(--muted);font-size:12px}
+.compare-row .winner{font-weight:700;color:var(--accent)}
+.win-badge{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;font-style:normal;
+ font-size:11px;line-height:18px;background:var(--accent);color:var(--on-accent,#fff);vertical-align:1px}
+.metric-label small{font-weight:400}
 .compare-chart :deep(svg){width:100%;height:100%;fill:initial;stroke:none;stroke-width:initial}
 @media(max-width:900px){.member-select{min-width:100%}.activity-select{width:100%}}
 </style>
