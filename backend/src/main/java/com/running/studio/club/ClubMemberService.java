@@ -37,8 +37,8 @@ public class ClubMemberService {
                              String status, Instant expiresAt, Instant createdAt) {}
     public record OperationLog(String id, String operatorNickname, String operationType, String targetNickname,
                                String detail, Instant createdAt) {}
-    public record Notification(String type, String title, String detail, String clubId, String refId, Instant createdAt) {}
-    public record NotificationCenter(long pendingCount, List<Invitation> invitations, List<Notification> items) {}
+    public record Notification(String type, String title, String detail, String clubId, String refId, Instant createdAt, boolean unread, String link) {}
+    public record NotificationCenter(long pendingCount, long unreadCount, List<Invitation> invitations, List<Notification> items) {}
 
     private final JdbcTemplate jdbc;
     public ClubMemberService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
@@ -390,14 +390,14 @@ public class ClubMemberService {
                         r.getTimestamp("created_at").toInstant()), clubId);
     }
 
-    /** 站内通知：待处理邀请 + 我管理的跑团待审核申请 + 我的申请审核结果（近30天）。 */
+    /** 站内通知：跑团邀请/待审核申请/申请结果/被移出 + 跑友申请/申请结果（结果类近30天）；未读按已读时间计算。 */
     public NotificationCenter notifications(Long user) {
         requireUser(user);
         List<Invitation> invitations = myInvitations(user);
         List<Notification> items = new java.util.ArrayList<>();
         for (Invitation invitation : invitations)
             items.add(new Notification("INVITATION", invitation.inviterNickname() + " 邀请你加入「" + invitation.clubName() + "」",
-                    "邀请 7 天内有效，可在下方接受或拒绝", invitation.clubId(), invitation.id(), invitation.createdAt()));
+                    "邀请 7 天内有效，可在下方接受或拒绝", invitation.clubId(), invitation.id(), invitation.createdAt(), false, "/profile?tab=notifications"));
         items.addAll(jdbc.query("""
                 SELECT ap.id,ap.club_id,c.club_name,u.nickname,ap.created_at
                 FROM running_club_application ap
@@ -408,7 +408,7 @@ public class ClubMemberService {
                 WHERE ap.status='PENDING' ORDER BY ap.created_at DESC
                 """, (r, i) -> new Notification("APPLICATION", r.getString("nickname") + " 申请加入「" + r.getString("club_name") + "」",
                         "点击进入跑团设置审核", String.valueOf(r.getLong("club_id")),
-                        String.valueOf(r.getLong("id")), r.getTimestamp("created_at").toInstant()), user));
+                        String.valueOf(r.getLong("id")), r.getTimestamp("created_at").toInstant(), false, "/club/" + r.getLong("club_id") + "?tab=settings"), user));
         items.addAll(jdbc.query("""
                 SELECT ap.id,ap.club_id,c.club_name,ap.status,ap.reviewed_at
                 FROM running_club_application ap
@@ -419,7 +419,7 @@ public class ClubMemberService {
                         "你加入「" + r.getString("club_name") + "」的申请" + ("APPROVED".equals(r.getString("status")) ? "已通过" : "未通过"),
                         "APPROVED".equals(r.getString("status")) ? "点击进入跑团详情" : "可以稍后再申请或联系团长",
                         String.valueOf(r.getLong("club_id")), String.valueOf(r.getLong("id")),
-                        r.getTimestamp("reviewed_at").toInstant()),
+                        r.getTimestamp("reviewed_at").toInstant(), false, "/club/" + r.getLong("club_id")),
                 user, Timestamp.from(Instant.now().minus(Duration.ofDays(30)))));
         items.addAll(jdbc.query("""
                 SELECT l.id,l.club_id,c.club_name,l.created_at
@@ -431,11 +431,54 @@ public class ClubMemberService {
                         "你已被移出跑团「" + r.getString("club_name") + "」",
                         "如需重新加入，可在跑团广场申请或联系团长",
                         String.valueOf(r.getLong("club_id")), String.valueOf(r.getLong("id")),
-                        r.getTimestamp("created_at").toInstant()),
+                        r.getTimestamp("created_at").toInstant(), false, "/club/plaza"),
                 user, Timestamp.from(Instant.now().minus(Duration.ofDays(30)))));
+        items.addAll(jdbc.query("""
+                SELECT f.id,u.nickname,f.created_at
+                FROM running_runner_friend f
+                JOIN sys_user u ON u.id=f.requester_id
+                WHERE f.addressee_id=? AND f.status='PENDING' ORDER BY f.created_at DESC
+                """, (r, i) -> new Notification("FRIEND_REQUEST", r.getString("nickname") + " 申请加你为跑友",
+                        "点击去添加跑友处理", null, String.valueOf(r.getLong("id")),
+                        r.getTimestamp("created_at").toInstant(), false, "/profile?tab=add"), user));
+        items.addAll(jdbc.query("""
+                SELECT f.id,u.nickname,f.status,f.updated_at
+                FROM running_runner_friend f
+                JOIN sys_user u ON u.id=f.addressee_id
+                WHERE f.requester_id=? AND f.status IN ('ACCEPTED','REJECTED') AND f.updated_at>=?
+                ORDER BY f.updated_at DESC LIMIT 20
+                """, (r, i) -> new Notification("FRIEND_RESULT",
+                        r.getString("nickname") + ("ACCEPTED".equals(r.getString("status")) ? " 已同意你的跑友申请" : " 已拒绝你的跑友申请"),
+                        "ACCEPTED".equals(r.getString("status")) ? "点击查看我的跑友" : "可以稍后再申请",
+                        null, String.valueOf(r.getLong("id")),
+                        r.getTimestamp("updated_at").toInstant(), false,
+                        "ACCEPTED".equals(r.getString("status")) ? "/profile?tab=friends" : "/profile?tab=add"),
+                user, Timestamp.from(Instant.now().minus(Duration.ofDays(30)))));
+        Instant lastRead = lastNotificationReadAt(user);
+        items.replaceAll(n -> new Notification(n.type(), n.title(), n.detail(), n.clubId(), n.refId(), n.createdAt(),
+                lastRead == null || n.createdAt().isAfter(lastRead), n.link()));
         items.sort((a, b) -> b.createdAt().compareTo(a.createdAt()));
-        long pending = invitations.size() + items.stream().filter(n -> "APPLICATION".equals(n.type())).count();
-        return new NotificationCenter(pending, invitations, items);
+        long pending = items.stream()
+                .filter(n -> "INVITATION".equals(n.type()) || "APPLICATION".equals(n.type()) || "FRIEND_REQUEST".equals(n.type()))
+                .count();
+        long unread = items.stream().filter(Notification::unread).count();
+        return new NotificationCenter(pending, unread, invitations, items);
+    }
+
+    private Instant lastNotificationReadAt(Long user) {
+        var rows = jdbc.query("SELECT last_read_at FROM running_notification_read_state WHERE user_id=?",
+                (r, i) -> r.getTimestamp(1).toInstant(), user);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /** 打开通知列表即标已读：只更新已读时间，待处理事项仍保留在列表里。 */
+    public JoinResult markNotificationsRead(Long user) {
+        requireUser(user);
+        jdbc.update("""
+                INSERT INTO running_notification_read_state(user_id,last_read_at) VALUES(?,CURRENT_TIMESTAMP(3))
+                ON DUPLICATE KEY UPDATE last_read_at=CURRENT_TIMESTAMP(3)
+                """, user);
+        return new JoinResult("READ", "通知已读");
     }
 
     /** 跑团信息可见范围：成员可读（前端据此隐藏受限 TAB），团长/副团长可改。 */

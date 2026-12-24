@@ -186,6 +186,11 @@ public class ClubController {
         return ApiResponse.success(members.notifications(CurrentUser.id(auth)));
     }
 
+    @PostMapping("/notifications/read")
+    public ApiResponse<ClubMemberService.JoinResult> markNotificationsRead(Authentication auth) {
+        return ApiResponse.success(members.markNotificationsRead(CurrentUser.id(auth)));
+    }
+
     @GetMapping("/clubs/{id}/activities")
     public ApiResponse<ClubActivityService.FeedPage> feed(Authentication auth, @PathVariable long id,
             @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int pageSize) {

@@ -17,7 +17,17 @@ const emit=defineEmits<{(e:'changed'):void}>();
 const route=useRoute();const router=useRouter();
 const effectiveId=computed(()=>props.clubId??(route.params.id?String(route.params.id):''));
 const club=ref<Club>();const loading=ref(false);const editorOpen=ref(false);
-const tab=ref(['activity','members','ranking','compare','settings'].includes(String(route.query.tab))?String(route.query.tab):'activity');
+const CLUB_TABS=['activity','members','ranking','compare','settings'];
+function storedClubTab(id:string):string{
+ try{const value=sessionStorage.getItem('paochong-club-tab:'+id);return value&&CLUB_TABS.includes(value)?value:'activity';}
+ catch{return 'activity';}
+}
+const tab=ref(CLUB_TABS.includes(String(route.query.tab))?String(route.query.tab):storedClubTab(effectiveId.value));
+watch(tab,value=>{
+ try{sessionStorage.setItem('paochong-club-tab:'+effectiveId.value,value);}catch{/* 存储不可用时忽略 */}
+ if(!props.embedded&&route.path.startsWith('/club/'))
+  void router.replace({path:route.path,query:value==='activity'?{}:{tab:value}});
+});
 const visibility=ref<ClubVisibility|null>(null);
 function canSee(item:keyof ClubVisibility){
  if(!club.value?.myRole)return false;
@@ -100,7 +110,7 @@ async function copyCode(){
 }
 function start(){if(active)return;active=true;void load();}
 function stop(){active=false;++request;}
-watch(effectiveId,()=>{if(!route.query.tab)tab.value='activity';if(active)void load();});
+watch(effectiveId,id=>{tab.value=CLUB_TABS.includes(String(route.query.tab))?String(route.query.tab):storedClubTab(id);if(active)void load();});
 onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
 </script>
 <template>

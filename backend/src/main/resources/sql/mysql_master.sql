@@ -417,6 +417,13 @@ CREATE TABLE IF NOT EXISTS running_club_read_state (
   CONSTRAINT fk_club_read_user FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
 );
 
+-- 站内通知已读状态：通知由邀请/申请/跑友关系派生，未读数按上次打开通知列表时间计算。
+CREATE TABLE IF NOT EXISTS running_notification_read_state (
+  user_id BIGINT NOT NULL PRIMARY KEY,
+  last_read_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  CONSTRAINT fk_notification_read_user FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
+);
+
 -- 个人中心跑友关系：单向申请、双向好友；一行一对，拒绝后可复用行重新申请。
 CREATE TABLE IF NOT EXISTS running_runner_friend (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,
