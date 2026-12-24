@@ -71,5 +71,5 @@ const elapsed=computed(()=>duration(props.activity.durationS).replace(/^00:/,'')
 </style>
 
 <style scoped>
-.hero-source-brand{flex-shrink:0}.hero-meta :deep(.source-brand-mark){width:46px;height:28px;padding:3px}.hero-meta :deep(.source-brand-mark.manual),.hero-meta :deep(.source-brand-mark.fit_file),.hero-meta :deep(.source-brand-mark.local_import){width:30px}
+.hero-source-brand{flex-shrink:0}.hero-meta :deep(.source-brand-mark){width:46px;height:28px;padding:3px}.hero-meta :deep(.source-brand-mark.garmin){padding:2px}.hero-meta :deep(.source-brand-mark.huawei){padding:1px}.hero-meta :deep(.source-brand-mark.manual),.hero-meta :deep(.source-brand-mark.fit_file),.hero-meta :deep(.source-brand-mark.local_import){width:30px}
 </style>
