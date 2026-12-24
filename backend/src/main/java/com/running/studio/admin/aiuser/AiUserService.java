@@ -28,7 +28,7 @@ import java.util.*;
 public class AiUserService {
     public record Overview(long total, long running, long paused, long todayActions, long todayActivities, boolean masterEnabled) {}
     public record Row(String id, String nickname, String username, String runnerCode, String avatar, String city,
-                      String level, BigDecimal totalKm, BigDecimal recent30Km, long clubCount, long activityCount,
+                      String level, String providerCode, BigDecimal totalKm, BigDecimal recent30Km, long clubCount, long activityCount,
                       Instant lastActiveAt, boolean running, Instant createdAt, Config config) {}
     public record Config(String city, String level, String genderPref, String ageRange,
                          BigDecimal distMinKm, BigDecimal distMaxKm, int paceMinS, int paceMaxS, int weeklyDays,
@@ -160,7 +160,7 @@ public class AiUserService {
                   (SELECT COUNT(*) FROM running_activity WHERE user_id=u.id AND deleted=FALSE) AS act_count
                 """ + from + where + order + " LIMIT ? OFFSET ?", (rs, i) -> new Row(
                 String.valueOf(rs.getLong("id")), rs.getString("nickname"), rs.getString("username"),
-                rs.getString("runner_code"), rs.getString("avatar"), rs.getString("city"), rs.getString("level"),
+                rs.getString("runner_code"), rs.getString("avatar"), rs.getString("city"), rs.getString("level"), providerOf(rs),
                 km(rs.getBigDecimal("total_km")), km(rs.getBigDecimal("recent_km")), rs.getLong("club_count"),
                 rs.getLong("act_count"), instant(rs.getTimestamp("last_active_at")), rs.getBoolean("running"),
                 instant(rs.getTimestamp("created_at")), config(rs)), queryArgs.toArray());
@@ -494,8 +494,8 @@ public class AiUserService {
                 INSERT INTO running_activity(id,user_id,provider_code,external_activity_id,sport_type,activity_name,
                 start_time,distance_m,duration_s,moving_duration_s,average_heart_rate,max_heart_rate,average_cadence,
                 total_ascent,calories,vo2max,training_load_value,route_status,version,deleted,created_at,updated_at)
-                VALUES(?,?,'FIT_FILE',?,'OUTDOOR_RUN',?,?,?,?,?,?,?,?,?,?,?,?,'AVAILABLE',0,FALSE,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)""",
-                actId, userId, "ai-" + UUID.randomUUID(), name, Timestamp(start), distKm * 1000, duration, duration,
+                VALUES(?,?,?,?,'OUTDOOR_RUN',?,?,?,?,?,?,?,?,?,?,?,?,'AVAILABLE',0,FALSE,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)""",
+                actId, userId, providerFor(userId), "ai-" + UUID.randomUUID(), name, Timestamp(start), distKm * 1000, duration, duration,
                 avgHr, maxHr, cadence, ascent, calories, vo2,
                 Math.round(duration / 60.0 * Math.max(0.6, (avgHr - 95) / 55.0)));
         persistRoute(userId, actId, venue, start, distKm, phys);
@@ -885,7 +885,7 @@ public class AiUserService {
                 FROM ai_user_config c JOIN sys_user u ON u.id=c.user_id LEFT JOIN user_profile p ON p.user_id=u.id
                 WHERE u.id=?""", (rs, i) -> new Row(
                 String.valueOf(rs.getLong("id")), rs.getString("nickname"), rs.getString("username"),
-                rs.getString("runner_code"), rs.getString("avatar"), rs.getString("city"), rs.getString("level"),
+                rs.getString("runner_code"), rs.getString("avatar"), rs.getString("city"), rs.getString("level"), providerOf(rs),
                 km(rs.getBigDecimal("total_km")), km(rs.getBigDecimal("recent_km")), rs.getLong("club_count"),
                 rs.getLong("act_count"), instant(rs.getTimestamp("last_active_at")), rs.getBoolean("running"),
                 instant(rs.getTimestamp("created_at")), config(rs)), Timestamp(since30), id).get(0);
@@ -905,12 +905,29 @@ public class AiUserService {
                 rs.getBoolean("auto_post"), rs.getInt("probability"), rs.getInt("daily_max"), rs.getString("signature"));
     }
 
+    /** AI 用户唯一数据来源：高驰/佳明/华为随机其一，创建时绑定，全部记录同源。 */
+    static final String[] AI_PROVIDERS = {"COROS", "GARMIN", "HUAWEI"};
+    private String randomProvider() { return AI_PROVIDERS[random.nextInt(AI_PROVIDERS.length)]; }
+    private String providerOf(java.sql.ResultSet rs) throws java.sql.SQLException {
+        String v = rs.getString("provider_code");
+        return v != null && java.util.List.of(AI_PROVIDERS).contains(v) ? v : "COROS";
+    }
+    /** 取该 AI 用户绑定品牌；存量未分配（迁移前）时随机补分配并落库，保证单源。 */
+    private String providerFor(long userId) {
+        var rows = jdbc.queryForList("SELECT provider_code FROM ai_user_config WHERE user_id=?", String.class, userId);
+        String v = rows.isEmpty() ? null : rows.get(0);
+        if (v != null && java.util.List.of(AI_PROVIDERS).contains(v)) return v;
+        v = randomProvider();
+        jdbc.update("UPDATE ai_user_config SET provider_code=? WHERE user_id=?", v, userId);
+        return v;
+    }
+
     private void insertConfig(long id, Config cfg) {
         jdbc.update("""
-                INSERT INTO ai_user_config(user_id,city,level,gender_pref,age_range,dist_min_km,dist_max_km,pace_min_s,
+                INSERT INTO ai_user_config(user_id,provider_code,city,level,gender_pref,age_range,dist_min_km,dist_max_km,pace_min_s,
                 pace_max_s,weekly_days,long_pref,time_slots,running,auto_activity,auto_club,auto_checkin,auto_post,
-                probability,daily_max) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                id, cfg.city(), cfg.level(), cfg.genderPref(), cfg.ageRange(), cfg.distMinKm(), cfg.distMaxKm(),
+                probability,daily_max) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                id, randomProvider(), cfg.city(), cfg.level(), cfg.genderPref(), cfg.ageRange(), cfg.distMinKm(), cfg.distMaxKm(),
                 cfg.paceMinS(), cfg.paceMaxS(), cfg.weeklyDays(), cfg.longPref(), String.join(",", cfg.timeSlots()),
                 cfg.running(), cfg.autoActivity(), cfg.autoClub(), cfg.autoCheckin(), cfg.autoPost(),
                 cfg.probability(), cfg.dailyMax());

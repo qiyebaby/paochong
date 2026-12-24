@@ -313,6 +313,7 @@ CREATE TABLE IF NOT EXISTS running_data_sharing (
   share_heart_rate BOOLEAN NOT NULL DEFAULT FALSE,
   share_running_dynamics BOOLEAN NOT NULL DEFAULT FALSE,
   share_gps BOOLEAN NOT NULL DEFAULT FALSE,
+  gps_display_mode VARCHAR(20) NOT NULL DEFAULT 'DEFAULT',
   share_history BOOLEAN NOT NULL DEFAULT TRUE,
   share_history_days INTEGER NOT NULL DEFAULT 30,
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
@@ -361,6 +362,7 @@ CREATE INDEX idx_activity_visibility_user ON running_activity_visibility(user_id
 ALTER TABLE sys_user ADD COLUMN is_ai BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE TABLE IF NOT EXISTS ai_user_config (
   user_id BIGINT PRIMARY KEY,
+  provider_code VARCHAR(20),
   city VARCHAR(50) NOT NULL DEFAULT '杭州',
   level VARCHAR(20) NOT NULL DEFAULT 'NORMAL',
   gender_pref VARCHAR(20) NOT NULL DEFAULT 'HIDDEN',

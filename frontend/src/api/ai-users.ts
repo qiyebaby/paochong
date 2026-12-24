@@ -9,7 +9,7 @@ export interface AiConfig {
 }
 export interface AiUserRow {
   id: string; nickname: string; username: string; runnerCode: string | null; avatar: string | null;
-  city: string; level: string; totalKm: number; recent30Km: number; clubCount: number;
+  city: string; level: string; providerCode: string; totalKm: number; recent30Km: number; clubCount: number;
   activityCount: number; lastActiveAt: string | null; running: boolean; createdAt: string; config: AiConfig;
 }
 export interface AiOverview {

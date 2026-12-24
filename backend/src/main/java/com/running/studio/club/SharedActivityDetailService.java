@@ -32,7 +32,7 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class SharedActivityDetailService {
-    public record Sharing(boolean detail, boolean heartRate, boolean dynamics, boolean gps) {}
+    public record Sharing(boolean detail, boolean heartRate, boolean dynamics, boolean gps, String gpsDisplayMode) {}
     public record FullDetail(String ownerUserId, String ownerNickname, String ownerAvatar, boolean self,
                              Sharing sharing, ActivityDtos.View activity, JsonNode providerDetail,
                              ActivityRouteService.View route, ActivityRouteService.Samples samples,
@@ -66,7 +66,7 @@ public class SharedActivityDetailService {
                   COALESCE(s.share_heart_rate,FALSE) AS share_hr,
                   COALESCE(s.share_running_dynamics,FALSE) AS share_dyn,
                   COALESCE(s.share_gps,FALSE) AS share_gps,COALESCE(s.share_history_days,30) AS share_history_days,
-                  COALESCE(s.homepage_visible,TRUE) AS homepage_visible
+                  COALESCE(s.homepage_visible,TRUE) AS homepage_visible,COALESCE(s.gps_display_mode,'DEFAULT') AS gps_display_mode
                 FROM sys_user u
                 LEFT JOIN user_profile p ON p.user_id=u.id
                 LEFT JOIN running_data_sharing s ON s.user_id=u.id
@@ -99,7 +99,8 @@ public class SharedActivityDetailService {
                 self || com.running.studio.common.DbValues.bool(profile.get("share_detail")),
                 self || com.running.studio.common.DbValues.bool(profile.get("share_hr")),
                 self || com.running.studio.common.DbValues.bool(profile.get("share_dyn")),
-                self || com.running.studio.common.DbValues.bool(profile.get("share_gps")));
+                self || com.running.studio.common.DbValues.bool(profile.get("share_gps")),
+                profile.get("gps_display_mode") == null ? "DEFAULT" : String.valueOf(profile.get("gps_display_mode")));
 
         ActivityDtos.View base = activities.view(row);
         ActivityDtos.View activity = new ActivityDtos.View(

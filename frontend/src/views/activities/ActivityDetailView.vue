@@ -24,11 +24,12 @@ import {fitSeries,gapPaceSeconds,lapSeries,seriesFor,sampleSourceLabel,bestPaceO
 import ActivityEditor from './ActivityEditor.vue';
 import {activityTabTitle} from './tab-title';
 import {closeWorkspaceTab} from '../../router/tab-navigation';
-import {sharedDetailApi,type SharedFullDetail} from '../../api/club';
+import {clubApi,sharedDetailApi,type SharedFullDetail} from '../../api/club';
 const props = defineProps<{ id: string; ownerId?: string }>(); const router = useRouter(); const routeQuery = useRoute();
 const sharedMode=computed(()=>!!props.ownerId);
 const shared=ref<SharedFullDetail>();
-const sharing=computed(()=>shared.value?.sharing??{detail:true,heartRate:true,dynamics:true,gps:true});
+const ownGpsMode=ref<string>('DEFAULT');
+const sharing=computed(()=>shared.value?.sharing??{detail:true,heartRate:true,dynamics:true,gps:true,gpsDisplayMode:ownGpsMode.value});
 const backPath=computed(()=>{const from=routeQuery.query.from;return typeof from==='string'&&from.startsWith('/')?from:(props.ownerId?'/profile/friend/'+props.ownerId:'/activities');});
 const backLabel=computed(()=>backPath.value.startsWith('/club/')?'返回跑团':props.ownerId?'返回跑友主页':'返回列表'); const tabs = useTabsStore(); const data = ref<Activity>(); const summary = ref<CorosSummary>({}); const loading = ref(false); const error = ref(''); const feedback = ref(''); const editorOpen = ref(false); const deleteOpen = ref(false); const removing = ref(false); let request = 0; let active = false;
 const detail=ref<CorosDetail>();const route=ref<ActivityRoute>();const samples=ref<ActivitySamples>();const extraError=ref('');const selectedTab=ref('overview');let timer:ReturnType<typeof setInterval>|undefined;
@@ -85,6 +86,7 @@ async function load(quiet=false){
             tabs.rename('/profile/friend/'+props.ownerId+'/activities/'+id,activityTabTitle(bundle.activity.sportType,bundle.activity.startTime));
             return;
         }
+        clubApi.sharing().then(s=>{ownGpsMode.value=s.gpsDisplayMode??'DEFAULT';}).catch(()=>{});
         const result=await activityApi.detail(id);
         if(generation!==request||id!==props.id)return;
         if(result.id!==id)throw new Error('运动记录编号不匹配，请重新打开详情');
@@ -120,7 +122,7 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);wa
                 <p v-if="sharedMode&&shared" class="shared-owner">{{shared.self?'我的运动记录':shared.ownerNickname+' 的运动记录'}}{{!sharing.detail?' · 对方未开放详细指标，仅显示基础数据':''}}</p><ActivityOverviewHeader :activity="display" :average-pace="averagePace"/>
                 <Tabs v-model:active-key="selectedTab" class="activity-overview-tabs" :destroy-inactive-tab-pane="true">
                     <template #rightExtra><div class="detail-tab-actions"><Button size="small" @click="router.push(backPath)">{{backLabel}}</Button><Button v-if="!sharedMode&&display.editable" size="small" @click="editorOpen=true">编辑</Button><Button v-if="!sharedMode" size="small" danger @click="deleteOpen=true">删除</Button></div></template>
-                    <Tabs.TabPane key="overview"><template #tab><span class="detail-tab-label"><StudioIcon name="dashboard"/>运动概览</span></template><ActivityOverview :activity="display" :summary="effectiveSummary" :average-pace="averagePace" :detail="detail" :route="route" :samples="samples" :loading="loading" :route-error="extraError" :hide-heart-chart="sharedMode&&!sharing.heartRate" :hide-pace-chart="sharedMode&&!sharing.detail"/></Tabs.TabPane>
+                    <Tabs.TabPane key="overview"><template #tab><span class="detail-tab-label"><StudioIcon name="dashboard"/>运动概览</span></template><ActivityOverview :activity="display" :summary="effectiveSummary" :average-pace="averagePace" :detail="detail" :route="route" :samples="samples" :loading="loading" :route-error="extraError" :hide-heart-chart="sharedMode&&!sharing.heartRate" :hide-pace-chart="sharedMode&&!sharing.detail" :gps-display-mode="sharing.gpsDisplayMode"/></Tabs.TabPane>
                     <Tabs.TabPane v-if="!sharedMode||sharing.detail" key="laps"><template #tab><span class="detail-tab-label"><StudioIcon name="list"/>分圈详情</span></template><ActivityLapSegments :samples="samples?.samples" :detail="detail" :fit-laps="samples?.laps"/></Tabs.TabPane>
                     <Tabs.TabPane v-if="!sharedMode||sharing.detail&&sharing.heartRate" key="zones"><template #tab><span class="detail-tab-label"><StudioIcon name="zones"/>跑步分区</span></template><ActivityHeartZones :activity-id="String(props.id)" :zones="sharedMode?shared?.heartRateZones:undefined" :owner-nickname="sharedMode&&!shared?.self?shared?.ownerNickname:undefined"/></Tabs.TabPane>
                     <Tabs.TabPane v-if="!sharedMode||sharing.detail" key="pace"><template #tab><span class="detail-tab-label"><StudioIcon name="gauge"/>配速分析</span></template><ActivitySeriesChart resizable title="配速变化趋势" metric="pace" :points="paceSeries.points" :source="paceSeries.source" :average="averagePace" :best="bestPace"/></Tabs.TabPane>
