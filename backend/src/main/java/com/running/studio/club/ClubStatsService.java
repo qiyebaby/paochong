@@ -43,6 +43,7 @@ public class ClubStatsService {
                                 BigDecimal averagePowerW, BigDecimal averageCadence, BigDecimal vo2max,
                                 BigDecimal longestDistanceM, Long best5kSeconds, Long best10kSeconds,
                                 Long bestHalfSeconds, Long bestFullSeconds,
+                                Long totalDurationS, BigDecimal totalAscentM, BigDecimal calories,
                                 List<ActivityOption> availableActivities) {}
     public record CompareResult(String type, Instant from, Instant to, List<ComparePerson> persons) {}
     public record CompareInput(@NotEmpty List<String> userIds, String type, LocalDate startDate, LocalDate endDate,
@@ -53,7 +54,7 @@ public class ClubStatsService {
                           boolean shareDyn, int shareHistoryDays) {}
     private record Act(long id, long userId, String name, Instant start, BigDecimal distanceM, Integer durationS,
                        Integer heartRate, Integer cadence, BigDecimal vo2max, boolean hidden,
-                       BigDecimal powerW) {}
+                       BigDecimal powerW, BigDecimal totalAscentM, BigDecimal calories) {}
 
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private static final String RUN_TYPES = "('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')";
@@ -124,7 +125,7 @@ public class ClubStatsService {
         if (member.userId() != viewer && !member.shareActivity()) return List.of();
         StringBuilder sql = new StringBuilder("""
                 SELECT a.id,a.user_id,a.activity_name,a.start_time,a.distance_m,a.duration_s,
-                  a.average_heart_rate,a.average_cadence,a.vo2max,COALESCE(v.hidden,FALSE) AS hidden
+                  a.average_heart_rate,a.average_cadence,a.vo2max,a.total_ascent,a.calories,COALESCE(v.hidden,FALSE) AS hidden
                 FROM running_activity a
                 LEFT JOIN running_activity_visibility v ON v.activity_id=a.id
                 WHERE a.user_id=? AND a.deleted=FALSE AND a.sport_type IN %s
@@ -151,7 +152,8 @@ public class ClubStatsService {
                             : BigDecimal.valueOf(summary.get("averagePowerW"));
                     return new Act(actId, r.getLong("user_id"),
                             r.getString("activity_name"), r.getTimestamp("start_time").toInstant(), r.getBigDecimal("distance_m"),
-                            com.running.studio.common.DbValues.integer(r.getObject("duration_s")), hr, cad, r.getBigDecimal("vo2max"), r.getBoolean("hidden"), power);
+                            com.running.studio.common.DbValues.integer(r.getObject("duration_s")), hr, cad, r.getBigDecimal("vo2max"), r.getBoolean("hidden"), power,
+                            r.getBigDecimal("total_ascent"), r.getBigDecimal("calories"));
                 },
                 args.toArray());
         return all;
@@ -161,7 +163,7 @@ public class ClubStatsService {
         if (member.userId() != viewer && !member.shareActivity()) return null;
         StringBuilder sql = new StringBuilder("""
                 SELECT a.id,a.user_id,a.activity_name,a.start_time,a.distance_m,a.duration_s,
-                  a.average_heart_rate,a.average_cadence,a.vo2max,COALESCE(v.hidden,FALSE) AS hidden
+                  a.average_heart_rate,a.average_cadence,a.vo2max,a.total_ascent,a.calories,COALESCE(v.hidden,FALSE) AS hidden
                 FROM running_activity a
                 LEFT JOIN running_activity_visibility v ON v.activity_id=a.id
                 WHERE a.id=? AND a.user_id=? AND a.deleted=FALSE AND a.sport_type IN %s
@@ -186,7 +188,8 @@ public class ClubStatsService {
             return new Act(activityId, r.getLong("user_id"), r.getString("activity_name"),
                     r.getTimestamp("start_time").toInstant(), r.getBigDecimal("distance_m"),
                     com.running.studio.common.DbValues.integer(r.getObject("duration_s")), hr, cad,
-                    r.getBigDecimal("vo2max"), r.getBoolean("hidden"), power);
+                    r.getBigDecimal("vo2max"), r.getBoolean("hidden"), power,
+                    r.getBigDecimal("total_ascent"), r.getBigDecimal("calories"));
         }, args.toArray());
         return rows.isEmpty() ? null : rows.get(0);
     }
@@ -415,6 +418,8 @@ public class ClubStatsService {
                     ? acts.stream().map(Act::vo2max).filter(Objects::nonNull)
                             .max(BigDecimal::compareTo).orElse(null)
                     : null;
+            long durationSum = acts.stream().map(Act::durationS).filter(Objects::nonNull)
+                    .mapToLong(Integer::longValue).sum();
             persons.add(new ComparePerson(String.valueOf(member.userId()), member.nickname(), member.avatar(),
                     member.runnerCode(), self,
                     single == null ? null : String.valueOf(single.id()),
@@ -428,6 +433,9 @@ public class ClubStatsService {
                             .max(BigDecimal::compareTo).orElse(null),
                     bestSeconds(acts, 5000), bestSeconds(acts, 10000),
                     bestSeconds(acts, 21097.5), bestSeconds(acts, 42195),
+                    durationSum == 0 ? null : durationSum,
+                    acts.stream().map(Act::totalAscentM).filter(Objects::nonNull).reduce(BigDecimal::add).orElse(null),
+                    acts.stream().map(Act::calories).filter(Objects::nonNull).reduce(BigDecimal::add).orElse(null),
                     options));
         }
         return new CompareResult(type, from, to, persons);

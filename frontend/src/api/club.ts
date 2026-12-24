@@ -137,6 +137,7 @@ export interface ClubComparePerson {
   averagePaceSeconds:number|null;averageHeartRate:number|null;averagePowerW:number|null;
   averageCadence:number|null;vo2max:number|null;longestDistanceM:number|null;
   best5kSeconds:number|null;best10kSeconds:number|null;bestHalfSeconds:number|null;bestFullSeconds:number|null;
+  totalDurationS:number|null;totalAscentM:number|null;calories:number|null;
   availableActivities:ClubActivityOption[];
 }
 export interface ClubCompareResult {type:string;from:string|null;to:string|null;persons:ClubComparePerson[];}
