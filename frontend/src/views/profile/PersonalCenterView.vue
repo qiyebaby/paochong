@@ -2,7 +2,7 @@
 import {computed,onActivated,onBeforeUnmount,onDeactivated,onMounted,ref,watch} from 'vue';
 import {useRoute,useRouter} from 'vue-router';
 import {Button,Empty,Input,message,Modal,Pagination,Select,Spin,Switch,Tabs} from 'ant-design-vue';
-import {clubApi,friendApi,type MyRunner,type RunnerFriend,type SharingSettings} from '../../api/club';
+import {clubApi,clubMemberApi,friendApi,type MyRunner,type RunnerFriend,type SharingSettings} from '../../api/club';
 import {profileApi,type UserProfile} from '../../api/profile';
 import {errorMessage} from '../../api/client';
 import {toastOnError} from '../../error-toast';
@@ -17,13 +17,32 @@ const hasClub=computed(()=>auth.can('club:access'));
 function tabFromQuery(value:unknown):CenterTab{
   return value==='friends'||value==='add'||value==='sharing'||value==='notifications'?value:'profile';
 }
-const tab=ref<CenterTab>(tabFromQuery(route.query.tab));
-watch(()=>route.query.tab,value=>{tab.value=tabFromQuery(value);});
+// TAB 状态保留：URL query 优先（刷新/分享链接），入口不带 query 时恢复本会话上次 TAB，
+// 避免从跑友主页返回或离开再进个人中心落回「我的资料」。
+const TAB_STORAGE_KEY='paochong-profile-tab';
+function storedTab():CenterTab{
+  try{return tabFromQuery(sessionStorage.getItem(TAB_STORAGE_KEY));}catch{return 'profile';}
+}
+function rememberTab(value:CenterTab){
+  try{sessionStorage.setItem(TAB_STORAGE_KEY,value);}catch{/* 存储不可用时只靠 URL query */}
+}
+const tab=ref<CenterTab>(route.query.tab!==undefined?tabFromQuery(route.query.tab):storedTab());
+watch(()=>route.query.tab,value=>{
+  if(value===undefined){tab.value=storedTab();return;}
+  tab.value=tabFromQuery(value);rememberTab(tab.value);
+});
 function changeTab(key:string|number){
-  const next=tabFromQuery(key);tab.value=next;
+  const next=tabFromQuery(key);tab.value=next;rememberTab(next);
   void router.replace({path:'/profile',query:next==='profile'?{}:{tab:next}});
   if(next==='friends')void loadFriends();
   if(next==='add')void loadIncoming();
+}
+// 通知未读红点（与左侧菜单徽标同源：后端 unreadCount）
+const notificationUnread=ref(0);
+async function loadNotificationUnread(){
+  if(!hasClub.value){notificationUnread.value=0;return;}
+  try{notificationUnread.value=(await clubMemberApi.notifications()).unreadCount;}
+  catch{/* 查询失败保留上次红点，避免闪烁消失 */}
 }
 
 const me=ref<MyRunner>();const profile=ref<UserProfile>();const loading=ref(false);
@@ -162,9 +181,13 @@ async function applyHistoryDays(value:unknown){
 let active=false;
 function start(){
   if(active)return;active=true;
-  void loadOverview();void loadFriends();void loadIncoming();
+  if(route.query.tab===undefined&&tab.value!=='profile')
+    void router.replace({path:'/profile',query:{tab:tab.value}});
+  rememberTab(tab.value);
+  void loadOverview();void loadFriends();void loadIncoming();void loadNotificationUnread();
+  window.addEventListener('club-notifications-changed',loadNotificationUnread);
 }
-function stop(){active=false;}
+function stop(){active=false;window.removeEventListener('club-notifications-changed',loadNotificationUnread);}
 onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
 </script>
 <template>
@@ -320,7 +343,8 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
     </section>
    </Tabs.TabPane>
 
-   <Tabs.TabPane key="notifications" tab="通知">
+   <Tabs.TabPane key="notifications">
+    <template #tab><span class="tab-label">通知<span v-if="notificationUnread" class="tab-badge">{{notificationUnread>99?'99+':notificationUnread}}</span></span></template>
     <ClubNotificationsView v-if="hasClub" embedded/>
     <section v-else class="panel tab-panel"><Empty description="当前账号未开通跑团权限"/></section>
    </Tabs.TabPane>
@@ -350,6 +374,8 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);
 .center-tabs :deep(.ant-tabs-tab){font-size:15px;padding:10px 4px}
 .center-tabs :deep(.ant-tabs-tab-active .ant-tabs-tab-btn){color:var(--eco-deep);font-weight:600}
 .center-tabs :deep(.ant-tabs-ink-bar){background:var(--eco)}
+.tab-label{display:inline-flex;align-items:center;gap:6px}
+.tab-badge{padding:0 7px;border-radius:999px;background:#dc2626;color:#fff;font-size:11px;line-height:17px;font-weight:600}
 .tab-panel{padding:22px 26px;border-radius:14px}
 .search-row{display:flex;gap:10px;max-width:560px;margin-bottom:8px}
 .list-count{margin:10px 0 0;color:var(--muted);font-size:13px}

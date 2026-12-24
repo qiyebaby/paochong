@@ -12,9 +12,19 @@ const error=ref('');toastOnError(error);
 function dateTime(v:string){return new Date(v).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});}
 async function load(){
  loading.value=true;
- try{center.value=await clubMemberApi.notifications();error.value='';}
+ try{
+  center.value=await clubMemberApi.notifications();error.value='';
+  // 打开通知列表即标已读，红点消失；待处理事项仍保留在列表中处理。
+  if(center.value.unreadCount>0){
+   await clubMemberApi.markNotificationsRead().catch(()=>undefined);
+   window.dispatchEvent(new Event('club-notifications-changed'));
+  }
+ }
  catch(cause){error.value=errorMessage(cause);}
  finally{loading.value=false;}
+}
+function openItem(item:{link:string|null;clubId:string|null}){
+ void router.push(item.link||(item.clubId?'/club/'+item.clubId:'/profile?tab=notifications'));
 }
 async function respond(id:string,clubId:string,accept:boolean){
  acting.value=id;
@@ -29,7 +39,7 @@ onMounted(load);onActivated(load);
 </script>
 <template>
  <section v-if="!embedded" class="page-head">
-  <div><h1>跑团通知</h1><p>入团邀请、待审核申请和申请结果都在这里处理。</p></div>
+  <div><h1>跑团通知</h1><p>跑友申请、入团邀请、待审核申请和申请结果都在这里处理。</p></div>
   <span v-if="center&&center.pendingCount" class="pending">{{center.pendingCount}} 条待处理</span>
  </section>
  <Spin :spinning="loading">
@@ -49,12 +59,12 @@ onMounted(load);onActivated(load);
    <h2>全部通知</h2>
    <div v-if="center&&center.items.length" class="list">
     <button v-for="item in center.items" :key="item.type+item.refId+item.createdAt" type="button" class="notice"
-     @click="router.push('/club/'+item.clubId)">
-     <span><strong>{{item.title}}</strong><small>{{item.detail}}</small></span>
+     @click="openItem(item)">
+     <span><strong><i v-if="item.unread" class="unread-dot" title="未读"></i>{{item.title}}</strong><small>{{item.detail}}</small></span>
      <time>{{dateTime(item.createdAt)}}</time>
     </button>
    </div>
-   <Empty v-else-if="!loading" description="暂无跑团通知"/>
+   <Empty v-else-if="!loading" description="暂无通知"/>
   </section>
  </Spin>
 </template>
@@ -73,5 +83,6 @@ onMounted(load);onActivated(load);
 .list{display:grid;gap:10px}
 .notice{display:flex;align-items:center;justify-content:space-between;gap:14px;width:100%;padding:14px 16px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:inherit;text-align:left;cursor:pointer}
 .notice:hover{border-color:var(--blue)}.notice strong{display:block;font-size:14px}
+.unread-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#dc2626;margin-right:7px;vertical-align:2px}
 .notice small{display:block;color:var(--muted);font-size:12px;margin-top:3px}.notice time{color:var(--muted);font-size:12px;flex-shrink:0}
 </style>

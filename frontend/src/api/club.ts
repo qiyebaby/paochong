@@ -79,8 +79,8 @@ export interface ClubOperationLog {
   id:string;operatorNickname:string;operationType:string;targetNickname:string|null;
   detail:string|null;createdAt:string;
 }
-export interface ClubNotification {type:string;title:string;detail:string;clubId:string;refId:string;createdAt:string;}
-export interface ClubNotificationCenter {pendingCount:number;invitations:ClubInvitation[];items:ClubNotification[];}
+export interface ClubNotification {type:string;title:string;detail:string;clubId:string|null;refId:string;createdAt:string;unread:boolean;link:string|null;}
+export interface ClubNotificationCenter {pendingCount:number;unreadCount:number;invitations:ClubInvitation[];items:ClubNotification[];}
 export const clubMemberApi={
   apply:(id:string,message:string)=>send<JoinResult>('POST','/club/clubs/'+encodeURIComponent(id)+'/apply',{message:message||null}),
   cancelApplication:(id:string)=>send<JoinResult>('POST','/club/clubs/'+encodeURIComponent(id)+'/cancel-application',{}),
@@ -97,6 +97,7 @@ export const clubMemberApi={
   changeRole:(id:string,userId:string,role:string)=>send<JoinResult>('PUT','/club/clubs/'+encodeURIComponent(id)+'/members/'+encodeURIComponent(userId)+'/role',{role}),
   logs:(id:string)=>get<ClubOperationLog[]>('/club/clubs/'+encodeURIComponent(id)+'/logs'),
   notifications:()=>get<ClubNotificationCenter>('/club/notifications'),
+  markNotificationsRead:()=>send<JoinResult>('POST','/club/notifications/read',{}),
   visibility:(id:string)=>get<ClubVisibility>('/club/clubs/'+encodeURIComponent(id)+'/visibility'),
   updateVisibility:(id:string,input:ClubVisibility)=>send<ClubVisibility>('PUT','/club/clubs/'+encodeURIComponent(id)+'/visibility',input),
 };

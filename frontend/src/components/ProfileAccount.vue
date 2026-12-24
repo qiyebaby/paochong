@@ -18,7 +18,7 @@ function reminderKey(id:string){return 'paochong-profile-reminder-'+id;}
 function reminderDue(id:string){try{const at=Number(localStorage.getItem(reminderKey(id))??0);return !at||Date.now()-at>=WEEK_MS;}catch{return true;}}
 function recordReminder(id:string){try{localStorage.setItem(reminderKey(id),String(Date.now()));}catch{/* local record is best-effort; backend also enforces weekly */}}
 function dismissReminder(){reminderOpen.value=false;if(auth.status?.user?.id)recordReminder(auth.status.user.id);}
-function goCompleteProfile(){dismissReminder();void router.push('/profile');}
+function goCompleteProfile(){dismissReminder();void router.push('/profile?tab=profile');}
 const impersonating=computed(()=>{try{return !!sessionStorage.getItem('paochong-impersonate-token');}catch{return false;}});
 const nickname=computed(()=>profile.value?.nickname??(auth.status?.user?.nickname&&auth.status.user.nickname!==auth.status.user.username?auth.status.user.nickname:'跑虫'));
 const avatar=computed(()=>!avatarFailed.value&&profile.value?.avatar?profile.value.avatar:defaultAvatar);
