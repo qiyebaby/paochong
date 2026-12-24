@@ -833,3 +833,10 @@ UPDATE race_event SET name='2027成都世遗马拉松',race_date='2027-03-21',le
 INSERT INTO race_sync_log(trigger_type,checked_count,reachable_count,status_changes,message) SELECT 'MANUAL',89,0,0,'2026-12-21 全国逐省排查补全马历：新增89场定档赛事（含横琴/福州/海口等12-27大赛，南山半马已于12-20完赛不在窗内），来源田协2027名录及组委会/政府官方源，查不到标待官方确认。' WHERE NOT EXISTS(SELECT 1 FROM (SELECT * FROM race_sync_log) _seed WHERE message LIKE '2026-12-21 全国逐省排查%');
 
 CREATE INDEX idx_impersonation_expires ON ai_impersonation_token(expires_at);
+
+-- V005 AI 用户 GPS 默认开启、只显示纯轨迹（存量刷，见 V005__ai_gps_route_only.sql；新装库无 AI 用户时无操作）。
+UPDATE running_data_sharing s
+JOIN ai_user_config c ON c.user_id = s.user_id
+SET s.share_gps = TRUE, s.gps_display_mode = 'ROUTE_ONLY';
+INSERT IGNORE INTO running_data_sharing(user_id,share_activity,share_detail,share_heart_rate,share_running_dynamics,share_gps,share_history,share_history_days,gps_display_mode)
+SELECT user_id,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,30,'ROUTE_ONLY' FROM ai_user_config;

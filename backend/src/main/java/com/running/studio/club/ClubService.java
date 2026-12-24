@@ -147,12 +147,14 @@ public class ClubService {
                 user, from, term.toUpperCase(Locale.ROOT), like, term.toUpperCase(Locale.ROOT));
     }
 
-    /** 读取共享设置；首次访问按默认值建行（基础共享、GPS 隐藏）。 */
+    /** 读取共享设置；首次访问按默认值建行（真人基础共享、GPS 隐藏；AI 用户 GPS 开启、纯轨迹）。 */
     @Transactional
     public Sharing sharing(Long user) {
         requireUser(user);
         try {
-            jdbc.update("INSERT IGNORE INTO running_data_sharing(user_id,share_activity,share_detail,share_heart_rate,share_running_dynamics,share_gps,share_history,share_history_days) VALUES(?,TRUE,FALSE,FALSE,FALSE,FALSE,TRUE,30)", user);
+            // 仅首次建行时按 AI/真人给初始默认，已有设置行不覆盖（AI 自行修改后尊重其设置）。
+            jdbc.update("INSERT IGNORE INTO running_data_sharing(user_id,share_activity,share_detail,share_heart_rate,share_running_dynamics,share_gps,share_history,share_history_days,gps_display_mode) "
+                    + "SELECT id,TRUE,is_ai,is_ai,is_ai,is_ai,TRUE,30,CASE WHEN is_ai THEN 'ROUTE_ONLY' ELSE 'DEFAULT' END FROM sys_user WHERE id=?", user);
         } catch (DuplicateKeyException ignored) { /* 并发建行 */ }
         return jdbc.queryForObject("SELECT share_activity,share_detail,share_heart_rate,share_running_dynamics,share_gps,share_history,COALESCE(share_history_days,30),COALESCE(homepage_visible,TRUE),COALESCE(gps_display_mode,'DEFAULT') FROM running_data_sharing WHERE user_id=?",
                 (row, index) -> new Sharing(row.getBoolean(1), row.getBoolean(2), row.getBoolean(3), row.getBoolean(4), row.getBoolean(5), row.getBoolean(6), row.getInt(7), row.getBoolean(8), row.getString(9)), user);
