@@ -30,8 +30,8 @@ const weekGoalKm=computed(()=>goals.value?.weekGoalKm??null);
 const weekPercent=computed(()=>weekGoalKm.value?Math.min(100,Math.round(weekKm.value/weekGoalKm.value*100)):0);
 type GoalKey='week'|'month'|'year';
 const goalRows=computed(()=>[
- {key:'week' as GoalKey,label:'周目标',goal:goals.value?.weekGoalKm??null,done:goals.value?.weekDoneKm??weekKm.value,max:500,tone:'var(--blue)'},
- {key:'month' as GoalKey,label:'月目标',goal:goals.value?.monthGoalKm??null,done:goals.value?.monthDoneKm??0,max:2000,tone:'#16a34a'},
+ {key:'week' as GoalKey,label:'周目标',goal:goals.value?.weekGoalKm??null,done:goals.value?.weekDoneKm??weekKm.value,max:500,tone:'#16a34a'},
+ {key:'month' as GoalKey,label:'月目标',goal:goals.value?.monthGoalKm??null,done:goals.value?.monthDoneKm??0,max:2000,tone:'#2563eb'},
  {key:'year' as GoalKey,label:'年目标',goal:goals.value?.yearGoalKm??null,done:goals.value?.yearDoneKm??0,max:20000,tone:'#d97706'}]);
 const editingGoal=ref<GoalKey|null>(null);const goalInput=ref('');const savingGoal=ref(false);
 function goalPercent(row:{goal:number|null;done:number}){return row.goal?Math.round(row.done/row.goal*100):0;}
@@ -126,12 +126,12 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(()=>{sto
         <button type="button" class="goal-btn" :disabled="savingGoal" @click="editingGoal=null">取消</button></span>
        </template>
        <template v-else>
-        <span v-if="row.goal!=null" class="goal-value"><strong>{{row.done.toFixed(1)}}</strong> / {{row.goal}} km<em :class="{done:goalPercent(row)>=100}">{{goalPercent(row)>=100?'✓ 已完成':goalPercent(row)+'%'}}</em></span>
+        <span v-if="row.goal!=null" class="goal-value"><strong>{{row.done.toFixed(1)}}</strong> / {{row.goal}} km<em :style="{color:row.tone}">{{goalPercent(row)>=100?'✓ 已完成':goalPercent(row)+'%'}}</em></span>
         <span v-else class="goal-unset">未设置，点右侧设置{{row.label}}</span>
         <button type="button" class="goal-btn" @click="startEditGoal(row)">{{row.goal!=null?'修改':'设置'}}</button>
        </template>
       </div>
-      <div v-if="row.goal!=null" class="goal-bar"><i :style="{width:Math.min(100,goalPercent(row))+'%',background:goalPercent(row)>=100?'#16a34a':row.tone}"/></div>
+      <div v-if="row.goal!=null" class="goal-bar"><i :style="{width:Math.min(100,goalPercent(row))+'%',background:row.tone}"/></div>
      </div>
     </div>
    </section>
@@ -169,9 +169,9 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(()=>{sto
 .week-goal-head span{font-size:12px;color:var(--muted)}
 .week-goal-head strong{font-size:20px;font-variant-numeric:tabular-nums}
 .week-goal-head small{font-size:12px;font-weight:400;color:var(--muted)}
-.week-goal-head em{margin-left:auto;font-size:12px;font-style:normal;font-weight:600;color:var(--blue)}
+.week-goal-head em{margin-left:auto;font-size:12px;font-style:normal;font-weight:600;color:#16a34a}
 .week-goal-bar{height:6px;margin-top:8px;border-radius:999px;background:var(--blue-soft);overflow:hidden}
-.week-goal-bar i{display:block;height:100%;border-radius:inherit;background:var(--blue);transition:width .4s ease}
+.week-goal-bar i{display:block;height:100%;border-radius:inherit;background:#16a34a;transition:width .4s ease}
 @media(max-width:760px){.week-goal{width:100%}}
 .trend-switch{display:flex;gap:6px;align-items:center}
 .trend-switch button{border:1px solid var(--border);background:var(--surface);color:var(--muted);border-radius:7px;padding:4px 12px;cursor:pointer;font-size:12px}
@@ -197,8 +197,7 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(()=>{sto
 .goal-label{width:52px;flex-shrink:0;font-size:13px;font-weight:600}
 .goal-value{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
 .goal-value strong{font-size:16px;color:var(--text)}
-.goal-value em{margin-left:8px;font-style:normal;font-weight:600;color:var(--blue)}
-.goal-value em.done{color:#16a34a}
+.goal-value em{margin-left:8px;font-style:normal;font-weight:600}
 .goal-unset{font-size:12px;color:var(--muted)}
 .goal-head .goal-btn{margin-left:auto}
 .goal-edit{display:flex;align-items:center;gap:6px;margin-left:auto}
