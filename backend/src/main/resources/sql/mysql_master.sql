@@ -840,3 +840,8 @@ JOIN ai_user_config c ON c.user_id = s.user_id
 SET s.share_gps = TRUE, s.gps_display_mode = 'ROUTE_ONLY';
 INSERT IGNORE INTO running_data_sharing(user_id,share_activity,share_detail,share_heart_rate,share_running_dynamics,share_gps,share_history,share_history_days,gps_display_mode)
 SELECT user_id,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,30,'ROUTE_ONLY' FROM ai_user_config;
+
+-- V006 工作台跑步目标（见 V006__running_goals.sql）：周/月/年目标 km，NULL=未设置，周默认 30。
+ALTER TABLE user_profile ADD COLUMN week_goal_km DECIMAL(8,2) DEFAULT 30;
+ALTER TABLE user_profile ADD COLUMN month_goal_km DECIMAL(8,2);
+ALTER TABLE user_profile ADD COLUMN year_goal_km DECIMAL(8,2);
