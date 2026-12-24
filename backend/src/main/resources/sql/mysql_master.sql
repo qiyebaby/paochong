@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS user_device_config (
   CONSTRAINT ck_device_provider CHECK (provider_code IN ('COROS','GARMIN','HUAWEI','XIAOMI','FIT_FILE','LOCAL_IMPORT'))
 );
 CREATE INDEX idx_device_owner ON user_device_config(user_id,deleted,provider_code,updated_at);
+CREATE INDEX idx_device_provider_poll ON user_device_config(provider_code,deleted,enabled,user_id);
 CREATE TABLE IF NOT EXISTS device_authorization (
   id BIGINT PRIMARY KEY,
   device_config_id BIGINT NOT NULL,
@@ -90,6 +91,7 @@ CREATE TABLE IF NOT EXISTS provider_sync_log (
   CONSTRAINT ck_sync_status CHECK(status IN ('NOT_STARTED','PENDING','RUNNING','SUCCEEDED','FAILED','BLOCKED','CANCELLED'))
 );
 CREATE INDEX idx_sync_owner ON provider_sync_log(user_id,device_config_id,started_at);
+CREATE INDEX idx_sync_log_op ON provider_sync_log(user_id,device_config_id,operation_kind,started_at,ended_at);
 CREATE TABLE IF NOT EXISTS running_activity (
   id BIGINT PRIMARY KEY,
   user_id BIGINT NOT NULL,
@@ -139,10 +141,12 @@ CREATE TABLE IF NOT EXISTS coros_data_snapshot (
   CONSTRAINT fk_coros_snapshot_owner FOREIGN KEY(device_config_id,user_id) REFERENCES user_device_config(id,user_id)
 );
 CREATE INDEX idx_coros_snapshot_owner ON coros_data_snapshot(user_id,device_config_id,captured_at);
+CREATE INDEX idx_snapshot_tool ON coros_data_snapshot(user_id,device_config_id,tool_name,captured_at);
 ALTER TABLE running_activity ADD COLUMN device_config_id BIGINT;
 ALTER TABLE running_activity ADD COLUMN external_sport_type INTEGER;
 ALTER TABLE running_activity ADD CONSTRAINT uq_activity_owner UNIQUE(id,user_id);
 CREATE INDEX idx_activity_device ON running_activity(user_id,device_config_id,deleted,start_time);
+CREATE INDEX idx_activity_ranking ON running_activity(deleted,sport_type,start_time,user_id,distance_m,duration_s);
 CREATE TABLE IF NOT EXISTS coros_sync_state (
   device_config_id BIGINT PRIMARY KEY,user_id BIGINT NOT NULL,auto_enabled BOOLEAN NOT NULL DEFAULT TRUE,
   interval_minutes INTEGER NOT NULL DEFAULT 15,history_days INTEGER NOT NULL DEFAULT 90,
@@ -266,6 +270,7 @@ CREATE TABLE IF NOT EXISTS running_club_member (
   CONSTRAINT ck_club_member_status CHECK (status IN ('ACTIVE','LEFT','REMOVED'))
 );
 CREATE INDEX idx_club_member_user ON running_club_member(user_id,status);
+CREATE INDEX idx_club_member_user_club ON running_club_member(user_id,status,club_id);
 CREATE INDEX idx_club_member_club ON running_club_member(club_id,status,user_id);
 CREATE TABLE IF NOT EXISTS running_club_application (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -283,6 +288,7 @@ CREATE TABLE IF NOT EXISTS running_club_application (
 );
 CREATE INDEX idx_club_application_club ON running_club_application(club_id,status,created_at);
 CREATE INDEX idx_club_application_user ON running_club_application(user_id,status);
+CREATE INDEX idx_club_application_reviewed ON running_club_application(user_id,status,reviewed_at);
 CREATE TABLE IF NOT EXISTS running_club_invitation (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,
   club_id BIGINT NOT NULL,
@@ -299,6 +305,7 @@ CREATE TABLE IF NOT EXISTS running_club_invitation (
 );
 CREATE INDEX idx_club_invitation_invitee ON running_club_invitation(invitee_user_id,status,created_at);
 CREATE INDEX idx_club_invitation_club ON running_club_invitation(club_id,status);
+CREATE INDEX idx_invitation_expire ON running_club_invitation(status,expires_at);
 CREATE TABLE IF NOT EXISTS running_data_sharing (
   user_id BIGINT PRIMARY KEY,
   share_activity BOOLEAN NOT NULL DEFAULT TRUE,
@@ -336,6 +343,7 @@ CREATE TABLE IF NOT EXISTS running_club_operation_log (
   CONSTRAINT fk_club_log_target FOREIGN KEY (target_user_id) REFERENCES sys_user(id)
 );
 CREATE INDEX idx_club_log_club ON running_club_operation_log(club_id,created_at);
+CREATE INDEX idx_club_log_target ON running_club_operation_log(target_user_id,operation_type,created_at);
 
 -- 跑团中心 Batch 005：单次运动对跑团隐藏标记（仅所有者可设置，他人动态/详情均不可见）。
 CREATE TABLE IF NOT EXISTS running_activity_visibility (
@@ -388,6 +396,7 @@ CREATE TABLE IF NOT EXISTS ai_user_log (
 );
 CREATE INDEX idx_ai_log_user ON ai_user_log(user_id,created_at);
 CREATE INDEX idx_ai_log_created ON ai_user_log(created_at);
+CREATE INDEX idx_ai_config_running ON ai_user_config(running,last_active_at);
 
 CREATE TABLE IF NOT EXISTS ai_impersonation_token (
   token_hash VARCHAR(64) PRIMARY KEY,
@@ -435,6 +444,7 @@ CREATE TABLE IF NOT EXISTS auth_remember_token (
   CONSTRAINT fk_remember_user FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE CASCADE
 );
 CREATE INDEX idx_remember_user ON auth_remember_token(user_id);
+CREATE INDEX idx_remember_expires ON auth_remember_token(expires_at);
 
 -- 马拉松赛事日历（马历）一期：赛事库只认官方源，查不到标待官方确认。
 CREATE TABLE IF NOT EXISTS race_event (
@@ -485,6 +495,7 @@ CREATE TABLE IF NOT EXISTS race_announcement (
   CONSTRAINT fk_race_announcement_race FOREIGN KEY (race_id) REFERENCES race_event(id) ON DELETE CASCADE
 );
 CREATE INDEX idx_race_announcement_race ON race_announcement(race_id);
+CREATE INDEX idx_race_announcement_cat ON race_announcement(race_id,category,published_at);
 CREATE TABLE IF NOT EXISTS user_race_favorite (
   user_id BIGINT NOT NULL,
   race_id BIGINT NOT NULL,
@@ -811,3 +822,5 @@ UPDATE race_event SET status_note='田协名录2027年11月待定（C类），�
 DELETE FROM race_event WHERE name='2027成都世遗马拉松（原成都双遗马拉松）' AND EXISTS(SELECT 1 FROM (SELECT * FROM race_event) _seed WHERE name='2027成都世遗马拉松');
 UPDATE race_event SET name='2027成都世遗马拉松',race_date='2027-03-21',level_caa='A',status_note='田协名录定档2027-03-21 A类，起跑/报名待组委会官宣。',source_verified_at=TIMESTAMP '2026-12-21 16:30:00' WHERE name='2027成都世遗马拉松（原成都双遗马拉松）';
 INSERT INTO race_sync_log(trigger_type,checked_count,reachable_count,status_changes,message) SELECT 'MANUAL',89,0,0,'2026-12-21 全国逐省排查补全马历：新增89场定档赛事（含横琴/福州/海口等12-27大赛，南山半马已于12-20完赛不在窗内），来源田协2027名录及组委会/政府官方源，查不到标待官方确认。' WHERE NOT EXISTS(SELECT 1 FROM (SELECT * FROM race_sync_log) _seed WHERE message LIKE '2026-12-21 全国逐省排查%');
+
+CREATE INDEX idx_impersonation_expires ON ai_impersonation_token(expires_at);

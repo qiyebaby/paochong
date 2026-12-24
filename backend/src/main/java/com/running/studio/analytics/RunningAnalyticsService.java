@@ -36,7 +36,8 @@ public class RunningAnalyticsService {
         if(start!=null)query.ge("start_time",utc(start.atStartOfDay(zone).toInstant()));
         if("MANUAL".equals(provider))query.in("provider_code",List.of("MANUAL","FIT_FILE"));
         else if(provider!=null)query.eq("provider_code",provider);
-        var rows=records.selectList(query.orderByAsc("start_time","id").last("LIMIT 100001"));
+        // 聚合只取需要的 6 列（旧写法拉全 30 字段实体）；recent 8 条另查全字段供 view。
+        var rows=records.selectList(query.select("start_time","provider_code","distance_m","duration_s","moving_duration_s","average_heart_rate").orderByAsc("start_time","id").last("LIMIT 100001"));
         if(rows.size()>100000)throw new ApiException(400,"记录范围过大，请缩小筛选范围");
         LocalDate first=start!=null?start:rows.isEmpty()?today.minusDays(6):localDate(rows.get(0),zone);
         boolean monthly=range.equals("YEAR")||java.time.temporal.ChronoUnit.DAYS.between(first,today)>90;
@@ -46,10 +47,16 @@ public class RunningAnalyticsService {
         else{for(LocalDate day=first;!day.isAfter(today);day=day.plusDays(1))groups.put(day.toString(),new ArrayList<>());}
         Map<String,List<RunningActivity>> bySource=new LinkedHashMap<>();
         for(var row:rows){String key=monthly?YearMonth.from(localDate(row,zone)).toString():localDate(row,zone).toString();groups.get(key).add(row);bySource.computeIfAbsent("FIT_FILE".equals(row.getProviderCode())?"MANUAL":row.getProviderCode(),ignored->new ArrayList<>()).add(row);}
-        List<ActivityDtos.View> recent=new ArrayList<>();for(int index=rows.size()-1;index>=Math.max(0,rows.size()-8);index--)recent.add(activities.view(rows.get(index)));
+        var recentQuery=new QueryWrapper<RunningActivity>().eq("user_id",user).eq("deleted",false).in("sport_type",List.of("OUTDOOR_RUN","INDOOR_RUN","TRAIL_RUN"))
+            .lt("start_time",utc(today.plusDays(1).atStartOfDay(zone).toInstant()));
+        if(start!=null)recentQuery.ge("start_time",utc(start.atStartOfDay(zone).toInstant()));
+        if("MANUAL".equals(provider))recentQuery.in("provider_code",List.of("MANUAL","FIT_FILE"));
+        else if(provider!=null)recentQuery.eq("provider_code",provider);
+        List<ActivityDtos.View> recent=records.selectList(recentQuery.orderByDesc("start_time","id").last("LIMIT 8"))
+            .stream().map(activities::view).toList();
         return new Overview(range,zone.getId(),first.toString(),today.toString(),monthly?"MONTH":"DAY",metrics(rows),
             groups.entrySet().stream().map(entry->new Point(entry.getKey(),metrics(entry.getValue()))).toList(),
-            bySource.entrySet().stream().sorted(Comparator.comparingInt(entry->{int i=SOURCE_ORDER.indexOf(entry.getKey());return i<0?SOURCE_ORDER.size():i;})).map(entry->new Source(entry.getKey(),metrics(entry.getValue()))).toList(),List.copyOf(recent));
+            bySource.entrySet().stream().sorted(Comparator.comparingInt(entry->{int i=SOURCE_ORDER.indexOf(entry.getKey());return i<0?SOURCE_ORDER.size():i;})).map(entry->new Source(entry.getKey(),metrics(entry.getValue()))).toList(),recent);
     }
     private LocalDateTime utc(Instant instant){return LocalDateTime.ofInstant(instant,ZoneOffset.UTC);}
     private LocalDate localDate(RunningActivity row,ZoneId zone){return row.getStartTime().toInstant(ZoneOffset.UTC).atZone(zone).toLocalDate();}

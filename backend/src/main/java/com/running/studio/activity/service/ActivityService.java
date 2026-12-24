@@ -65,7 +65,10 @@ public class ActivityService {
         Long totalDuration=count==0?Long.valueOf(0):duration==null?null:Long.valueOf(((Number)duration).longValue());
         var summary=new Summary(count,count==0?BigDecimal.ZERO:distance==null?null:new BigDecimal(distance.toString()),totalDuration,((Number)value(aggregate,"distance_samples")).longValue(),((Number)value(aggregate,"duration_samples")).longValue());
         String expression=SORTS.get(input.sort());
-        String order="ORDER BY CASE WHEN ("+expression+") IS NULL THEN 1 ELSE 0 END,("+expression+") "+input.direction()+",id DESC";
+        // start_time 非空列不包 CASE，保留索引有序扫描；可空指标仍 NULL 排最后。
+        String order="DATE".equals(input.sort())
+            ? "ORDER BY start_time "+input.direction()+",id DESC"
+            : "ORDER BY CASE WHEN ("+expression+") IS NULL THEN 1 ELSE 0 END,("+expression+") "+input.direction()+",id DESC";
         var records=mapper.selectList(filter(user,input).last(order+" LIMIT "+input.pageSize()+" OFFSET "+((long)(input.page()-1)*input.pageSize())));
         return new Page(records.stream().map(this::view).toList(),count,input.page(),input.pageSize(),summary);
     }

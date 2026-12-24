@@ -172,7 +172,7 @@ public class ClubMemberService {
                   GROUP BY a.user_id
                 ) stats ON stats.user_id=m.user_id
                 WHERE m.club_id=? AND m.status='ACTIVE'
-                  AND (?='' OR u.nickname LIKE ? ESCAPE '\\\\' OR UPPER(COALESCE(p.runner_code,''))=UPPER(?))
+                  AND (?='' OR u.nickname LIKE ? ESCAPE '\\\\' OR p.runner_code=?)
                 ORDER BY CASE m.role WHEN 'OWNER' THEN 0 WHEN 'ADMIN' THEN 1 ELSE 2 END,total_d DESC,m.joined_at
                 """, (r, i) -> new Member(String.valueOf(r.getLong("user_id")), r.getString("nickname"), r.getString("avatar"),
                         r.getString("runner_code"), r.getString("role"), r.getBigDecimal("last30"),
@@ -233,7 +233,7 @@ public class ClubMemberService {
         String code = input.runnerCode().trim().toUpperCase(Locale.ROOT);
         var rows = jdbc.queryForList("""
                 SELECT u.id,u.nickname FROM sys_user u JOIN user_profile p ON p.user_id=u.id
-                WHERE UPPER(p.runner_code)=? AND u.role='USER' AND u.enabled=TRUE
+                WHERE p.runner_code=? AND u.role='USER' AND u.enabled=TRUE
                 """, code);
         if (rows.isEmpty()) throw new ApiException(404, "未找到该跑友编码对应的用户");
         long invitee = ((Number) rows.get(0).get("id")).longValue();

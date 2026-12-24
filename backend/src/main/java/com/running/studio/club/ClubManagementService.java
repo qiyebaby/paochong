@@ -252,7 +252,14 @@ public class ClubManagementService {
      * 参数顺序固定：user(application), user(invite), user(role), week, month, last30, month, last30。
      * 未读数在 mine/detail 独立回填。
      */
-    private String cardSelect() {
+    private String cardSelect() { return cardSelect(""); }
+
+    /**
+     * statsClubFilter 限定聚合范围（如详情只算该团、我的跑团只算我的团），
+     * 否则派生表先聚合全平台所有跑团再被外层筛选。过滤参数紧跟 stats 五个时间参数之后。
+     * 广场按统计指标排序时需要全部候选团的统计，保持不限定。
+     */
+    private String cardSelect(String statsClubFilter) {
         return """
                 SELECT c.id,c.club_code,c.club_name,c.club_logo,c.description,c.region,c.club_type,c.join_type,c.announcement,COALESCE(c.pinned,FALSE) AS pinned,COALESCE(c.heat_value,0) AS heat_value,c.pinned_at,
                   owner.nickname AS owner_nickname,owner_profile.avatar AS owner_avatar,c.created_at,
@@ -289,13 +296,17 @@ public class ClubManagementService {
                     AND COALESCE(sharing.share_activity,TRUE)=TRUE
                     AND NOT EXISTS(SELECT 1 FROM running_activity_visibility vis WHERE vis.activity_id=a.id AND vis.hidden=TRUE)
                     AND (COALESCE(sharing.share_history_days,30)=0 OR a.start_time>=DATE_ADD(CURRENT_TIMESTAMP,INTERVAL -COALESCE(sharing.share_history_days,30) DAY))
-                  WHERE member.status='ACTIVE'
+                  WHERE member.status='ACTIVE' %s
                   GROUP BY member.club_id
                 ) stats ON stats.club_id=c.id
-                """;
+                """.formatted(statsClubFilter);
     }
 
     private ClubCard mapCard(ResultSet row) throws SQLException {
+        return mapCard(row, decimalSetting("club.weekly-goal-per-member-km", "5"));
+    }
+
+    private ClubCard mapCard(ResultSet row, BigDecimal weeklyGoalKm) throws SQLException {
         long members = row.getLong("member_count");
         BigDecimal month = row.getBigDecimal("month_distance");
         BigDecimal average = members == 0 ? BigDecimal.ZERO
@@ -309,7 +320,7 @@ public class ClubManagementService {
                 row.getBigDecimal("last30_distance"),
                 row.getBigDecimal("total_distance"), average, row.getLong("month_active"), row.getLong("last30_active"),
                 row.getLong("unread_count"),
-                decimalSetting("club.weekly-goal-per-member-km", "5").multiply(BigDecimal.valueOf(1000L * Math.max(1, members))),
+                weeklyGoalKm.multiply(BigDecimal.valueOf(1000L * Math.max(1, members))),
                 row.getString("my_role"), row.getString("join_status"),
                 joined == null ? null : joined.toInstant(), created == null ? null : created.toInstant(),
                 row.getBoolean("pinned"), row.getInt("heat_value"));
@@ -351,7 +362,7 @@ public class ClubManagementService {
             if (term.length() > 100 || term.chars().anyMatch(Character::isISOControl))
                 throw new ApiException(400, "搜索关键词不合法");
             String like = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
-            where.append(" AND (c.club_name LIKE ? ESCAPE '\\\\' OR c.description LIKE ? ESCAPE '\\\\' OR c.region LIKE ? ESCAPE '\\\\' OR UPPER(c.club_code)=?) ");
+            where.append(" AND (c.club_name LIKE ? ESCAPE '\\\\' OR c.description LIKE ? ESCAPE '\\\\' OR c.region LIKE ? ESCAPE '\\\\' OR c.club_code=?) ");
             filterArgs.add(like); filterArgs.add(like); filterArgs.add(like); filterArgs.add(term.toUpperCase(Locale.ROOT));
         }
         String regionTerm = region == null ? "" : region.trim();
@@ -390,9 +401,10 @@ public class ClubManagementService {
         pageArgs.addAll(filterArgs);
         pageArgs.add(safeSize);
         pageArgs.add((long) (safePage - 1) * safeSize);
+        BigDecimal weeklyGoalKm = decimalSetting("club.weekly-goal-per-member-km", "5");
         List<ClubCard> records = jdbc.query(cardSelect() + where + sizeCondition
                         + " ORDER BY " + order + " LIMIT ? OFFSET ?",
-                (row, index) -> mapCard(row), pageArgs.toArray());
+                (row, index) -> mapCard(row, weeklyGoalKm), pageArgs.toArray());
         return new ClubPage(records, total, safePage, safeSize);
     }
 
@@ -426,9 +438,14 @@ public class ClubManagementService {
     /** 我的跑团：我创建的与我加入的（不含自己创建的）分开返回。 */
     public MyClubs mine(Long user) {
         requireUser(user);
-        String sql = cardSelect() + " WHERE c.status='ACTIVE' AND c.deleted=FALSE AND mine.user_id IS NOT NULL "
+        String sql = cardSelect(" AND member.club_id IN (SELECT club_id FROM running_club_member"
+                        + " WHERE user_id=? AND status='ACTIVE')")
+                + " WHERE c.status='ACTIVE' AND c.deleted=FALSE AND mine.user_id IS NOT NULL "
                 + " ORDER BY mine.joined_at DESC,c.id DESC";
-        List<ClubCard> all = withUnread(user, jdbc.query(sql, (row, index) -> mapCard(row), cardArgs(user).toArray()));
+        List<Object> args = cardArgs(user);
+        args.add(user);
+        BigDecimal weeklyGoalKm = decimalSetting("club.weekly-goal-per-member-km", "5");
+        List<ClubCard> all = withUnread(user, jdbc.query(sql, (row, index) -> mapCard(row, weeklyGoalKm), args.toArray()));
         return new MyClubs(
                 all.stream().filter(club -> "OWNER".equals(club.myRole())).toList(),
                 all.stream().filter(club -> !"OWNER".equals(club.myRole())).toList());
@@ -437,8 +454,10 @@ public class ClubManagementService {
     /** 跑团详情基础信息与统计；广场可见的跑团均可查看，成员数据在后续批次按共享权限开放。 */
     public ClubCard detail(Long user, long clubId) {
         requireUser(user);
-        String sql = cardSelect() + " WHERE c.id=? AND c.status='ACTIVE' AND c.deleted=FALSE ";
+        String sql = cardSelect(" AND member.club_id=?")
+                + " WHERE c.id=? AND c.status='ACTIVE' AND c.deleted=FALSE ";
         List<Object> args = cardArgs(user);
+        args.add(clubId);
         args.add(clubId);
         var rows = jdbc.query(sql, (row, index) -> mapCard(row), args.toArray());
         if (rows.isEmpty()) throw new ApiException(404, "跑团不存在");
