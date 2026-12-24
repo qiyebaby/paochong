@@ -116,6 +116,11 @@ public class ClubStatsService {
     }
 
     private List<Act> visibleActivities(Long viewer, Member member, Instant from, Instant to, int limit) {
+        return visibleActivities(viewer, member, from, to, limit, true);
+    }
+
+    private List<Act> visibleActivities(Long viewer, Member member, Instant from, Instant to, int limit,
+                                        boolean needSummary) {
         if (member.userId() != viewer && !member.shareActivity()) return List.of();
         StringBuilder sql = new StringBuilder("""
                 SELECT a.id,a.user_id,a.activity_name,a.start_time,a.distance_m,a.duration_s,
@@ -137,7 +142,8 @@ public class ClubStatsService {
                     long actId = r.getLong("id");
                     Integer hr = com.running.studio.common.DbValues.integer(r.getObject("average_heart_rate"));
                     Integer cad = com.running.studio.common.DbValues.integer(r.getObject("average_cadence"));
-                    Map<String, Double> summary = sampleSummary(member.userId(), actId);
+                    // 选项列表等不需要心率/步频/功率时不读采样文件（逐行读+解析 JSON 很贵）。
+                    Map<String, Double> summary = needSummary ? sampleSummary(member.userId(), actId) : Map.of();
                     if (hr == null && summary.get("averageHeartRate") != null) hr = (int) Math.round(summary.get("averageHeartRate"));
                     if (cad == null && summary.get("averageCadence") != null) cad = (int) Math.round(summary.get("averageCadence"));
                     if (cad != null && cad > 0 && cad < 120) cad = cad * 2; // 单脚步频统一为 spm
@@ -149,6 +155,40 @@ public class ClubStatsService {
                 },
                 args.toArray());
         return all;
+    }
+
+    private Act visibleActivitiesById(Long viewer, Member member, long activityId) {
+        if (member.userId() != viewer && !member.shareActivity()) return null;
+        StringBuilder sql = new StringBuilder("""
+                SELECT a.id,a.user_id,a.activity_name,a.start_time,a.distance_m,a.duration_s,
+                  a.average_heart_rate,a.average_cadence,a.vo2max,COALESCE(v.hidden,FALSE) AS hidden
+                FROM running_activity a
+                LEFT JOIN running_activity_visibility v ON v.activity_id=a.id
+                WHERE a.id=? AND a.user_id=? AND a.deleted=FALSE AND a.sport_type IN %s
+                """.formatted(RUN_TYPES));
+        List<Object> args = new ArrayList<>(List.of(activityId, member.userId()));
+        if (member.userId() != viewer) {
+            sql.append(" AND COALESCE(v.hidden,FALSE)=FALSE");
+            if (member.shareHistoryDays() > 0) {
+                sql.append(" AND a.start_time>=?");
+                args.add(Timestamp.from(Instant.now().minus(Duration.ofDays(member.shareHistoryDays()))));
+            }
+        }
+        List<Act> rows = jdbc.query(sql.toString(), (r, i) -> {
+            Integer hr = com.running.studio.common.DbValues.integer(r.getObject("average_heart_rate"));
+            Integer cad = com.running.studio.common.DbValues.integer(r.getObject("average_cadence"));
+            Map<String, Double> summary = sampleSummary(member.userId(), activityId);
+            if (hr == null && summary.get("averageHeartRate") != null) hr = (int) Math.round(summary.get("averageHeartRate"));
+            if (cad == null && summary.get("averageCadence") != null) cad = (int) Math.round(summary.get("averageCadence"));
+            if (cad != null && cad > 0 && cad < 120) cad = cad * 2;
+            BigDecimal power = summary.get("averagePowerW") == null ? null
+                    : BigDecimal.valueOf(summary.get("averagePowerW"));
+            return new Act(activityId, r.getLong("user_id"), r.getString("activity_name"),
+                    r.getTimestamp("start_time").toInstant(), r.getBigDecimal("distance_m"),
+                    com.running.studio.common.DbValues.integer(r.getObject("duration_s")), hr, cad,
+                    r.getBigDecimal("vo2max"), r.getBoolean("hidden"), power);
+        }, args.toArray());
+        return rows.isEmpty() ? null : rows.get(0);
     }
 
     private Instant[] periodRange(String period) {
@@ -189,16 +229,50 @@ public class ClubStatsService {
         if (!List.of("DISTANCE", "COUNT", "PACE", "LONGEST", "DURATION").contains(safeMetric))
             throw new ApiException(400, "排行榜排序指标不正确");
         Instant[] range = periodRange(safePeriod);
+        // 一条聚合 SQL 算全部成员（旧写法每成员一查询，且每条活动读采样文件，
+        // 而排行榜根本不展示心率/步频/功率）。共享口径与 visibleActivities 一致：
+        // 本人全部记录；他人需 share_activity、未隐藏、历史共享范围内。
+        Map<Long, Object[]> agg = new HashMap<>();
+        StringBuilder aggSql = new StringBuilder("""
+                SELECT a.user_id,COUNT(*) AS cnt,COALESCE(SUM(a.distance_m),0) AS total,
+                  COALESCE(SUM(a.duration_s),0) AS duration,MAX(a.distance_m) AS longest,
+                  COALESCE(SUM(CASE WHEN a.distance_m>0 AND a.duration_s>0 THEN a.distance_m END),0) AS pace_distance,
+                  COALESCE(SUM(CASE WHEN a.distance_m>0 AND a.duration_s>0 THEN a.duration_s END),0) AS pace_duration
+                FROM running_club_member m
+                JOIN running_activity a ON a.user_id=m.user_id AND a.deleted=FALSE
+                  AND a.sport_type IN %s
+                LEFT JOIN running_data_sharing s ON s.user_id=m.user_id
+                LEFT JOIN running_activity_visibility v ON v.activity_id=a.id
+                WHERE m.club_id=? AND m.status='ACTIVE'
+                  AND (m.user_id=? OR (COALESCE(s.share_activity,TRUE)=TRUE
+                        AND COALESCE(v.hidden,FALSE)=FALSE
+                        AND (COALESCE(s.share_history_days,30)=0
+                             OR a.start_time>=DATE_ADD(?,INTERVAL -COALESCE(s.share_history_days,30) DAY))))
+                """.formatted(RUN_TYPES));
+        List<Object> aggArgs = new ArrayList<>(List.of(clubId, user, Timestamp.from(Instant.now())));
+        if (range[0] != null) { aggSql.append(" AND a.start_time>=?"); aggArgs.add(Timestamp.from(range[0])); }
+        if (range[1] != null) { aggSql.append(" AND a.start_time<?"); aggArgs.add(Timestamp.from(range[1])); }
+        aggSql.append(" GROUP BY a.user_id");
+        jdbc.query(aggSql.toString(), (r, i) -> {
+            agg.put(r.getLong("user_id"), new Object[]{r.getLong("cnt"), r.getBigDecimal("total"),
+                    r.getLong("duration"), r.getBigDecimal("longest"),
+                    r.getBigDecimal("pace_distance"), r.getLong("pace_duration")});
+            return null;
+        }, aggArgs.toArray());
         List<RankRow> rows = new ArrayList<>();
         for (Member member : members(clubId)) {
-            List<Act> acts = visibleActivities(user, member, range[0], range[1]);
-            Long duration = acts.stream().map(Act::durationS).filter(Objects::nonNull)
-                    .mapToLong(Integer::longValue).sum();
-            BigDecimal longest = acts.stream().map(Act::distanceM).filter(Objects::nonNull)
-                    .max(BigDecimal::compareTo).orElse(null);
+            Object[] a = agg.get(member.userId());
+            long count = a == null ? 0 : (Long) a[0];
+            BigDecimal paceDistance = a == null ? BigDecimal.ZERO : (BigDecimal) a[4];
+            long paceDuration = a == null ? 0 : (Long) a[5];
+            BigDecimal pace = paceDistance.signum() == 0 || paceDuration == 0 ? null
+                    : BigDecimal.valueOf(paceDuration).multiply(BigDecimal.valueOf(1000))
+                            .divide(paceDistance, 1, RoundingMode.HALF_UP);
             rows.add(new RankRow(0, String.valueOf(member.userId()), member.nickname(), member.avatar(),
-                    member.runnerCode(), member.role(), member.userId() == user, acts.size(),
-                    sumDistance(acts), acts.isEmpty() ? null : duration, pace(acts), longest));
+                    member.runnerCode(), member.role(), member.userId() == user, count,
+                    a == null ? BigDecimal.ZERO : (BigDecimal) a[1],
+                    count == 0 ? null : (Long) a[2], pace,
+                    a == null ? null : (BigDecimal) a[3]));
         }
         Comparator<RankRow> comparator = switch (safeMetric) {
             case "COUNT" -> Comparator.comparingLong(RankRow::runCount).reversed()
@@ -315,7 +389,7 @@ public class ClubStatsService {
             Member member = byId.get(id);
             if (member == null) throw new ApiException(400, "所选用户不是该跑团成员");
             boolean self = member.userId() == user;
-            List<ActivityOption> options = visibleActivities(user, member, null, null, 30).stream()
+            List<ActivityOption> options = visibleActivities(user, member, null, null, 30, false).stream()
                     .map(a -> new ActivityOption(String.valueOf(a.id()),
                             a.name() == null || a.name().isBlank() ? "跑步记录" : a.name(),
                             a.start(), a.distanceM()))
@@ -324,9 +398,10 @@ public class ClubStatsService {
             Act single = null;
             if ("SINGLE".equals(type)) {
                 Long wanted = chosen.get(id);
-                single = visibleActivities(user, member, null, null).stream()
-                        .filter(a -> wanted == null || a.id() == wanted)
-                        .findFirst().orElse(null);
+                // 单次只取目标一条（旧写法拉全部历史逐行读采样文件再内存挑）。
+                single = wanted == null
+                        ? visibleActivities(user, member, null, null, 1).stream().findFirst().orElse(null)
+                        : visibleActivitiesById(user, member, wanted);
                 if (wanted != null && single == null)
                     throw new ApiException(403, "所选运动记录不在共享范围内");
                 acts = single == null ? List.of() : List.of(single);

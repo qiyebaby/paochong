@@ -19,7 +19,7 @@ spring:
   datasource:
     # MySQL 8（utf8mb4）。本地先建库：CREATE DATABASE paochong CHARACTER SET utf8mb4;
     # 账号密码走环境变量 STUDIO_DB_USER / STUDIO_DB_PASSWORD，不要把真实密码写进仓库。
-    url: ${STUDIO_DB_URL:jdbc:mysql://127.0.0.1:3306/paochong?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true&maxAllowedPacket=67108864}
+    url: ${STUDIO_DB_URL:jdbc:mysql://127.0.0.1:3306/paochong?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true&maxAllowedPacket=67108864&connectTimeout=5000&socketTimeout=120000&tcpKeepAlive=true&cachePrepStmts=true&prepStmtCacheSize=250&prepStmtCacheSqlLimit=2048}
     driver-class-name: com.mysql.cj.jdbc.Driver
     username: ${STUDIO_DB_USER:paochong}
     password: ${STUDIO_DB_PASSWORD}

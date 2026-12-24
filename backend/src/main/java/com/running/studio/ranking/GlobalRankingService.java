@@ -54,8 +54,7 @@ public class GlobalRankingService {
                                        BigDecimal calories, BigDecimal vo2max, boolean gpsShared,
                                        List<List<Point>> routeSegments) {}
 
-    private record User(long id, String nickname, String avatar, String runnerCode) {}
-    private record Act(long userId, BigDecimal distanceM, Integer durationS) {}
+    private record User(long id, String nickname, String runnerCode) {}
     private record Stat(User user, long count, BigDecimal total, BigDecimal pace,
                         BigDecimal longest, Long best) {}
 
@@ -68,74 +67,80 @@ public class GlobalRankingService {
     public GlobalRankingService(JdbcTemplate jdbc, ObjectMapper json) { this.jdbc = jdbc; this.json = json; }
 
     private List<User> publicUsers() {
+        // 头像 LONGTEXT 不随全量用户拉取，只在榜单定稿后按前 20 名批量取（见 avatars）。
         return jdbc.query("""
-                SELECT u.id,u.nickname,p.avatar,p.runner_code
+                SELECT u.id,u.nickname,p.runner_code
                 FROM sys_user u
                 LEFT JOIN user_profile p ON p.user_id=u.id
                 LEFT JOIN running_data_sharing s ON s.user_id=u.id
                 WHERE u.role='USER' AND u.enabled=TRUE AND COALESCE(s.share_activity,TRUE)=TRUE
                 """, (r, i) -> new User(r.getLong("id"), r.getString("nickname"),
-                r.getString("avatar"), r.getString("runner_code")));
+                r.getString("runner_code")));
     }
 
-    private Map<Long, List<Act>> activities(Instant from, Instant to) {
+    private Map<Long, String> avatars(List<Long> ids) {
+        if (ids.isEmpty()) return Map.of();
+        String marks = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
+        Map<Long, String> result = new HashMap<>();
+        jdbc.query("SELECT user_id,avatar FROM user_profile WHERE user_id IN (" + marks + ")",
+                (r, i) -> { result.put(r.getLong("user_id"), r.getString("avatar")); return null; },
+                ids.toArray());
+        return result;
+    }
+
+    /**
+     * 榜单统计在 SQL 内按 user_id 聚合，只回每人一行；旧写法把周期内全平台活动
+     * （TOTAL/成绩榜为全历史）逐行拉进内存再算，当前期+上一期各一遍。
+     * best 与旧内存口径一致：距离达标记录按配速折算，FLOOR(x+0.5) 等价 Math.round（正数）。
+     */
+    private Map<Long, Stat> aggregate(String board, Instant from, Instant to, Map<Long, User> users) {
+        Double target = BEST_TARGETS.get(board);
         StringBuilder sql = new StringBuilder("""
-                SELECT a.user_id,a.distance_m,a.duration_s
+                SELECT a.user_id,COUNT(*) AS cnt,
+                  COALESCE(SUM(a.distance_m),0) AS total,MAX(a.distance_m) AS longest,
+                  COALESCE(SUM(CASE WHEN a.distance_m>0 AND a.duration_s>0 THEN a.distance_m END),0) AS pace_distance,
+                  COALESCE(SUM(CASE WHEN a.distance_m>0 AND a.duration_s>0 THEN a.duration_s END),0) AS pace_duration,
+                  MIN(CASE WHEN ? IS NOT NULL AND a.distance_m>=? AND a.duration_s>0
+                           THEN FLOOR(a.duration_s*?/a.distance_m+0.5) END) AS best
                 FROM running_activity a
+                JOIN sys_user u ON u.id=a.user_id AND u.role='USER' AND u.enabled=TRUE
+                LEFT JOIN running_data_sharing s ON s.user_id=a.user_id
                 LEFT JOIN running_activity_visibility v ON v.activity_id=a.id
                 WHERE a.deleted=FALSE AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
-                  AND COALESCE(v.hidden,FALSE)=FALSE
+                  AND COALESCE(s.share_activity,TRUE)=TRUE AND COALESCE(v.hidden,FALSE)=FALSE
                 """);
-        List<Object> args = new ArrayList<>();
+        List<Object> args = new ArrayList<>(java.util.Arrays.asList(target, target, target));
         if (from != null) { sql.append(" AND a.start_time>=?"); args.add(Timestamp.from(from)); }
         if (to != null) { sql.append(" AND a.start_time<?"); args.add(Timestamp.from(to)); }
-        Map<Long, List<Act>> byUser = new HashMap<>();
-        jdbc.query(sql.toString(), (r, i) -> new Act(r.getLong("user_id"),
-                r.getBigDecimal("distance_m"), com.running.studio.common.DbValues.integer(r.getObject("duration_s"))), args.toArray())
-                .forEach(a -> byUser.computeIfAbsent(a.userId(), k -> new ArrayList<>()).add(a));
-        return byUser;
-    }
-
-    private static Long bestSeconds(List<Act> acts, double targetM) {
-        Long best = null;
-        for (Act a : acts) {
-            if (a.distanceM() == null || a.durationS() == null || a.durationS() <= 0) continue;
-            double distance = a.distanceM().doubleValue();
-            if (distance < targetM) continue;
-            long seconds = Math.round(a.durationS() * targetM / distance);
-            if (best == null || seconds < best) best = seconds;
-        }
-        return best;
+        sql.append(" GROUP BY a.user_id");
+        Map<Long, Stat> result = new HashMap<>();
+        jdbc.query(sql.toString(), (r, i) -> {
+            long userId = r.getLong("user_id");
+            User user = users.get(userId);
+            if (user == null) return null;
+            BigDecimal total = r.getBigDecimal("total");
+            if (total == null || total.signum() <= 0) return null;
+            BigDecimal paceDistance = r.getBigDecimal("pace_distance");
+            long paceDuration = r.getLong("pace_duration");
+            BigDecimal pace = paceDistance == null || paceDistance.signum() == 0 || paceDuration == 0 ? null
+                    : BigDecimal.valueOf(paceDuration).multiply(BigDecimal.valueOf(1000))
+                            .divide(paceDistance, 1, RoundingMode.HALF_UP);
+            Object bestValue = r.getObject("best");
+            Long best = target == null || bestValue == null ? null : ((Number) bestValue).longValue();
+            if (target != null && best == null) return null;
+            result.put(userId, new Stat(user, r.getLong("cnt"), total, pace,
+                    r.getBigDecimal("longest"), best));
+            return null;
+        }, args.toArray());
+        return result;
     }
 
     private List<Stat> stats(String board, Instant from, Instant to, List<User> users) {
-        Map<Long, List<Act>> byUser = activities(from, to);
-        Double target = BEST_TARGETS.get(board);
-        List<Stat> result = new ArrayList<>();
-        for (User user : users) {
-            List<Act> acts = byUser.getOrDefault(user.id(), List.of());
-            if (acts.isEmpty()) continue;
-            BigDecimal total = acts.stream().map(Act::distanceM).filter(Objects::nonNull)
-                    .reduce(BigDecimal.ZERO, BigDecimal::add);
-            if (total.signum() <= 0) continue;
-            BigDecimal paceDistance = BigDecimal.ZERO;
-            long paceDuration = 0;
-            for (Act a : acts)
-                if (a.distanceM() != null && a.distanceM().signum() > 0
-                        && a.durationS() != null && a.durationS() > 0) {
-                    paceDistance = paceDistance.add(a.distanceM());
-                    paceDuration += a.durationS();
-                }
-            BigDecimal pace = paceDistance.signum() == 0 || paceDuration == 0 ? null
-                    : BigDecimal.valueOf(paceDuration).multiply(BigDecimal.valueOf(1000))
-                            .divide(paceDistance, 1, RoundingMode.HALF_UP);
-            BigDecimal longest = acts.stream().map(Act::distanceM).filter(Objects::nonNull)
-                    .max(BigDecimal::compareTo).orElse(null);
-            Long best = target == null ? null : bestSeconds(acts, target);
-            if (target != null && best == null) continue;
-            result.add(new Stat(user, acts.size(), total, pace, longest, best));
-        }
-        Comparator<Stat> comparator = target != null
+        Map<Long, User> byId = new HashMap<>();
+        users.forEach(u -> byId.put(u.id(), u));
+        List<Stat> result = new ArrayList<>(aggregate(board, from, to, byId).values());
+        boolean performance = BEST_TARGETS.containsKey(board);
+        Comparator<Stat> comparator = performance
                 ? Comparator.comparing(Stat::best).thenComparing(Stat::total, Comparator.reverseOrder())
                 : Comparator.comparing(Stat::total, Comparator.reverseOrder())
                         .thenComparing(Comparator.comparingLong(Stat::count).reversed());
@@ -199,12 +204,13 @@ public class GlobalRankingService {
             Instant cutoff = LocalDate.now(ZONE).withDayOfMonth(1).atStartOfDay(ZONE).toInstant();
             previousRanks = ranks(stats(board, null, cutoff, users), true);
         }
+        List<Stat> top = stats.subList(0, Math.min(20, stats.size()));
+        Map<Long, String> avatarMap = avatars(top.stream().map(s -> s.user().id()).toList());
         List<Row> rows = new ArrayList<>();
-        for (int i = 0; i < Math.min(20, stats.size()); i++) {
-            Stat s = stats.get(i);
+        for (Stat s : top) {
             int rank = rankMap.get(s.user().id());
             Integer previous = previousRanks.get(s.user().id());
-            rows.add(new Row(rank, String.valueOf(s.user().id()), s.user().nickname(), s.user().avatar(), s.user().runnerCode(),
+            rows.add(new Row(rank, String.valueOf(s.user().id()), s.user().nickname(), avatarMap.get(s.user().id()), s.user().runnerCode(),
                     s.user().id() == viewer, s.count(), s.total(), s.pace(), s.longest(), s.best(),
                     previous == null ? null : previous - rank));
         }

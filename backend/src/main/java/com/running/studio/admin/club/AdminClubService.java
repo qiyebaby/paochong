@@ -84,7 +84,7 @@ public class AdminClubService {
             String like = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
             where.append(" AND (c.club_name LIKE ? ESCAPE '\\\\' OR c.region LIKE ? ESCAPE '\\\\'"
                     + " OR owner.nickname LIKE ? ESCAPE '\\\\' OR owner.username LIKE ? ESCAPE '\\\\'"
-                    + " OR UPPER(c.club_code)=?) ");
+                    + " OR c.club_code=?) ");
             args.add(like); args.add(like); args.add(like); args.add(like);
             args.add(term.toUpperCase(Locale.ROOT));
         }

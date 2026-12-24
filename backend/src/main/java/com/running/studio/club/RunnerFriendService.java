@@ -123,7 +123,7 @@ public class RunnerFriendService {
             if (term.length() > 100 || term.chars().anyMatch(Character::isISOControl))
                 throw new ApiException(400, "搜索关键词不合法");
             String like = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
-            filter = " AND (UPPER(p.runner_code)=? OR u.nickname LIKE ? ESCAPE '\\\\')";
+            filter = " AND (p.runner_code=? OR u.nickname LIKE ? ESCAPE '\\\\')";
             extra = new Object[]{term.toUpperCase(Locale.ROOT), like};
         }
         String condition = " AND f.status='ACCEPTED'" + filter;
@@ -148,8 +148,8 @@ public class RunnerFriendService {
         String like = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
         String upper = term.toUpperCase(Locale.ROOT);
         return jdbc.query(friendSelect()
-                        + " AND (UPPER(p.runner_code)=? OR u.nickname LIKE ? ESCAPE '\\\\')"
-                        + " ORDER BY CASE WHEN UPPER(p.runner_code)=? THEN 0 ELSE 1 END,u.id LIMIT 20",
+                        + " AND (p.runner_code=? OR u.nickname LIKE ? ESCAPE '\\\\')"
+                        + " ORDER BY CASE WHEN p.runner_code=? THEN 0 ELSE 1 END,u.id LIMIT 20",
                 (row, index) -> map(user, row), concat(baseArgs(user), upper, like, upper));
     }
 
