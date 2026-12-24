@@ -99,7 +99,9 @@ public class AdminClubService {
             where.append(" AND COALESCE(c.pinned,FALSE)=? ");
             args.add(pinned);
         }
-        long total = count("SELECT COUNT(*) FROM (" + rowSelect() + where + ") clubs", args.toArray());
+        // 总数只数符合筛选的跑团，不要包完整行查询（含 club_logo LONGTEXT 与成员数子查询）再数。
+        long total = count("SELECT COUNT(*) FROM running_club c JOIN sys_user owner ON owner.id=c.owner_user_id"
+                + where, args.toArray());
         List<Object> pageArgs = new ArrayList<>(args);
         pageArgs.add(safeSize);
         pageArgs.add((long) (safePage - 1) * safeSize);

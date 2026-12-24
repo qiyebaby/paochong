@@ -146,30 +146,40 @@ public class ClubMemberService {
         Timestamp last30 = Timestamp.from(Instant.now().minus(Duration.ofDays(30)));
         Timestamp month = Timestamp.from(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
                 .withDayOfMonth(1).atStartOfDay(java.time.ZoneId.of("Asia/Shanghai")).toInstant());
+        // 跑量聚合先按 user_id 在子查询算完再 JOIN：avatar 是 LONGTEXT，不能进 GROUP BY/排序键（MySQL 1038）。
         return jdbc.query("""
                 SELECT m.user_id,u.nickname,p.avatar,p.runner_code,m.role,m.joined_at,COALESCE(s.homepage_visible,TRUE) AS homepage_visible,
-                  COALESCE(SUM(CASE WHEN a.start_time>=? THEN a.distance_m ELSE 0 END),0) AS last30,
-                  COALESCE(SUM(CASE WHEN a.start_time>=? THEN a.distance_m ELSE 0 END),0) AS month_d,
-                  COALESCE(SUM(a.distance_m),0) AS total_d
+                  COALESCE(stats.last30,0) AS last30,
+                  COALESCE(stats.month_d,0) AS month_d,
+                  COALESCE(stats.total_d,0) AS total_d
                 FROM running_club_member m
                 JOIN sys_user u ON u.id=m.user_id
                 LEFT JOIN user_profile p ON p.user_id=m.user_id
                 LEFT JOIN running_data_sharing s ON s.user_id=m.user_id
-                LEFT JOIN running_activity a ON a.user_id=m.user_id AND a.deleted=FALSE
-                  AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
-                  AND (m.user_id=? OR (COALESCE(s.share_activity,TRUE)=TRUE
-                    AND NOT EXISTS(SELECT 1 FROM running_activity_visibility vis WHERE vis.activity_id=a.id AND vis.hidden=TRUE)
-                    AND (COALESCE(s.share_history_days,30)=0 OR a.start_time>=DATE_ADD(CURRENT_TIMESTAMP,INTERVAL -COALESCE(s.share_history_days,30) DAY))))
+                LEFT JOIN (
+                  SELECT a.user_id,
+                    COALESCE(SUM(CASE WHEN a.start_time>=? THEN a.distance_m ELSE 0 END),0) AS last30,
+                    COALESCE(SUM(CASE WHEN a.start_time>=? THEN a.distance_m ELSE 0 END),0) AS month_d,
+                    COALESCE(SUM(a.distance_m),0) AS total_d
+                  FROM running_activity a
+                  LEFT JOIN running_data_sharing s2 ON s2.user_id=a.user_id
+                  WHERE a.deleted=FALSE
+                    AND a.sport_type IN ('OUTDOOR_RUN','INDOOR_RUN','TRAIL_RUN')
+                    AND a.user_id IN (SELECT user_id FROM running_club_member WHERE club_id=? AND status='ACTIVE')
+                    AND (a.user_id=? OR (COALESCE(s2.share_activity,TRUE)=TRUE
+                      AND NOT EXISTS(SELECT 1 FROM running_activity_visibility vis WHERE vis.activity_id=a.id AND vis.hidden=TRUE)
+                      AND (COALESCE(s2.share_history_days,30)=0 OR a.start_time>=DATE_ADD(CURRENT_TIMESTAMP,INTERVAL -COALESCE(s2.share_history_days,30) DAY))))
+                  GROUP BY a.user_id
+                ) stats ON stats.user_id=m.user_id
                 WHERE m.club_id=? AND m.status='ACTIVE'
                   AND (?='' OR u.nickname LIKE ? ESCAPE '\\\\' OR UPPER(COALESCE(p.runner_code,''))=UPPER(?))
-                GROUP BY m.user_id,u.nickname,p.avatar,p.runner_code,m.role,m.joined_at,s.homepage_visible
                 ORDER BY CASE m.role WHEN 'OWNER' THEN 0 WHEN 'ADMIN' THEN 1 ELSE 2 END,total_d DESC,m.joined_at
                 """, (r, i) -> new Member(String.valueOf(r.getLong("user_id")), r.getString("nickname"), r.getString("avatar"),
                         r.getString("runner_code"), r.getString("role"), r.getBigDecimal("last30"),
                         r.getBigDecimal("month_d"), r.getBigDecimal("total_d"),
                         r.getTimestamp("joined_at").toInstant(), r.getLong("user_id") == user,
                         r.getBoolean("homepage_visible")),
-                last30, month, user, clubId, term, like, term);
+                last30, month, clubId, user, clubId, term, like, term);
     }
 
     public List<Application> applications(Long user, long clubId) {
