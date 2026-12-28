@@ -652,6 +652,9 @@ onMounted(() => { load(); loadSyncLogs(); loadReviews(); });
         </div>
         <template v-if="searchResult">
           <p class="quad-tip" style="margin-top:8px">{{ searchResult.message }}（核实日期 {{ searchResult.verifiedAt }}）</p>
+          <p v-if="searchResult.engines?.length" class="search-sources">
+            搜索引擎：<span v-for="e in searchResult.engines" :key="e.engine">{{ e.engine }} {{ e.state }}{{ e.detail ? `（${e.detail}）` : '' }}</span>
+          </p>
           <p v-if="searchResult.sources.length" class="search-sources">
             来源：<a v-for="s in searchResult.sources" :key="s.url" :href="s.url" target="_blank" rel="noopener noreferrer">{{ s.host }}{{ s.official ? '（官方）' : '' }}</a>
           </p>

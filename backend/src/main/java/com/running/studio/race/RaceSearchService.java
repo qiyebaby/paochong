@@ -12,6 +12,8 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.util.*;
 import java.util.regex.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
@@ -22,12 +24,34 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class RaceSearchService {
+    private static final Logger log = LoggerFactory.getLogger(RaceSearchService.class);
+
     public record SearchInput(String name, String city, String province, Integer year) {}
     public record Source(String title, String url, String host, boolean official) {}
-    public record SearchResult(Map<String, String> fields, List<Source> sources, List<Source> candidates, String message, String verifiedAt) {}
+    /** 单个搜索引擎的诊断状态：成功/无相关结果/无结果/超时/连接失败/被拦截/验证码拦截/HTTP 错误。 */
+    public record EngineStatus(String engine, String state, String detail) {}
+    public record SearchResult(Map<String, String> fields, List<Source> sources, List<Source> candidates,
+                               String message, String verifiedAt, List<EngineStatus> engines) {}
+    record FetchResult(String body, int status, String error) {}
 
     /** HTTP 传输抽象：生产走 HttpClient，测试注入 mock 页面。 */
-    interface Transport { String fetch(String url) throws Exception; }
+    interface Transport {
+        String fetch(String url) throws Exception;
+        default FetchResult fetchResult(String url) {
+            try {
+                String body = fetch(url);
+                return new FetchResult(body == null ? "" : body, body == null || body.isBlank() ? 0 : 200, null);
+            } catch (Exception e) {
+                return new FetchResult("", 0, describeError(e));
+            }
+        }
+    }
+
+    static String describeError(Exception e) {
+        String msg = e.getMessage() == null ? "" : e.getMessage();
+        if (msg.length() > 80) msg = msg.substring(0, 80);
+        return e.getClass().getSimpleName() + (msg.isBlank() ? "" : ": " + msg);
+    }
 
     private final Transport transport;
     public RaceSearchService() { this.transport = new HttpTransport(); }
@@ -35,7 +59,7 @@ public class RaceSearchService {
 
     private static final int MAX_PAGES = 8;
     private static final List<String> AGGREGATORS = List.of(
-        "zuicool", "iranshao", "paobu", "marathonchina", "chinamarathon", "runningby", "bbs", "zhihu", "baidu.com/baike", "wikipedia");
+        "zuicool", "iranshao", "paobu", "marathonchina", "chinamarathon", "runningby", "bbs", "zhihu", "baidu.com", "sogou.com", "so.com", "wikipedia");
     private static final List<String> OFFICIAL_HINTS = List.of(
         ".gov.cn", "athletics.org.cn", "chinamarathon.org", ".org.cn", "marathon", "sports");
 
@@ -52,13 +76,23 @@ public class RaceSearchService {
             year + " " + core + " 官方 报名 竞赛规程",
             year + " " + core,
             (city.isBlank() ? province : city) + " " + core + " " + year + " 组委会 报名",
-            year + " " + core + " site:gov.cn");
+            year + " " + core + " site:gov.cn",
+            year + " " + core + " site:marathon.org.cn");
         LinkedHashMap<String, Source> candidates = new LinkedHashMap<>();
-        for (String q : queries) {
-            for (Source s : searchEngine(q))
-                if (titleRelevant(s, core, city, year)) candidates.putIfAbsent(s.url(), s);
-            if (candidates.size() >= 8) break;
-        }
+        Map<String, EngineStatus> engineStatus = new LinkedHashMap<>();
+        Set<String> hardFailed = new HashSet<>();
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(ENGINES.size());
+        try {
+            for (String q : queries) {
+                for (Source s : searchEngines(pool, q, core, city, year, engineStatus, hardFailed))
+                    candidates.putIfAbsent(s.url(), s);
+                if (candidates.size() >= 8 || (candidates.size() >= 3 && candidates.values().stream().anyMatch(Source::official))) break;
+            }
+        } finally { pool.shutdownNow(); }
+        List<EngineStatus> engines = ENGINES.stream()
+            .map(e -> engineStatus.getOrDefault(e.name(), new EngineStatus(e.name(), "未尝试", ""))).toList();
+        log.info("赛事检索 {} {} 候选{} 引擎状态 {}", core, year, candidates.size(),
+            engines.stream().map(e -> e.engine() + "=" + e.state()).toList());
         List<Source> ranked = candidates.values().stream()
             .sorted(Comparator.comparingInt((Source s) -> score(s, name, city)).reversed())
             .limit(MAX_PAGES).toList();
@@ -88,33 +122,145 @@ public class RaceSearchService {
         if (!used.isEmpty())
             message = "已从 " + used.size() + " 个来源解析出 " + fields.size() + " 个字段，请勾选采纳后保存";
         else if (candidates.isEmpty())
-            message = "未检索到相关记录：搜索引擎未返回与「" + core + " " + year + "」相关的结果（可能被搜索站拦截或名称/年份有误），请核对后重试或手动填写";
+            message = "未检索到相关记录：搜索引擎未返回与「" + core + " " + year + "」相关的结果。各引擎状态："
+                + engines.stream().map(e -> e.engine() + " " + e.state()
+                    + (e.detail() == null || e.detail().isBlank() ? "" : "（" + e.detail() + "）"))
+                    .collect(java.util.stream.Collectors.joining("；"))
+                + "。若多为超时/拦截是网络问题，可稍后重试；若多为无相关结果请核对名称/年份，或手动填写";
         else if (fetched == 0)
             message = "找到 " + candidates.size() + " 个候选链接，但页面抓取全部失败（站点拦截/超时），可点下方候选链接手动打开核对后填写";
         else if (relevantPages == 0)
             message = "找到 " + candidates.size() + " 个候选链接并抓取 " + fetched + " 页，但内容与该赛事/年份不匹配，可点下方候选链接手动核对";
         else
             message = "找到相关页面 " + relevantPages + " 页，但未能解析出可核实字段，可点下方候选链接手动打开核对后填写（查不到的字段保持待官方确认）";
-        return new SearchResult(fields, used, candList, message, LocalDate.now().toString());
+        return new SearchResult(fields, used, candList, message, LocalDate.now().toString(), engines);
     }
 
     /**
-     * 多引擎兜底：DDG lite 对中文赛事检索最稳（实测能出 gov.cn 官方页），
-     * Bing 国际版常返回无关英文结果、html.duckduckgo 易被拦（202），故三路都查、靠标题相关性过滤。
-     * 数据来源即这些公开搜索页的候选链接，再抓候选页正文解析。
+     * 多引擎并行兜底：国内网络下 DuckDuckGo 基本不可达、Bing 国际版结果差易拦截，
+     * 故百度/搜狗/360 国内引擎优先，与 DDG lite/Bing/DDG html 并行，任一返回相关候选即可。
+     * 每引擎状态（成功/无相关/超时/连接失败/被拦截/验证码）汇总返回前端并记日志，便于判断是网络还是名称问题；
+     * 硬失败（超时/连接失败/拦截/验证码）的引擎后续查询词不再重试，省时也避免加重封禁。
      */
-    private List<Source> searchEngine(String query) {
+    private record Engine(String name, java.util.function.Function<String, String> url,
+                          java.util.function.Function<String, List<Source>> parser) {}
+    private record EngineOutcome(String engine, List<Source> relevant, EngineStatus status) {}
+
+    private static final List<Engine> ENGINES = List.of(
+        new Engine("百度", q -> "https://www.baidu.com/s?wd=" + q + "&rn=10", RaceSearchService::parseBaidu),
+        new Engine("搜狗", q -> "https://www.sogou.com/web?query=" + q, RaceSearchService::parseSogou),
+        new Engine("360搜索", q -> "https://www.so.com/s?q=" + q, RaceSearchService::parseSo360),
+        new Engine("DuckDuckGo", q -> "https://lite.duckduckgo.com/lite/?q=" + q, RaceSearchService::parseDdgLite),
+        new Engine("Bing", q -> "https://www.bing.com/search?q=" + q + "&count=10&mkt=zh-CN&cc=CN&setlang=zh-CN", RaceSearchService::parseBing),
+        new Engine("DuckDuckGo(html)", q -> "https://html.duckduckgo.com/html/?q=" + q, RaceSearchService::parseDdg));
+
+    private static final Set<String> HARD_FAIL = Set.of("超时", "连接失败", "被拦截", "验证码拦截");
+    private static final List<String> CAPTCHA_HINTS = List.of(
+        "验证码", "安全验证", "wappass", "antispider", "访问异常", "请输入验证码", "verifycode", "captcha", "人机验证", "网络不给力");
+
+    private List<Source> searchEngines(java.util.concurrent.ExecutorService pool, String query, String core,
+                                       String city, int year, Map<String, EngineStatus> status, Set<String> hardFailed) {
         String enc = URLEncoder.encode(query, StandardCharsets.UTF_8);
+        List<java.util.concurrent.Future<EngineOutcome>> futures = new ArrayList<>();
+        for (Engine e : ENGINES) {
+            if (hardFailed.contains(e.name())) continue;
+            futures.add(pool.submit(() -> runEngine(e, enc, core, city, year)));
+        }
         LinkedHashMap<String, Source> out = new LinkedHashMap<>();
-        try { parseDdgLite(transport.fetch("https://lite.duckduckgo.com/lite/?q=" + enc)).forEach(s -> out.putIfAbsent(s.url(), s)); }
-        catch (Exception ignored) {}
-        try { parseBing(transport.fetch("https://www.bing.com/search?q=" + enc + "&count=10&mkt=zh-CN&cc=CN&setlang=zh-CN")).forEach(s -> out.putIfAbsent(s.url(), s)); }
-        catch (Exception ignored) {}
-        if (out.isEmpty()) {
-            try { parseDdg(transport.fetch("https://html.duckduckgo.com/html/?q=" + enc)).forEach(s -> out.putIfAbsent(s.url(), s)); }
-            catch (Exception ignored) {}
+        for (var f : futures) {
+            EngineOutcome o;
+            try { o = f.get(15, java.util.concurrent.TimeUnit.SECONDS); }
+            catch (Exception ex) { continue; }
+            o.relevant().forEach(s -> out.putIfAbsent(s.url(), s));
+            EngineStatus prev = status.get(o.engine());
+            if (prev == null || !"成功".equals(prev.state()) || "成功".equals(o.status().state()))
+                status.put(o.engine(), o.status());
+            if (HARD_FAIL.contains(o.status().state())) hardFailed.add(o.engine());
+            log.info("赛事检索引擎 {} 状态 {} {} 查询「{}」", o.engine(), o.status().state(), o.status().detail(), query);
         }
         return new ArrayList<>(out.values());
+    }
+
+    private EngineOutcome runEngine(Engine e, String encQuery, String core, String city, int year) {
+        FetchResult r = transport.fetchResult(e.url().apply(encQuery));
+        if (r.error() != null && !r.error().isBlank()) {
+            String err = r.error();
+            String state = err.contains("Timeout") || err.contains("timed out") ? "超时"
+                : err.contains("Connect") || err.contains("UnknownHost") || err.contains("Unresolved") ? "连接失败" : "请求失败";
+            return new EngineOutcome(e.name(), List.of(), new EngineStatus(e.name(), state, err));
+        }
+        String body = r.body() == null ? "" : r.body();
+        if (r.status() == 403 || r.status() == 429 || r.status() == 202)
+            return new EngineOutcome(e.name(), List.of(), new EngineStatus(e.name(), "被拦截", "HTTP " + r.status()));
+        if (CAPTCHA_HINTS.stream().anyMatch(body::contains))
+            return new EngineOutcome(e.name(), List.of(), new EngineStatus(e.name(), "验证码拦截",
+                r.status() > 0 ? "HTTP " + r.status() : ""));
+        if (r.status() >= 400)
+            return new EngineOutcome(e.name(), List.of(), new EngineStatus(e.name(), "HTTP错误", "HTTP " + r.status()));
+        List<Source> raw;
+        try { raw = e.parser().apply(body); } catch (Exception ex) { raw = List.of(); }
+        List<Source> relevant = raw.stream().filter(s -> titleRelevant(s, core, city, year)).toList();
+        if (!relevant.isEmpty())
+            return new EngineOutcome(e.name(), relevant,
+                new EngineStatus(e.name(), "成功", "相关" + relevant.size() + "条"));
+        if (raw.isEmpty())
+            return new EngineOutcome(e.name(), List.of(), new EngineStatus(e.name(), "无结果",
+                body.isBlank() ? "空响应" : "页面无可解析条目"));
+        return new EngineOutcome(e.name(), List.of(),
+            new EngineStatus(e.name(), "无相关结果", "返回" + raw.size() + "条均不相关"));
+    }
+
+    /** 百度结果：真实地址优先取容器 mu 属性，否则 h3 链接（baidu.com/link 跳转，抓取时跟随重定向）。 */
+    static List<Source> parseBaidu(String html) {
+        LinkedHashMap<String, Source> out = new LinkedHashMap<>();
+        if (html == null) return List.of();
+        Matcher mu = Pattern.compile("mu=\"([^\"]+)\"[^>]*>.*?<h3[^>]*>.*?<a[^>]+>(.*?)</a>", Pattern.DOTALL).matcher(html);
+        while (mu.find() && out.size() < 10) {
+            String url = decode(mu.group(1));
+            String title = decode(stripTags(mu.group(2))).trim();
+            if (isHttp(url) && !title.isBlank()) out.putIfAbsent(url, source(title, url));
+        }
+        Matcher h3 = Pattern.compile("<h3[^>]*>\\s*<a[^>]+href=\"([^\"]+)\"[^>]*>(.*?)</a>", Pattern.DOTALL).matcher(html);
+        while (h3.find() && out.size() < 10) {
+            String url = decode(h3.group(1));
+            String title = decode(stripTags(h3.group(2))).trim();
+            if (isHttp(url) && !title.isBlank() && out.values().stream().noneMatch(s -> s.title().equals(title)))
+                out.putIfAbsent(url, source(title, url));
+        }
+        return new ArrayList<>(out.values());
+    }
+
+    /** 搜狗结果：h3 链接多为 /link?url= 跳转（抓取跟随重定向），有 data-url 时用真实地址。 */
+    static List<Source> parseSogou(String html) {
+        return parseH3Links(html, "https://www.sogou.com", "data-url");
+    }
+
+    /** 360搜索结果：真实地址在 data-mdurl，否则 so.com/link 跳转。 */
+    static List<Source> parseSo360(String html) {
+        return parseH3Links(html, "https://www.so.com", "data-mdurl");
+    }
+
+    private static List<Source> parseH3Links(String html, String base, String realAttr) {
+        LinkedHashMap<String, Source> out = new LinkedHashMap<>();
+        if (html == null) return List.of();
+        Matcher m = Pattern.compile("<h3[^>]*>\\s*<a\\s+([^>]+)>(.*?)</a>", Pattern.DOTALL).matcher(html);
+        while (m.find() && out.size() < 10) {
+            String attrs = m.group(1);
+            String url = attr(attrs, realAttr);
+            if (url == null || url.isBlank()) url = attr(attrs, "href");
+            if (url == null) continue;
+            url = decode(url.trim());
+            if (url.startsWith("//")) url = "https:" + url;
+            else if (url.startsWith("/")) url = base + url;
+            String title = decode(stripTags(m.group(2))).trim();
+            if (isHttp(url) && !title.isBlank()) out.putIfAbsent(url, source(title, url));
+        }
+        return new ArrayList<>(out.values());
+    }
+
+    private static String attr(String attrs, String name) {
+        Matcher m = Pattern.compile(name + "=\"([^\"]+)\"").matcher(attrs);
+        return m.find() ? m.group(1) : null;
     }
 
     private String fetchWithRetry(String url) {
@@ -207,6 +353,7 @@ public class RaceSearchService {
         int v = 0;
         if (s.host().endsWith(".gov.cn")) v += 50;
         if (s.host().contains("athletics.org.cn")) v += 45;
+        if (s.host().contains("marathon.org.cn")) v += 45;
         if (s.official()) v += 25;
         if (AGGREGATORS.stream().anyMatch(s.url()::contains)) v -= 40;
         if (!city.isBlank() && s.title().contains(city)) v += 5;
@@ -354,31 +501,63 @@ public class RaceSearchService {
             .build();
 
         @Override public String fetch(String url) throws Exception {
+            return fetchResult(url).body();
+        }
+
+        @Override public FetchResult fetchResult(String url) {
             String current = url;
-            for (int hop = 0; hop <= 3; hop++) {
-                assertPublicUrl(current);
-                HttpRequest req = HttpRequest.newBuilder(URI.create(current))
-                    .timeout(Duration.ofSeconds(7))
-                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36")
-                    .header("Accept-Language", "zh-CN,zh;q=0.9")
-                    .GET().build();
-                HttpResponse<byte[]> resp = client.send(req, HttpResponse.BodyHandlers.ofByteArray());
-                int status = resp.statusCode();
-                if (status >= 300 && status < 400) {
-                    String loc = resp.headers().firstValue("Location").orElse(null);
-                    if (loc == null) return "";
-                    current = URI.create(current).resolve(loc).toString();
-                    continue;
+            try {
+                for (int hop = 0; hop <= 4; hop++) {
+                    assertPublicUrl(current);
+                    var builder = HttpRequest.newBuilder(URI.create(current))
+                        .timeout(Duration.ofSeconds(7))
+                        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36")
+                        .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                        .header("Accept-Language", "zh-CN,zh;q=0.9");
+                    String referer = refererOf(current);
+                    if (referer != null) builder.header("Referer", referer);
+                    HttpResponse<byte[]> resp = client.send(builder.GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+                    int status = resp.statusCode();
+                    if (status >= 300 && status < 400) {
+                        String loc = resp.headers().firstValue("Location").orElse(null);
+                        if (loc == null || loc.isBlank())
+                            return new FetchResult("", status, "重定向无地址");
+                        current = URI.create(current).resolve(loc).toString();
+                        continue;
+                    }
+                    byte[] body = resp.body() == null ? new byte[0] : resp.body();
+                    int len = Math.min(body.length, MAX_BYTES);
+                    String contentType = resp.headers().firstValue("Content-Type").orElse("");
+                    return new FetchResult(new String(body, 0, len, charsetOf(contentType, body, len)), status, null);
                 }
-                if (status < 200 || status >= 300) return "";
-                byte[] body = resp.body();
-                int len = Math.min(body.length, MAX_BYTES);
-                String charset = resp.headers().firstValue("Content-Type").orElse("");
-                java.nio.charset.Charset cs = charset.toLowerCase().contains("gb")
-                    ? java.nio.charset.Charset.forName("GB18030") : StandardCharsets.UTF_8;
-                return new String(body, 0, len, cs);
+                return new FetchResult("", 0, "重定向次数过多");
+            } catch (Exception e) {
+                return new FetchResult("", 0, describeError(e));
             }
-            return "";
+        }
+
+        /** 国内搜索站对无 Referer 请求更易拦截：按站点带自家首页 Referer，其余不带。 */
+        private static String refererOf(String url) {
+            String host = "";
+            try { host = URI.create(url).getHost(); } catch (Exception ignored) {}
+            if (host == null) return null;
+            if (host.contains("baidu.com")) return "https://www.baidu.com/";
+            if (host.contains("sogou.com")) return "https://www.sogou.com/";
+            if (host.contains("so.com")) return "https://www.so.com/";
+            if (host.contains("bing.com")) return "https://www.bing.com/";
+            if (host.contains("duckduckgo.com")) return "https://duckduckgo.com/";
+            return null;
+        }
+
+        /** 编码适配：Content-Type 优先，缺失时嗅探页面 meta charset（国内政府/搜索页常见 GBK/GB2312）。 */
+        static java.nio.charset.Charset charsetOf(String contentType, byte[] body, int len) {
+            String ct = contentType == null ? "" : contentType.toLowerCase();
+            if (ct.contains("gb")) return java.nio.charset.Charset.forName("GB18030");
+            if (ct.contains("charset=")) return StandardCharsets.UTF_8;
+            String head = new String(body, 0, Math.min(len, 2048), StandardCharsets.US_ASCII).toLowerCase();
+            if (head.contains("charset=gb") || head.contains("charset=\"gb") || head.contains("charset='gb"))
+                return java.nio.charset.Charset.forName("GB18030");
+            return StandardCharsets.UTF_8;
         }
     }
 }

@@ -32,6 +32,7 @@ export interface RaceSearchResult {
   fields: Record<string, string>;
   sources: { title: string; url: string; host: string; official: boolean }[];
   candidates?: { title: string; url: string; host: string; official: boolean }[];
+  engines?: { engine: string; state: string; detail: string }[];
   message: string; verifiedAt: string;
 }
 
