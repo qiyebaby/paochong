@@ -117,4 +117,60 @@ class RaceSearchLogicTest {
         assertFalse(result.candidates().isEmpty());
         assertEquals("https://www.hengqin.gov.cn/post_1.html", result.candidates().get(0).url());
     }
+
+    /** 国内引擎结果页解析：百度 mu 真实地址、搜狗 /link 跳转、360 data-mdurl。 */
+    @Test void parseCnSearchPages() {
+        String baidu = "<div class=\"result c-container new-pmd\" mu=\"https://www.hengqin.gov.cn/post_3838713.html\">"
+            + "<h3 class=\"t\"><a href=\"http://www.baidu.com/link?url=abc\">报名开始！<em>2025横琴马拉松</em>鸣枪开跑</a></h3></div>"
+            + "<div class=\"result\"><h3 class=\"t\"><a href=\"http://www.baidu.com/link?url=def\">2025横琴马拉松官网</a></h3></div>";
+        var b = RaceSearchService.parseBaidu(baidu);
+        assertEquals(2, b.size());
+        assertEquals("https://www.hengqin.gov.cn/post_3838713.html", b.get(0).url());
+        assertTrue(b.get(0).official(), "mu 指向 gov.cn 应判官方");
+        assertTrue(b.get(0).title().contains("2025横琴马拉松"));
+
+        String sogou = "<div class=\"vrwrap\"><h3 class=\"vr-title\"><a href=\"/link?url=hedJjaC291abc\" target=\"_blank\">2025横琴马拉松报名开启</a></h3></div>"
+            + "<h3 class=\"vr-title\"><a data-url=\"https://www.hengqinmarathon.com/news\" href=\"/link?url=x\">横琴马拉松官网</a></h3>";
+        var sg = RaceSearchService.parseSogou(sogou);
+        assertEquals(2, sg.size());
+        assertEquals("https://www.sogou.com/link?url=hedJjaC291abc", sg.get(0).url());
+        assertEquals("https://www.hengqinmarathon.com/news", sg.get(1).url());
+
+        String so = "<li class=\"res-list\"><h3 class=\"res-title\"><a href=\"https://www.so.com/link?m=xyz\" data-mdurl=\"https://www.marathon.org.cn/race/hengqin2025\">2025横琴马拉松</a></h3></li>";
+        var soR = RaceSearchService.parseSo360(so);
+        assertEquals(1, soR.size());
+        assertEquals("https://www.marathon.org.cn/race/hengqin2025", soR.get(0).url());
+    }
+
+    /** 国内网络场景：DDG/Bing 超时不可达，百度返回官方候选即可补全，且引擎状态可见。 */
+    @Test void baiduWorksWhenDdgUnreachable() {
+        RaceSearchService.Transport mock = url -> {
+            if (url.contains("baidu.com/s"))
+                return "<div class=\"result c-container\" mu=\"https://www.hengqin.gov.cn/post_1.html\">"
+                    + "<h3 class=\"t\"><a href=\"http://www.baidu.com/link?url=a\">2025横琴马拉松报名开始</a></h3></div>";
+            if (url.contains("duckduckgo") || url.contains("bing.com"))
+                throw new java.net.http.HttpTimeoutException("request timed out");
+            if (url.contains("sogou.com") || url.contains("so.com")) return "<html>无结果</html>";
+            return "<html><body>2025横琴马拉松 比赛时间：2025年12月28日 上午7:30 全程马拉松 半程马拉松 规模20000人</body></html>";
+        };
+        var result = new RaceSearchService(mock).search(
+            new RaceSearchService.SearchInput("2025横琴马拉松", "珠海", "广东", 2025));
+        assertEquals("2025-12-28", result.fields().get("raceDate"));
+        var baidu = result.engines().stream().filter(e -> e.engine().equals("百度")).findFirst().orElseThrow();
+        assertEquals("成功", baidu.state());
+        var ddg = result.engines().stream().filter(e -> e.engine().equals("DuckDuckGo")).findFirst().orElseThrow();
+        assertEquals("超时", ddg.state());
+    }
+
+    /** 全部引擎被验证码拦截时，失败提示带每引擎状态，管理员能判断是网络拦截。 */
+    @Test void captchaDiagnosticsInMessage() {
+        RaceSearchService.Transport mock = url -> "<html><body>安全验证 请输入验证码后继续访问</body></html>";
+        var result = new RaceSearchService(mock).search(
+            new RaceSearchService.SearchInput("2025横琴马拉松", "珠海", "广东", 2025));
+        assertTrue(result.fields().isEmpty());
+        assertTrue(result.message().contains("百度 验证码拦截"), result.message());
+        assertTrue(result.message().contains("搜狗 验证码拦截"), result.message());
+        assertEquals(6, result.engines().size());
+        assertTrue(result.engines().stream().allMatch(e -> e.state().equals("验证码拦截")));
+    }
 }
