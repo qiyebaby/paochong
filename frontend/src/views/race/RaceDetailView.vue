@@ -227,7 +227,7 @@ onMounted(load);
           <div v-for="item in archiveItems" :key="item.label" class="kv-row" :class="{ center: item.center }">
             <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons[item.icon]" /></svg></span>
             <span class="kv-label">{{ item.label }}</span>
-            <strong class="kv-value">{{ item.value }}</strong>
+            <strong class="kv-value" :class="{ 'kv-value-center': item.center }"><span v-if="item.center" class="kv-value-block"><span v-for="(line, i) in item.value.split('\n')" :key="i">{{ line }}</span></span><template v-else>{{ item.value }}</template></strong>
           </div>
           <div v-if="race.officialWebsite" class="kv-row">
           <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons.globe" /></svg></span>
@@ -237,7 +237,7 @@ onMounted(load);
           <div v-if="race.sourceUrl" class="kv-row center">
           <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons.source" /></svg></span>
           <span class="kv-label">数据来源</span>
-          <strong class="kv-value"><a :href="race.sourceUrl" target="_blank" rel="noopener">官方来源</a><span v-if="race.sourceVerifiedAt" class="verified">核实于 {{ race.sourceVerifiedAt.slice(0, 10) }}</span></strong>
+          <strong class="kv-value kv-value-center"><span class="kv-value-block"><a :href="race.sourceUrl" target="_blank" rel="noopener">官方来源</a><span v-if="race.sourceVerifiedAt" class="verified">核实于 {{ race.sourceVerifiedAt.slice(0, 10) }}</span></span></strong>
         </div>
         </div>
       </section>
@@ -304,7 +304,9 @@ h2{margin:0;font-size:18px}
 .kv-value{flex:1;min-width:0;font-size:15px;font-weight:600;line-height:1.55;overflow-wrap:anywhere;white-space:pre-line}
 .kv-row.center{align-items:center}
 .kv-row.center .kv-label{padding-top:0}
-.kv-row.center .kv-value{text-align:center}
+.kv-row.center .kv-value,.kv-value-center{display:flex;justify-content:center;text-align:left}
+.kv-value-block{display:flex;flex-direction:column;align-items:flex-start;width:fit-content;max-width:100%;text-align:left}
+.kv-value-block>span,.kv-value-block>a{display:block;text-align:left}
 .verified{display:block;font-weight:400;color:var(--muted,#84938a);font-size:12px;line-height:1.5}
 .course-intro{margin:12px 0 6px;font-size:14.5px;line-height:1.8;color:var(--text,#26352d)}
 .course-intro.muted{color:var(--muted,#84938a);font-size:13px}
