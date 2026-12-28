@@ -54,7 +54,7 @@ async function manualSync() {
   finally { syncing.value = false; }
 }
 const copying = ref(false);
-function resetSearch() { searchResult.value = null; searchChecked.value = []; }
+function resetSearch() { searchResult.value = null; }
 function openCreate() {
   editingId.value = null;
   copying.value = false;
@@ -83,13 +83,11 @@ function openCopy(race: Race) {
   editOpen.value = true;
 }
 
-// ---- 联网检索补全：预览勾选后填入表单，不直接保存 ----
+// ---- 联网检索补全：查到字段直接填入表单，保存仍由管理员点保存 ----
 const searching = ref(false);
 const searchYear = ref<number | undefined>(undefined);
 const searchResult = ref<RaceSearchResult | null>(null);
-const searchChecked = ref<string[]>([]);
 const fieldLabel = (key: string) => fields.find(f => f.key === key)?.label.replace(/（.*?）/g, '').trim() ?? key;
-const searchFieldKeys = computed(() => Object.keys(searchResult.value?.fields ?? {}));
 function guessYear(): number {
   const fromDate = String(form.raceDate ?? '').match(/20\d\d/);
   const fromName = String(form.name ?? '').match(/20\d\d/);
@@ -106,30 +104,94 @@ async function runSearch() {
       year: guessYear(),
     });
     searchResult.value = result;
-    // 默认勾选表单空缺字段；已有手填值且不同的不默认覆盖，由管理员勾选采纳
-    searchChecked.value = Object.entries(result.fields)
-      .filter(([key, value]) => {
-        const cur = form[key];
-        return cur === undefined || cur === '' || String(cur) === value;
-      }).map(([key]) => key);
-    if (!Object.keys(result.fields).length) message.warning(result.message, 6);
+    const entries = Object.entries(result.fields);
+    if (!entries.length) { message.warning(result.message, 6); return; }
+    // 查到的字段直接设置到表单对应字段；已有手填值被覆盖的单独提示
+    const filled: string[] = []; const overwritten: string[] = [];
+    entries.forEach(([key, value]) => {
+      const cur = form[key];
+      if (cur !== undefined && cur !== '' && String(cur) !== value) overwritten.push(fieldLabel(key));
+      form[key] = fields.find(f => f.key === key)?.type === 'number' ? Number(value) : value;
+      filled.push(fieldLabel(key));
+    });
+    message.success(`已补全 ${filled.length} 个字段：${filled.join('、')}`
+      + (overwritten.length ? `；其中覆盖已有填写：${overwritten.join('、')}` : '')
+      + '。核对后点「保存」入库', 6);
   } catch (e) { message.error(errorMessage(e), 6); }
   finally { searching.value = false; }
 }
-function toggleSearchField(key: string, checked: boolean) {
-  searchChecked.value = checked
-    ? [...searchChecked.value, key]
-    : searchChecked.value.filter(k => k !== key);
-}
-function applySearch() {
-  if (!searchResult.value || !searchChecked.value.length) { message.warning('请先勾选要采纳的字段'); return; }
-  searchChecked.value.forEach(key => {
-    const value = searchResult.value!.fields[key];
-    form[key] = fields.find(f => f.key === key)?.type === 'number' ? Number(value) : value;
+// ---- 已有赛事重新检索检查：单场 / 多选批量，查到直接更新该赛事 ----
+const recheckingIds = ref<number[]>([]);
+const selectedRaceIds = ref<number[]>([]);
+const batchRechecking = ref(false);
+const batchProgress = ref('');
+const batchSummary = ref<string[]>([]);
+const rowSelection = computed(() => ({
+  selectedRowKeys: selectedRaceIds.value,
+  preserveSelectedRowKeys: true,
+  onChange: (keys: (string | number)[]) => { selectedRaceIds.value = keys.map(Number); },
+}));
+async function recheckRace(race: Race): Promise<string> {
+  const year = Number(String(race.raceDate ?? '').match(/20\d\d/)?.[0]
+    ?? String(race.name).match(/20\d\d/)?.[0] ?? new Date().getFullYear());
+  const result = await raceApi.adminSearch({
+    name: race.name, city: race.city ?? '', province: race.province ?? '', year,
   });
-  message.success(`已填入 ${searchChecked.value.length} 个字段，核对后点「保存」入库`);
-  searchResult.value = null;
-  searchChecked.value = [];
+  const entries = Object.entries(result.fields);
+  if (!entries.length) return `未检索到：${result.message}`;
+  const data: Record<string, unknown> = {};
+  const rec = race as unknown as Record<string, unknown>;
+  fields.forEach(f => { const v = rec[f.key]; data[f.key] = v === '' || v === undefined ? null : v; });
+  data.imageUrl = race.imageUrl || null;
+  const overwritten: string[] = [];
+  entries.forEach(([key, value]) => {
+    if (data[key] !== null && data[key] !== undefined && String(data[key]) !== value) overwritten.push(fieldLabel(key));
+    data[key] = fields.find(f => f.key === key)?.type === 'number' ? Number(value) : value;
+  });
+  await raceApi.adminUpdate(race.id, data);
+  return `已补全 ${entries.length} 个字段（${entries.map(([k]) => fieldLabel(k)).join('、')}）`
+    + (overwritten.length ? `，覆盖已有：${overwritten.join('、')}` : '')
+    + (result.sources.length ? `，来源 ${result.sources.map(x => x.host).join('、')}` : '');
+}
+async function recheckOne(race: Race) {
+  if (recheckingIds.value.includes(race.id) || batchRechecking.value) return;
+  recheckingIds.value = [...recheckingIds.value, race.id];
+  try {
+    const summary = await recheckRace(race);
+    if (summary.startsWith('已补全')) { message.success(`「${race.name}」${summary}`, 6); await load(); }
+    else message.warning(`「${race.name}」${summary}`, 6);
+  } catch (e) { message.error(`「${race.name}」检索失败：${errorMessage(e)}`, 6); }
+  finally { recheckingIds.value = recheckingIds.value.filter(id => id !== race.id); }
+}
+function batchRecheck() {
+  const targets = races.value.filter(r => selectedRaceIds.value.includes(r.id));
+  if (!targets.length) { message.warning('请先勾选要检索的赛事'); return; }
+  Modal.confirm({
+    title: `批量检索补全 ${targets.length} 场赛事？`,
+    content: '将逐场联网检索官方记录，查到的字段直接更新对应赛事（覆盖已有填写），来源与核实日期同步更新。逐场限速执行，避免被搜索站拦截。',
+    okText: '开始批量检索',
+    onOk: async () => {
+      batchRechecking.value = true;
+      batchSummary.value = [];
+      let ok = 0;
+      for (let i = 0; i < targets.length; i++) {
+        const race = targets[i];
+        batchProgress.value = `批量检索中 ${i + 1}/${targets.length}：${race.name}`;
+        try {
+          const summary = await recheckRace(race);
+          if (summary.startsWith('已补全')) ok++;
+          batchSummary.value = [...batchSummary.value, `${race.name}：${summary}`];
+        } catch (e) {
+          batchSummary.value = [...batchSummary.value, `${race.name}：检索失败 ${errorMessage(e)}`];
+        }
+        if (i < targets.length - 1) await new Promise(r => setTimeout(r, 1500));
+      }
+      batchProgress.value = '';
+      batchRechecking.value = false;
+      await load();
+      message.success(`批量检索完成：${ok}/${targets.length} 场已补全，明细见列表上方汇总`, 6);
+    },
+  });
 }
 async function save() {
   const data: Record<string, unknown> = {};
@@ -542,12 +604,18 @@ onMounted(() => { load(); loadSyncLogs(); loadReviews(); });
     <div class="race-toolbar">
       <a-input v-model:value="keyword" placeholder="搜索赛事、城市" allow-clear style="width:240px" @press-enter="load" @change="load" />
       <span class="tools">
+        <a-button :disabled="!selectedRaceIds.length" :loading="batchRechecking" @click="batchRecheck">批量检索补全{{ selectedRaceIds.length ? `（${selectedRaceIds.length}）` : '' }}</a-button>
         <a-button @click="openQuad">批量 AI 配图（四宫格）</a-button>
         <a-button type="primary" @click="openCreate">新增赛事</a-button>
       </span>
     </div>
+    <p v-if="batchProgress" class="quad-tip">{{ batchProgress }}</p>
+    <div v-if="batchSummary.length" class="panel" style="margin-bottom:12px">
+      <strong>批量检索结果汇总</strong>
+      <p v-for="(line, i) in batchSummary" :key="i" class="quad-tip" style="margin:4px 0">{{ line }}</p>
+    </div>
     <section class="panel race-table-panel">
-    <a-table :data-source="races" row-key="id" :pagination="{ pageSize: 10, showSizeChanger: true, pageSizeOptions: ['10', '20', '50'], showTotal: (t: number) => '共 ' + t + ' 场' }">
+    <a-table :data-source="races" row-key="id" :row-selection="rowSelection" :pagination="{ pageSize: 10, showSizeChanger: true, pageSizeOptions: ['10', '20', '50'], showTotal: (t: number) => '共 ' + t + ' 场' }">
       <a-table-column title="图片" width="92">
         <template #default="{ record }"><img v-if="record.imageUrl" :src="record.imageUrl" class="race-thumb" alt="" /><span v-else class="no-image">默认图</span></template>
       </a-table-column>
@@ -565,6 +633,7 @@ onMounted(() => { load(); loadSyncLogs(); loadReviews(); });
         <template #default="{ record }">
           <a-button size="small" type="link" @click="openEdit(record)">编辑</a-button>
           <a-button size="small" type="link" @click="openCopy(record)">复制</a-button>
+          <a-button size="small" type="link" :loading="recheckingIds.includes(record.id)" @click="recheckOne(record)">检索检查</a-button>
           <a-button size="small" type="link" @click="openRoute(record)">轨迹</a-button>
           <a-button size="small" type="link" danger @click="remove(record)">删除</a-button>
         </template>
@@ -577,28 +646,18 @@ onMounted(() => { load(); loadSyncLogs(); loadReviews(); });
       :body-style="{ maxHeight: 'calc(100vh - 220px)', overflowY: 'auto', paddingRight: '4px' }">
       <div class="search-panel">
         <div class="search-row">
-          <span class="search-tip">填好名称、城市、省份、年份后，可联网检索官方记录补全（先预览勾选，不直接保存）</span>
+          <span class="search-tip">填好名称、城市、省份、年份后，可联网检索官方记录，查到字段直接填入表单（保存仍需点保存）</span>
           <a-input v-model:value="searchYear" type="number" placeholder="年份" style="width:96px" />
           <a-button :loading="searching" @click="runSearch">检索补全</a-button>
         </div>
         <template v-if="searchResult">
           <p class="quad-tip" style="margin-top:8px">{{ searchResult.message }}（核实日期 {{ searchResult.verifiedAt }}）</p>
-          <div v-if="searchFieldKeys.length" class="search-fields">
-            <label v-for="key in searchFieldKeys" :key="key" class="search-field">
-              <a-checkbox :checked="searchChecked.includes(key)"
-                @change="(e: any) => toggleSearchField(key, e.target.checked)" />
-              <span class="search-field-label">{{ fieldLabel(key) }}</span>
-              <span class="search-field-value">{{ searchResult.fields[key] }}</span>
-              <span v-if="form[key] && String(form[key]) !== searchResult.fields[key]" class="quad-meta">当前：{{ form[key] }}</span>
-            </label>
-          </div>
           <p v-if="searchResult.sources.length" class="search-sources">
             来源：<a v-for="s in searchResult.sources" :key="s.url" :href="s.url" target="_blank" rel="noopener noreferrer">{{ s.host }}{{ s.official ? '（官方）' : '' }}</a>
           </p>
-          <div v-if="searchFieldKeys.length" class="ai-actions" style="margin-top:8px">
-            <a-button @click="searchResult = null">取消预览</a-button>
-            <a-button type="primary" @click="applySearch">采纳勾选字段填入表单</a-button>
-          </div>
+          <p v-if="searchResult.candidates?.length" class="search-sources">
+            候选链接（可手动打开核对）：<a v-for="s in searchResult.candidates" :key="'c'+s.url" :href="s.url" target="_blank" rel="noopener noreferrer">{{ s.title || s.host }}{{ s.official ? '（官方）' : '' }}</a>
+          </p>
         </template>
       </div>
       <a-form layout="vertical" class="race-edit-form">
