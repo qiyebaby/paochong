@@ -31,6 +31,12 @@ const grouped = computed(() => announcementCategories.map(c => ({
 const currentRoute = computed(() =>
   routeCategories.value.find(c => c.category === activeCategory.value) ?? routeCategories.value[0]);
 const categoryLabel = (c: string) => c === '全程' ? '全程马拉松' : c === '半程' ? '半程马拉松' : c;
+// 组别奖牌图标：全马 42 / 半马 21 / 其他按距离取整；有公开实测样本或官方图彩色、无轨迹灰色
+const categoryHasRoute = (c: RaceRouteCategory) => c.sampleCount > 0 || !!c.officialImageUrl || c.points.length > 0;
+const categoryIconText = (c: RaceRouteCategory) =>
+  c.category === '全程' ? '42' : c.category === '半程' ? '21' : String(Math.round(c.distanceM / 1000));
+const categoryIconClass = (c: RaceRouteCategory) =>
+  !categoryHasRoute(c) ? 'none' : c.category === '全程' ? 'full' : c.category === '半程' ? 'half' : 'other';
 
 // 统一 16px 线性图标（viewBox 24），档案与基本信息共用，保证图标同尺寸、标签同宽对齐
 const icons: Record<string, string> = {
@@ -241,10 +247,16 @@ watch(() => props.id, () => { shareOpen.value = false; load(); });
             <strong>{{ e.year }}</strong><span>{{ e.label }}</span>
           </button>
         </div>
-        <div v-if="routeCategories.length > 1" class="category-tabs" role="tablist" aria-label="组别">
+        <div v-if="routeCategories.length" class="category-tabs" role="tablist" aria-label="组别">
           <button v-for="c in routeCategories" :key="c.category" role="tab"
             :class="{ on: currentRoute?.category === c.category }"
-            @click="activeCategory = c.category">{{ categoryLabel(c.category) }}</button>
+            :title="categoryHasRoute(c) ? '已有轨迹' : '暂无轨迹'"
+            @click="activeCategory = c.category">
+            <svg class="cat-medal" :class="categoryIconClass(c)" viewBox="0 0 24 24" aria-hidden="true">
+              <path class="ribbon" d="M8.5 3L12 9l3.5-6h-2.2L12 5.6 10.7 3z" />
+              <circle cx="12" cy="15.5" r="6.5" />
+              <text x="12" y="18.2" text-anchor="middle">{{ categoryIconText(c) }}</text>
+            </svg>{{ categoryLabel(c.category) }}</button>
         </div>
         <template v-if="currentRoute">
           <p class="route-note">
@@ -426,8 +438,16 @@ h2{margin:0;font-size:18px}
 .year-card.on{border-color:#6d4fc2;background:rgba(109,79,194,.08);box-shadow:inset 0 0 0 1px #6d4fc2}
 .year-card.on strong{color:#6d4fc2}
 .category-tabs{display:flex;gap:22px;margin-top:12px;border-bottom:1px solid var(--border,#e5e7eb)}
-.category-tabs button{border:0;background:none;cursor:pointer;padding:8px 2px;font-size:15px;color:var(--muted,#5b6f62);border-bottom:2px solid transparent;margin-bottom:-1px}
+.category-tabs button{display:inline-flex;align-items:center;gap:6px;border:0;background:none;cursor:pointer;padding:8px 2px;font-size:15px;color:var(--muted,#5b6f62);border-bottom:2px solid transparent;margin-bottom:-1px}
 .category-tabs button.on{color:var(--text,#26352d);font-weight:700;border-bottom-color:#6d4fc2}
+.cat-medal{width:22px!important;height:22px!important;flex-shrink:0}
+.cat-medal circle{fill:currentColor}
+.cat-medal .ribbon{fill:currentColor;opacity:.55}
+.cat-medal text{fill:#fff;font-size:7.5px;font-weight:800}
+.cat-medal.full{color:#d97706}
+.cat-medal.half{color:#0e9f6e}
+.cat-medal.other{color:#6d4fc2}
+.cat-medal.none{color:#b6beb8}
 .route-note{margin:10px 0;padding:6px 10px;border-left:3px solid #6d4fc2;background:rgba(109,79,194,.07);border-radius:0 8px 8px 0;color:var(--muted,#5b6f62);font-size:12px;line-height:1.5}
 .route-empty{flex:1;min-height:420px;display:flex;align-items:center;justify-content:center;color:var(--muted,#84938a);background:var(--soft,#f3f6f4);border-radius:10px;font-size:14px;padding:20px;text-align:center}
 .official-img{width:100%;max-height:560px;object-fit:contain;background:var(--soft,#f3f6f4);border-radius:10px}
