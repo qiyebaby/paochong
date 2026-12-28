@@ -264,7 +264,7 @@ watch(() => props.id, () => { shareOpen.value = false; load(); });
             <span v-if="currentRoute.sampleCount">当前{{ categoryLabel(currentRoute.category) }}已公开 {{ currentRoute.sampleCount }} 条样本。</span>
           </p>
           <RaceRouteMap v-if="routeMode === 'measured' && currentRoute.points.length"
-            :key="currentRoute.category" :points="currentRoute.points" :height="420" />
+            :key="currentRoute.category" :points="currentRoute.points" :height="380" />
           <div v-else-if="routeMode === 'measured'" class="route-empty">
             暂无实测轨迹{{ currentRoute.myCandidates.length ? '，把你的参赛轨迹分享出来，帮后来跑友看清路线' : '' }}
           </div>
@@ -336,14 +336,15 @@ watch(() => props.id, () => { shareOpen.value = false; load(); });
         </div>
         <p class="splits-note">分圈由已公开实测轨迹计算（不含分享者个人数据）；配速建议按坡度以平地 5'00"/km 为基准估算增减秒数，仅供参考。</p>
       </section>
-      <section class="panel splits-side-panel">
-        <div class="profile-column">
+      <div class="splits-side-column">
+        <section class="panel elevation-panel">
           <div class="profile-wrap">
             <ActivitySeriesChart v-if="elevationSeriesPoints.length >= 2" :key="currentRoute?.category"
               title="海拔变化趋势" metric="altitude" :points="elevationSeriesPoints" source="轨迹采样" />
             <div v-else class="profile-empty">该轨迹无海拔数据，暂无海拔剖面</div>
           </div>
-          <section v-if="measuredSummary" class="measured-summary">
+        </section>
+        <section v-if="measuredSummary" class="panel measured-summary">
             <h3>跑友实测汇总</h3>
             <div class="summary-grid">
               <div v-for="item in summaryItems" :key="item.label" class="summary-item">
@@ -351,9 +352,8 @@ watch(() => props.id, () => { shareOpen.value = false; load(); });
               </div>
             </div>
             <p class="summary-note">基于已公开实测样本聚合，多份取平均；平均坡度=累计爬升/实测距离，最大坡度为分圈坡度绝对值最大者。</p>
-          </section>
-        </div>
-      </section>
+        </section>
+      </div>
     </div>
 
     <section v-if="hasAnnouncements" class="panel">
@@ -390,9 +390,9 @@ watch(() => props.id, () => { shareOpen.value = false; load(); });
 </template>
 
 <style scoped>
-.race-detail{display:flex;flex-direction:column;gap:14px}
+.race-detail{display:flex;flex-direction:column;gap:12px}
 .panel{width:100%;background:var(--surface,#fff);border:1px solid var(--border,#e5e7eb);border-radius:14px;padding:14px 18px}
-.hero{display:flex;justify-content:space-between;gap:22px;align-items:center;padding:18px 22px;background:linear-gradient(120deg,#e9f5ed,#f6f9f7);color:#26352d}
+.hero{display:flex;justify-content:space-between;gap:20px;align-items:center;padding:14px 20px;background:linear-gradient(120deg,#e9f5ed,#f6f9f7);color:#26352d}
 :global([data-theme='dark'] .hero){background:linear-gradient(120deg,#123324,#0f1f17);color:#e6f2ea}
 .hero h1{margin:0 0 8px;font-size:26px;line-height:1.3;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .hero p{margin:0;color:#5b6f62;font-size:15px;line-height:1.6}
@@ -402,7 +402,7 @@ watch(() => props.id, () => { shareOpen.value = false; load(); });
 .warn{color:#d97706!important;margin-top:6px!important}
 .actions{display:flex;gap:8px;flex-shrink:0;flex-wrap:wrap;align-items:center}
 h2{margin:0;font-size:18px}
-.hero-thumb{width:248px;aspect-ratio:16/9;object-fit:cover;border-radius:12px;flex-shrink:0}
+.hero-thumb{width:224px;aspect-ratio:16/9;object-fit:cover;border-radius:12px;flex-shrink:0}
 .hero-main{flex:1;min-width:0}
 .fav-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border:0;border-radius:50%;background:transparent;cursor:pointer;padding:0}
 .fav-btn:hover{background:rgba(245,166,35,.14)}
@@ -426,21 +426,22 @@ h2{margin:0;font-size:18px}
 .detail-columns{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:stretch}
 .route-panel,.profile-panel{display:flex;flex-direction:column;height:100%}
 @media(max-width:1100px){.detail-columns{grid-template-columns:1fr}}
+.route-panel{padding:12px 16px}
 .route-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .route-switch{display:inline-flex;background:var(--soft,#eef3f0);border-radius:99px;padding:3px}
-.route-switch button{border:0;background:transparent;cursor:pointer;padding:5px 16px;border-radius:99px;font-size:13px;color:var(--muted,#5b6f62)}
+.route-switch button{border:0;background:transparent;cursor:pointer;padding:4px 14px;border-radius:99px;font-size:13px;color:var(--muted,#5b6f62)}
 .route-switch button.on{background:#6d4fc2;color:#fff;font-weight:600}
-.year-switch{display:flex;gap:8px;margin-top:12px;overflow-x:auto;padding-bottom:2px}
-.year-card{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:1px;min-width:76px;padding:7px 12px;border:1px solid var(--border,#e5e7eb);border-radius:10px;background:var(--surface,#fff);cursor:pointer;color:var(--muted,#5b6f62)}
-.year-card strong{font-size:16px;line-height:1.25;color:var(--text,#26352d)}
-.year-card span{font-size:11.5px;line-height:1.3;white-space:nowrap}
+.year-switch{display:flex;gap:6px;margin-top:8px;overflow-x:auto;padding-bottom:1px}
+.year-card{flex:0 0 auto;display:flex;flex-direction:row;align-items:baseline;gap:6px;min-width:0;padding:4px 10px;border:1px solid var(--border,#e5e7eb);border-radius:8px;background:var(--surface,#fff);cursor:pointer;color:var(--muted,#5b6f62)}
+.year-card strong{font-size:14px;line-height:1.3;color:var(--text,#26352d)}
+.year-card span{font-size:11px;line-height:1.3;white-space:nowrap}
 .year-card:hover{border-color:#2e7d4f}
 .year-card.on{border-color:#6d4fc2;background:rgba(109,79,194,.08);box-shadow:inset 0 0 0 1px #6d4fc2}
 .year-card.on strong{color:#6d4fc2}
-.category-tabs{display:flex;gap:22px;margin-top:12px;border-bottom:1px solid var(--border,#e5e7eb)}
-.category-tabs button{display:inline-flex;align-items:center;gap:6px;border:0;background:none;cursor:pointer;padding:8px 2px;font-size:15px;color:var(--muted,#5b6f62);border-bottom:2px solid transparent;margin-bottom:-1px}
+.category-tabs{display:flex;gap:20px;margin-top:6px;border-bottom:1px solid var(--border,#e5e7eb)}
+.category-tabs button{display:inline-flex;align-items:center;gap:5px;border:0;background:none;cursor:pointer;padding:5px 2px;font-size:14.5px;color:var(--muted,#5b6f62);border-bottom:2px solid transparent;margin-bottom:-1px}
 .category-tabs button.on{color:var(--text,#26352d);font-weight:700;border-bottom-color:#6d4fc2}
-.cat-medal{width:22px!important;height:22px!important;flex-shrink:0}
+.cat-medal{width:20px!important;height:20px!important;flex-shrink:0}
 .cat-medal circle{fill:currentColor}
 .cat-medal .ribbon{fill:currentColor;opacity:.55}
 .cat-medal text{fill:#fff;font-size:7.5px;font-weight:800}
@@ -448,8 +449,8 @@ h2{margin:0;font-size:18px}
 .cat-medal.half{color:#0e9f6e}
 .cat-medal.other{color:#6d4fc2}
 .cat-medal.none{color:#b6beb8}
-.route-note{margin:10px 0;padding:6px 10px;border-left:3px solid #6d4fc2;background:rgba(109,79,194,.07);border-radius:0 8px 8px 0;color:var(--muted,#5b6f62);font-size:12px;line-height:1.5}
-.route-empty{flex:1;min-height:420px;display:flex;align-items:center;justify-content:center;color:var(--muted,#84938a);background:var(--soft,#f3f6f4);border-radius:10px;font-size:14px;padding:20px;text-align:center}
+.route-note{margin:8px 0;padding:5px 10px;border-left:3px solid #6d4fc2;background:rgba(109,79,194,.07);border-radius:0 8px 8px 0;color:var(--muted,#5b6f62);font-size:12px;line-height:1.5}
+.route-empty{flex:1;min-height:380px;display:flex;align-items:center;justify-content:center;color:var(--muted,#84938a);background:var(--soft,#f3f6f4);border-radius:10px;font-size:14px;padding:20px;text-align:center}
 .official-img{width:100%;max-height:560px;object-fit:contain;background:var(--soft,#f3f6f4);border-radius:10px}
 .profile-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .profile-upload{display:flex;align-items:center;gap:8px;flex-shrink:0}
@@ -466,7 +467,10 @@ h2{margin:0;font-size:18px}
 .share-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
 .splits-columns{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:stretch}
 @media(max-width:1100px){.splits-columns{grid-template-columns:1fr}}
-.splits-panel,.splits-side-panel{display:flex;flex-direction:column;height:100%}
+.splits-panel{display:flex;flex-direction:column;height:100%}
+.splits-side-column{display:flex;flex-direction:column;gap:14px;height:100%;min-width:0}
+.elevation-panel{display:flex;flex-direction:column}
+.splits-side-column>.measured-summary{flex:1}
 .splits-table-wrap{flex:1;min-height:0;overflow:auto;max-height:560px;margin-top:12px;border:1px solid var(--border,#eef1ee);border-radius:10px}
 .splits-table{width:100%;border-collapse:collapse;font-size:14px}
 .splits-table th{position:sticky;top:0;background:var(--soft,#f3f6f4);color:var(--muted,#5b6f62);font-weight:600;padding:11px 10px;text-align:center;white-space:nowrap}
@@ -474,8 +478,7 @@ h2{margin:0;font-size:18px}
 .profile-wrap{display:flex;align-items:flex-start}
 .profile-wrap>:deep(.overview-chart){flex:1;width:100%}
 .profile-empty{flex:1;display:flex;align-items:center;justify-content:center;border:1px solid var(--border,#eef1ee);border-radius:10px;color:var(--muted,#84938a);font-size:14px;min-height:240px}
-.profile-column{flex:1;display:flex;flex-direction:column;gap:14px;min-width:0;justify-content:space-between}
-.measured-summary{border-top:1px solid var(--border,#eef1ee);padding-top:14px}
+.measured-summary{display:flex;flex-direction:column;justify-content:center}
 .measured-summary h3{margin:0 0 12px;font-size:15px;font-weight:650}
 .summary-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px 18px}
 @media(max-width:640px){.summary-grid{grid-template-columns:repeat(2,1fr)}}
