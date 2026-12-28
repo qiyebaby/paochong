@@ -368,4 +368,107 @@ class RaceSearchLogicTest {
         assertEquals("全马6小时、半马3小时", g.get("cutoffTime"));
         assertEquals("2025横琴人寿保险横琴马拉松", g.get("name"), "汉字间空格归一化后全称含保险");
     }
+
+    /** 单个分项不当总规模：只抓到全马4000留空；分项规模误采为总规模也留空。 */
+    @Test void singleScalePartLeftBlank() {
+        var a = RaceSearchService.parseFields(
+            "2025横琴马拉松 比赛时间：2025年12月28日。全程马拉松 半程马拉松 马拉松项目4000人。",
+            2025, "横琴马拉松", "", "");
+        assertFalse(a.containsKey("scale"), "只抓到全马分项4000不应填总规模");
+        var b = RaceSearchService.parseFields(
+            "2025横琴马拉松 全程马拉松 半程马拉松 赛事规模4000人 马拉松项目4000人。",
+            2025, "横琴马拉松", "", "");
+        assertFalse(b.containsKey("scale"), "总规模等于单分项多半误采，宁留空");
+        var c = RaceSearchService.parseFields(
+            "2025横琴马拉松 全程马拉松 半程马拉松 全马4000、半马12000，1.6万人参赛。",
+            2025, "横琴马拉松", "", "");
+        assertEquals("16000", c.get("scale"), "摘要写法分项无「人」也应相加");
+    }
+
+    /** 起终点尾部残留清洗。 */
+    @Test void pointTailResidueCleaned() {
+        var f = RaceSearchService.parseFields(
+            "2025横琴马拉松 起点：横琴金融岛中央公园　　【点击报名】，终点：横琴金融岛中央公园　　【。",
+            2025, "横琴马拉松", "", "");
+        assertEquals("横琴金融岛中央公园", f.get("startPoint"));
+        assertEquals("横琴金融岛中央公园", f.get("finishPoint"));
+    }
+
+    /** 官网直抓：搜索只给官网首页，站内规程/报名须知链接深挖补报名期费用关门规模级别。 */
+    @Test void officialSiteDeepFetch() {
+        RaceSearchService.Transport mock = url -> {
+            if (url.contains("baidu.com/s"))
+                return "<div class=\"result c-container\" mu=\"https://www.hengqinmarathon.com/\">"
+                    + "<h3 class=\"t\"><a href=\"http://www.baidu.com/link?url=a\">2025横琴马拉松官网</a></h3></div>";
+            if (url.equals("https://www.hengqinmarathon.com/"))
+                return "<html><body>2025横琴人寿保险横琴马拉松 比赛时间：2025年12月28日 上午7:30。"
+                    + "全程马拉松 半程马拉松。"
+                    + "<a href=\"/race-255.html\">竞赛规程</a><a href=\"/news/reg.html\">报名须知</a></body></html>";
+            if (url.contains("race-255"))
+                return "<html><body>横琴人寿保险横琴马拉松竞赛规程 全程马拉松 半程马拉松。"
+                    + "马拉松项目4000人，半程马拉松项目12000人，欢乐跑4000人。"
+                    + "关门时间表：21.0975公里 3小时 42.195公里 6小时。中国田径协会A类赛事。</body></html>";
+            if (url.contains("news/reg"))
+                return "<html><body>2025横琴马拉松报名须知 报名时间2025年9月26日至10月8日。"
+                    + "报名费：马拉松项目 人民币200元 半程马拉松 人民币200元。</body></html>";
+            return "<html>无结果</html>";
+        };
+        var result = new RaceSearchService(mock).search(
+            new RaceSearchService.SearchInput("横琴马拉松", "", "", 2025));
+        assertEquals("2025-09-26", result.fields().get("registrationStart"), "报名须知页深挖报名期");
+        assertEquals("2025-10-08", result.fields().get("registrationEnd"));
+        assertTrue(result.fields().getOrDefault("entryFee", "").contains("200"), result.fields().toString());
+        assertEquals("全马6小时、半马3小时", result.fields().get("cutoffTime"), "规程页深挖关门");
+        assertEquals("16000", result.fields().get("scale"), "规程页分项相加");
+        assertEquals("A", result.fields().get("levelCaa"));
+    }
+
+    /** 搜索摘要作字段来源 + 百度百科候选解析：候选页抓不到时摘要补报名期/规模分项。 */
+    @Test void searchSnippetAndBaikeParsed() {
+        RaceSearchService.Transport mock = url -> {
+            if (url.contains("baidu.com/s"))
+                return "<div class=\"result c-container\" mu=\"https://www.hengqin.gov.cn/post_9.html\">"
+                    + "<h3 class=\"t\"><a href=\"http://www.baidu.com/link?url=a\">2025横琴马拉松报名开启</a></h3>"
+                    + "<div class=\"c-abstract\">2025横琴人寿保险横琴马拉松12月28日开跑，报名9月26日至10月8日，"
+                    + "全马4000、半马12000，1.6万人参赛，报名费200元。</div></div>"
+                    + "<div class=\"result c-container\" mu=\"https://baike.baidu.com/item/hengqin\">"
+                    + "<h3 class=\"t\"><a href=\"http://www.baidu.com/link?url=b\">横琴马拉松_百度百科</a></h3>"
+                    + "<div class=\"c-abstract\">横琴马拉松创办于2018年，2025年为第六届，赛事规模16000人。</div></div>";
+            if (url.contains("hengqin.gov.cn") || url.contains("baike.baidu.com"))
+                throw new java.io.IOException("blocked");
+            return "<html>无结果</html>";
+        };
+        var result = new RaceSearchService(mock).search(
+            new RaceSearchService.SearchInput("横琴马拉松", "", "", 2025));
+        assertEquals("2025-09-26", result.fields().get("registrationStart"), "百度摘要补报名期");
+        assertEquals("2025-10-08", result.fields().get("registrationEnd"));
+        assertEquals("16000", result.fields().get("scale"), "摘要分项相加");
+        assertTrue(result.fields().getOrDefault("entryFee", "").contains("200"));
+        assertEquals("第六届", result.fields().get("edition"), "百度百科摘要补届次");
+    }
+
+    /** 可用引擎少时不提前停：仅百度+360成功也要继续换查询变体（报名须知）。 */
+    @Test void fewEnginesKeepTryingQueryVariants() {
+        java.util.List<String> baiduQueries = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        RaceSearchService.Transport mock = url -> {
+            if (url.contains("baidu.com/s")) {
+                baiduQueries.add(java.net.URLDecoder.decode(url, java.nio.charset.StandardCharsets.UTF_8));
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < 9; i++)
+                    sb.append("<div class=\"result c-container\" mu=\"https://www.hengqinmarathon.com/race-")
+                      .append(i).append(".html\"><h3 class=\"t\"><a href=\"http://www.baidu.com/link?url=")
+                      .append(i).append("\">2025横琴马拉松竞赛规程</a></h3></div>");
+                return sb.toString();
+            }
+            if (url.contains("so.com"))
+                return "<li><h3 class=\"res-title\"><a href=\"https://www.so.com/link?m=x\" "
+                    + "data-mdurl=\"https://www.hengqin.gov.cn/p.html\">2025横琴马拉松</a></h3></li>";
+            if (url.contains("sogou.com") || url.contains("duckduckgo") || url.contains("bing.com"))
+                throw new java.net.http.HttpTimeoutException("request timed out");
+            return "<html><body>2025横琴马拉松 比赛时间：2025年12月28日 全程马拉松 半程马拉松</body></html>";
+        };
+        new RaceSearchService(mock).search(new RaceSearchService.SearchInput("横琴马拉松", "", "", 2025));
+        assertTrue(baiduQueries.stream().anyMatch(q -> q.contains("报名须知")),
+            "仅2个引擎成功时应继续尝试报名须知查询变体：" + baiduQueries);
+    }
 }

@@ -33,12 +33,20 @@ public class RaceSearchService {
             this(name, city, province, year, null, null);
         }
     }
-    public record Source(String title, String url, String host, boolean official) {}
+    /** snippet：搜索引擎结果摘要文本（标题+摘要本身常含报名期/规模分项，作为低权重字段来源）。 */
+    public record Source(String title, String url, String host, boolean official, String snippet) {
+        public Source(String title, String url, String host, boolean official) {
+            this(title, url, host, official, "");
+        }
+    }
     /** 单个搜索引擎的诊断状态：成功/无相关结果/无结果/超时/连接失败/被拦截/验证码拦截/HTTP 错误。 */
     public record EngineStatus(String engine, String state, String detail) {}
     public record SearchResult(Map<String, String> fields, List<Source> sources, List<Source> candidates,
                                String message, String verifiedAt, List<EngineStatus> engines, String note) {}
     record FetchResult(String body, int status, String error) {}
+    /** 单页解析结果：来源、合并权重、字段、规模分项（跨页拼分项用）。 */
+    private record PageFields(Source source, int weight, Map<String, String> fields,
+                              Map<String, Integer> scaleParts) {}
 
     /** HTTP 传输抽象：生产走 HttpClient，测试注入 mock 页面。 */
     interface Transport {
@@ -79,28 +87,41 @@ public class RaceSearchService {
         String city = in.city() == null ? "" : in.city().trim();
         String province = in.province() == null ? "" : in.province().trim();
         String core = coreName(name);
-        // 规程页优先：报名费/关门/级别多在组委会官网竞赛规程页，查询变体直指官网规程
-        List<String> queries = List.of(
+        // 规程页优先：报名费/关门/级别多在组委会官网竞赛规程页，查询变体直指官网规程/报名须知
+        List<String> queries = new ArrayList<>(List.of(
             year + " " + core + " 官方 竞赛规程 报名费 关门时间",
             year + " " + core + " 组委会官网 规程",
+            year + " " + core + " 报名须知 报名时间 报名费",
             year + " " + core,
             (city.isBlank() ? province : city) + " " + core + " " + year + " 组委会 报名",
             year + " " + core + " site:gov.cn",
             year + " " + core + " site:marathon.org.cn",
-            year + " " + core + " 竞赛规程 起跑时间 关门时间");
+            year + " " + core + " 竞赛规程 起跑时间 关门时间",
+            core + " 官网 竞赛规程 报名须知",
+            core + " 百度百科 届次 规模"));
         LinkedHashMap<String, Source> candidates = new LinkedHashMap<>();
         Map<String, EngineStatus> engineStatus = new LinkedHashMap<>();
         Set<String> hardFailed = new HashSet<>();
+        Set<String> siteQueriesAdded = new HashSet<>();
         var pool = java.util.concurrent.Executors.newFixedThreadPool(ENGINES.size());
         try {
-            for (String q : queries) {
+            for (int qi = 0; qi < queries.size(); qi++) {
+                String q = queries.get(qi);
                 for (Source s : searchEngines(pool, q, core, city, year, engineStatus, hardFailed))
                     candidates.putIfAbsent(s.url(), s);
-                // 不因候选够数就提前停：须已有官方/规程候选，否则报名费/关门等规程字段查不到（2025横琴实测）
+                // 发现组委会官网域名后追加 site: 定向查询（规程/报名页常不被通用查询收录）
+                for (Source s : candidates.values()) {
+                    if (isVerifiedSource(s) && s.host().contains("marathon")
+                            && siteQueriesAdded.add(s.host()))
+                        queries.add(qi + 1, year + " " + core + " site:" + s.host() + " 规程 报名");
+                }
+                // 不因候选够数就提前停：须已有官方/规程候选，否则报名费/关门等规程字段查不到（2025横琴实测）；
+                // 可用引擎少（成功≤2，如仅百度+360）时更不能停，继续换查询变体重试补候选
                 boolean hasOfficialRule = candidates.values().stream().anyMatch(s -> s.official()
                     && (s.title().contains("规程") || s.title().contains("报名") || s.host().contains("marathon")));
-                if (candidates.size() >= 8 && hasOfficialRule) break;
-                if (candidates.size() >= 16) break;
+                long okEngines = engineStatus.values().stream().filter(e -> "成功".equals(e.state())).count();
+                if (candidates.size() >= 8 && hasOfficialRule && okEngines >= 3) break;
+                if (candidates.size() >= 20 && hasOfficialRule) break;
             }
         } finally { pool.shutdownNow(); }
         List<EngineStatus> engines = ENGINES.stream()
@@ -112,20 +133,38 @@ public class RaceSearchService {
             .limit(MAX_PAGES).toList();
         // 同年多场消歧：先逐页解析并按比赛日期分组，字段不得跨场次混选。
         // 2025 横琴一年两场（3月上一届延期、12月当年届），旧逻辑按权重混选会把3月日期/规模与12月报名拼在一起。
-        record PageFields(Source source, int weight, Map<String, String> fields) {}
         List<PageFields> pages = new ArrayList<>();
+        Map<String, String> fetchedHtml = new LinkedHashMap<>();
         int fetched = 0, relevantPages = 0;
         for (Source s : ranked) {
             String html = fetchWithRetry(s.url());
             if (html == null || html.isBlank()) continue;
             fetched++;
+            fetchedHtml.put(s.url(), html);
             String text = htmlToText(html);
             if (!relevant(text + " " + s.title(), name, city, year, s)) continue;
             relevantPages++;
             Map<String, String> parsed = parseFields(s.title() + " " + text, year, core, city, province);
             if (parsed.isEmpty()) continue;
-            pages.add(new PageFields(s, sourceWeight(s), parsed));
+            pages.add(new PageFields(s, sourceWeight(s), parsed,
+                parseScaleParts(normalizeText(s.title() + " " + text))));
             // 不设字段数上限提前停：起跑/关门等常在后续规程页，截断会丢字段
+        }
+        // 官网直抓深挖：报名期/费用/关门/规模分项/级别多在组委会官网规程与报名须知页，
+        // 搜索引擎未收录时从官网首页站内链接发现；政府公告页同理深挖站内报名/规程链接。
+        int[] deep = deepFetchOfficial(pages, fetchedHtml, candidates, name, core, city, province, year);
+        fetched += deep[0]; relevantPages += deep[1];
+        // 搜索引擎摘要也是字段来源：百度等摘要本身常含报名期/规模分项/费用，
+        // 候选页抓不到或正文缺字段时摘要补位；权重封顶低于正文，官方页正文优先覆盖。
+        for (Source s : candidates.values()) {
+            if (s.snippet() == null || s.snippet().length() < 20) continue;
+            String text = s.title() + " " + s.snippet();
+            if (!relevant(text, name, city, year, s)
+                    && !(text.contains(core) && text.contains(String.valueOf(year)))) continue;
+            Map<String, String> parsed = parseFields(text, year, core, city, province);
+            if (parsed.isEmpty()) continue;
+            pages.add(new PageFields(s, Math.min(sourceWeight(s), 45), parsed,
+                parseScaleParts(normalizeText(text))));
         }
         LocalDate anchor = parseIso(in.anchorDate());
         List<LocalDate> known = in.knownRaceDates() == null ? List.of()
@@ -172,6 +211,31 @@ public class RaceSearchService {
             }
         }
         if (targetDate != null) fields.put("raceDate", targetDate.toString());
+        // 规模跨页拼分项：一页只有全马4000、另一页只有半马12000时相加为16000；
+        // 只拼到单个分项不填（4000不是总规模，填了误导），留空并在提示中说明。
+        if (!fields.containsKey("scale") && !used.isEmpty()) {
+            Map<String, Integer> parts = new LinkedHashMap<>();
+            for (PageFields pg : pages) {
+                LocalDate d = parseIso(pg.fields().get("raceDate"));
+                if (d != null && targetDate != null && !d.equals(targetDate)) continue;
+                if (d == null && distinctDates.size() > 1) continue; // 无日期页分项可能串场
+                pg.scaleParts().forEach(parts::putIfAbsent);
+            }
+            List<String> ev = fields.getOrDefault("events", "").isBlank() ? List.of()
+                : List.of(fields.get("events").split("、"));
+            boolean completeParts = !ev.isEmpty() && parts.keySet().containsAll(
+                ev.stream().filter(e -> !e.equals("10公里")).toList()) && parts.size() >= 2;
+            if (completeParts)
+                fields.put("scale", String.valueOf(parts.values().stream().mapToInt(Integer::intValue).sum()));
+            else if (!parts.isEmpty())
+                note = (note.isBlank() ? "" : note + "；")
+                    + "规模只查到分项（" + parts.entrySet().stream()
+                        .map(e -> e.getKey() + e.getValue() + "人")
+                        .collect(java.util.stream.Collectors.joining("、"))
+                    + "），未填总规模以免误导，请核对后手动填写";
+            else if (fields.containsKey("events"))
+                note = (note.isBlank() ? "" : note + "；") + "规模未查到总人数，已留空待官方确认";
+        }
         // 核实来源只认官方/政府/田协/组委会官网，非官方不作 sourceUrl
         used.stream().filter(RaceSearchService::isVerifiedSource).findFirst().ifPresent(s -> {
             fields.put("sourceUrl", s.url());
@@ -301,14 +365,14 @@ public class RaceSearchService {
         while (mu.find() && out.size() < 10) {
             String url = decode(mu.group(1));
             String title = decode(stripTags(mu.group(2))).trim();
-            if (isHttp(url) && !title.isBlank()) out.putIfAbsent(url, source(title, url));
+            if (isHttp(url) && !title.isBlank()) out.putIfAbsent(url, source(title, url, snippetOf(html, mu.start(), 2500)));
         }
         Matcher h3 = Pattern.compile("<h3[^>]*>\\s*<a[^>]+href=\"([^\"]+)\"[^>]*>(.*?)</a>", Pattern.DOTALL).matcher(html);
         while (h3.find() && out.size() < 10) {
             String url = decode(h3.group(1));
             String title = decode(stripTags(h3.group(2))).trim();
             if (isHttp(url) && !title.isBlank() && out.values().stream().noneMatch(s -> s.title().equals(title)))
-                out.putIfAbsent(url, source(title, url));
+                out.putIfAbsent(url, source(title, url, snippetOf(html, h3.start(), 2500)));
         }
         return new ArrayList<>(out.values());
     }
@@ -336,7 +400,7 @@ public class RaceSearchService {
             if (url.startsWith("//")) url = "https:" + url;
             else if (url.startsWith("/")) url = base + url;
             String title = decode(stripTags(m.group(2))).trim();
-            if (isHttp(url) && !title.isBlank()) out.putIfAbsent(url, source(title, url));
+            if (isHttp(url) && !title.isBlank()) out.putIfAbsent(url, source(title, url, snippetOf(html, m.start(), 2000)));
         }
         return new ArrayList<>(out.values());
     }
@@ -379,7 +443,7 @@ public class RaceSearchService {
         Matcher m = Pattern.compile("<li class=\"b_algo\".*?<h2[^>]*><a[^>]+href=\"([^\"]+)\"[^>]*>(.*?)</a>", Pattern.DOTALL).matcher(html);
         while (m.find() && out.size() < 10) {
             String url = decodeBingUrl(decode(m.group(1)));
-            if (isHttp(url)) out.add(source(decode(stripTags(m.group(2))), url));
+            if (isHttp(url)) out.add(source(decode(stripTags(m.group(2))), url, snippetOf(html, m.start(), 2000)));
         }
         return out;
     }
@@ -396,7 +460,7 @@ public class RaceSearchService {
                 int amp = rest.indexOf('&');
                 url = java.net.URLDecoder.decode(amp >= 0 ? rest.substring(0, amp) : rest, StandardCharsets.UTF_8);
             }
-            if (isHttp(url)) out.add(source(decode(stripTags(m.group(2))), url));
+            if (isHttp(url)) out.add(source(decode(stripTags(m.group(2))), url, snippetOf(html, m.start(), 2000)));
         }
         return out;
     }
@@ -413,7 +477,7 @@ public class RaceSearchService {
             int amp = rest.indexOf('&');
             url = java.net.URLDecoder.decode(amp >= 0 ? rest.substring(0, amp) : rest, StandardCharsets.UTF_8);
             String title = decode(stripTags(m.group(2))).trim();
-            if (isHttp(url) && !title.isBlank()) out.add(source(title, url));
+            if (isHttp(url) && !title.isBlank()) out.add(source(title, url, snippetOf(html, m.start(), 2000)));
         }
         return out;
     }
@@ -431,14 +495,32 @@ public class RaceSearchService {
         } catch (Exception e) { return url; }
     }
 
-    private static Source source(String title, String url) {
+    private static Source source(String title, String url) { return source(title, url, ""); }
+
+    private static Source source(String title, String url, String snippet) {
         String host = "";
         try { host = URI.create(url).getHost(); } catch (Exception ignored) {}
         if (host == null) host = "";
         boolean official = OFFICIAL_HINTS.stream().anyMatch(host::contains)
             && AGGREGATORS.stream().noneMatch(url::contains);
-        return new Source(title == null ? "" : title.trim(), url, host, official);
+        return new Source(title == null ? "" : title.trim(), url, host, official,
+            snippet == null ? "" : snippet);
     }
+
+    /** 搜索结果条目附近的摘要文本：截取条目后一段 HTML 去标签（通用，不依赖各引擎摘要 class 名）。 */
+    private static String snippetOf(String html, int from, int len) {
+        if (html == null || from < 0 || from >= html.length()) return "";
+        String slice = html.substring(from, Math.min(html.length(), from + len));
+        // 在下一条结果标题处截断，避免摘要串入其他条目字段
+        for (String marker : List.of("<h3", "mu=\"", "class=\"b_algo\"", "result__a")) {
+            int next = slice.indexOf(marker, 300);
+            if (next > 0) slice = slice.substring(0, next);
+        }
+        return decode(stripTags(slice.replaceAll("(?is)<script.*?</script>", " ")
+            .replaceAll("(?is)<style.*?</style>", " "))).replaceAll("\\s+", " ").trim();
+    }
+
+    static boolean isBaike(Source s) { return s.host().contains("baike.baidu.com"); }
 
     private static int score(Source s, String name, String city) {
         int v = 0;
@@ -450,7 +532,8 @@ public class RaceSearchService {
         if (s.title().contains("竞赛规程") || s.title().contains("规程")) v += 30;
         if (s.title().contains("报名")) v += 10;
         if (s.url().contains("/race-") || s.url().contains("race_")) v += 10;
-        if (AGGREGATORS.stream().anyMatch(s.url()::contains)) v -= 40;
+        if (isBaike(s)) v += 15; // 百度百科赛事页：届次/规模/历史可解析，不按聚合站扣分
+        else if (AGGREGATORS.stream().anyMatch(s.url()::contains)) v -= 40;
         if (!city.isBlank() && s.title().contains(city)) v += 5;
         String core = coreName(name);
         if (!core.isBlank() && s.title().contains(core)) v += 10;
@@ -466,6 +549,7 @@ public class RaceSearchService {
 
     /** 字段合并权重：政府/田协 > 组委会官网规程 > 官方 > 普通 > 聚合站。 */
     static int sourceWeight(Source s) {
+        if (isBaike(s)) return 30; // 百科低于官方、高于聚合站；不作核实来源
         if (AGGREGATORS.stream().anyMatch(s.url()::contains)) return 5;
         if (s.host().endsWith(".gov.cn") || s.host().contains("athletics.org.cn")
                 || s.host().contains("marathon.org.cn")) return 100;
@@ -599,6 +683,137 @@ public class RaceSearchService {
         return firstValid;
     }
 
+    /** 归一化：全角空格/数字转半角、去掉汉字间与数字间空格（官网规程页常见「横琴人寿 保险」「2 1.0975 公里 3 小时」形态）。 */
+    static String normalizeText(String text) {
+        String t = text.replace('　', ' ').replaceAll("\\s+", " ")
+            .replaceAll("(?<=[\\u4e00-\\u9fa5]) (?=[\\u4e00-\\u9fa5])", "")
+            .replaceAll("(?<=\\d) (?=\\d)", "");
+        StringBuilder norm = new StringBuilder(t.length());
+        for (char c : t.toCharArray()) norm.append(c >= '０' && c <= '９' ? (char) ('0' + c - '０') : c == '．' ? '.' : c);
+        return norm.toString();
+    }
+
+    /**
+     * 官网/政府站内深挖（通用逻辑，不针对单场）：报名期、费用、关门、规模分项、级别
+     * 多在组委会官网竞赛规程/报名须知页与政府公告页，搜索引擎未收录时从已抓页面的站内链接发现，
+     * 官网域名已知但首页未抓时直抓首页（无站内链接再试 sitemap）。抓不到就留空，绝不编造。
+     * 返回 [新增抓取页数, 新增相关页数]。
+     */
+    private int[] deepFetchOfficial(List<PageFields> pages, Map<String, String> fetchedHtml,
+                                    Map<String, Source> candidates, String name, String core,
+                                    String city, String province, int year) {
+        int fetched = 0, relevant = 0;
+        // 种子主机：组委会官网（marathon 域名）优先，政府/田协次之；另加各页解析出的官网域名
+        LinkedHashSet<String> hosts = new LinkedHashSet<>();
+        candidates.values().stream().filter(RaceSearchService::isVerifiedSource)
+            .sorted(Comparator.comparingInt((Source s) -> s.host().contains("marathon") ? 0 : 1))
+            .forEach(s -> hosts.add(s.host()));
+        pages.forEach(pg -> {
+            String site = pg.fields().get("officialWebsite");
+            if (site != null) {
+                try { String h = URI.create(site).getHost(); if (h != null) hosts.add(h); }
+                catch (Exception ignored) {}
+            }
+        });
+        Set<String> seen = new HashSet<>(fetchedHtml.keySet());
+        int budget = 5; // 深挖最多再抓 5 页，限速防封
+        for (String host : hosts) {
+            if (budget <= 0) break;
+            if (AGGREGATORS.stream().anyMatch(host::contains)) continue;
+            // 该主机已抓页面里的站内链接
+            List<Source> links = new ArrayList<>();
+            for (var e : fetchedHtml.entrySet()) {
+                String h = "";
+                try { h = URI.create(e.getKey()).getHost(); } catch (Exception ignored) {}
+                if (host.equals(h)) links.addAll(extractSiteLinks(e.getValue(), e.getKey()));
+            }
+            if (links.isEmpty() && fetchedHtml.keySet().stream()
+                    .noneMatch(u -> u.contains("://" + host + "/") || u.endsWith("://" + host))) {
+                // 官网域名已知但未抓过：直抓首页发现规程/报名链接，首页本身也解析字段
+                String home = "https://" + host + "/";
+                String html = fetchWithRetry(home);
+                if (html != null && !html.isBlank()) {
+                    fetched++; fetchedHtml.put(home, html); seen.add(home);
+                    links.addAll(extractSiteLinks(html, home));
+                    String text = htmlToText(html);
+                    if (relevant(text, name, city, year, source(core + "官网", home))) {
+                        relevant++;
+                        Map<String, String> parsed = parseFields(text, year, core, city, province);
+                        if (!parsed.isEmpty())
+                            pages.add(new PageFields(source(core + "官网", home), 85, parsed,
+                                parseScaleParts(normalizeText(text))));
+                    }
+                    if (links.isEmpty()) { // JS 站首页无链接时试 sitemap 找规程/报名页
+                        String sm = fetchWithRetry("https://" + host + "/sitemap.xml");
+                        if (sm != null && !sm.isBlank()) {
+                            fetched++;
+                            Matcher loc = Pattern.compile("<loc>(https?://[^<]+)</loc>").matcher(sm);
+                            while (loc.find()) {
+                                String u = decode(loc.group(1).trim());
+                                if (u.contains("race") || u.contains("规程") || u.contains("报名"))
+                                    links.add(source("竞赛规程", u));
+                            }
+                        }
+                    }
+                }
+            }
+            links.sort(Comparator.comparingInt(RaceSearchService::siteLinkRank).reversed());
+            for (Source link : links) {
+                if (budget <= 0) break;
+                if (!seen.add(link.url())) continue;
+                String html = fetchWithRetry(link.url());
+                if (html == null || html.isBlank()) continue;
+                budget--; fetched++; fetchedHtml.put(link.url(), html);
+                String text = htmlToText(html);
+                if (!relevant(text + " " + link.title(), name, city, year, link)) continue;
+                relevant++;
+                Map<String, String> parsed = parseFields(link.title() + " " + text, year, core, city, province);
+                if (parsed.isEmpty()) continue;
+                pages.add(new PageFields(link, sourceWeight(link), parsed,
+                    parseScaleParts(normalizeText(link.title() + " " + text))));
+            }
+        }
+        return new int[]{fetched, relevant};
+    }
+
+    /** 站内链接发现：同主机、锚文本或 URL 含规程/报名/竞赛/公告等关键词。 */
+    static List<Source> extractSiteLinks(String html, String baseUrl) {
+        LinkedHashMap<String, Source> out = new LinkedHashMap<>();
+        if (html == null) return List.of();
+        String baseHost = "";
+        try { baseHost = URI.create(baseUrl).getHost(); } catch (Exception ignored) {}
+        Matcher m = Pattern.compile("<a[^>]+href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>",
+            Pattern.DOTALL | Pattern.CASE_INSENSITIVE).matcher(html);
+        while (m.find() && out.size() < 30) {
+            String href = decode(m.group(1).trim());
+            String title = decode(stripTags(m.group(2))).replaceAll("\\s+", " ").trim();
+            if (href.isBlank() || href.startsWith("#") || href.startsWith("javascript")) continue;
+            String url;
+            try { url = URI.create(baseUrl).resolve(href).toString(); } catch (Exception e) { continue; }
+            String host = "";
+            try { host = URI.create(url).getHost(); } catch (Exception ignored) {}
+            if (!isHttp(url) || host == null || !host.equals(baseHost)) continue;
+            String hay = title + " " + url.toLowerCase();
+            if (!(hay.contains("规程") || hay.contains("报名") || hay.contains("竞赛")
+                    || hay.contains("公告") || hay.contains("须知") || hay.contains("race")))
+                continue;
+            if (title.isBlank()) title = url.contains("race") ? "竞赛规程" : "赛事公告";
+            out.putIfAbsent(url, source(title, url));
+        }
+        return new ArrayList<>(out.values());
+    }
+
+    private static int siteLinkRank(Source s) {
+        int v = 0;
+        if (s.title().contains("规程")) v += 40;
+        if (s.title().contains("报名须知")) v += 35;
+        else if (s.title().contains("报名")) v += 25;
+        if (s.title().contains("竞赛")) v += 15;
+        if (s.url().contains("/race-") || s.url().contains("race_")) v += 20;
+        if (s.title().contains("公告")) v += 5;
+        return v;
+    }
+
     /** 从官方页面正文解析可核实字段；解析不到的字段不返回，绝不编造。 */
     static Map<String, String> parseFields(String text, int year) {
         return parseFields(text, year, "", "", "");
@@ -612,13 +827,7 @@ public class RaceSearchService {
      */
     static Map<String, String> parseFields(String text, int year, String core, String city, String province) {
         Map<String, String> f = new LinkedHashMap<>();
-        // 归一化：全角数字转半角、去掉汉字间与数字间空格（官网规程页常见「横琴人寿 保险」「2 1.0975 公里 3 小时」形态）
-        String t = text.replaceAll("\\s+", " ")
-            .replaceAll("(?<=[\\u4e00-\\u9fa5]) (?=[\\u4e00-\\u9fa5])", "")
-            .replaceAll("(?<=\\d) (?=\\d)", "");
-        StringBuilder norm = new StringBuilder(t.length());
-        for (char c : t.toCharArray()) norm.append(c >= '０' && c <= '９' ? (char) ('0' + c - '０') : c == '．' ? '.' : c);
-        t = norm.toString();
+        String t = normalizeText(text);
         // 官方全称：年份 + 含核心名尾部的马拉松全称，取最长合理候选（如 2025横琴人寿横琴马拉松）
         String fullName = extractFullName(t, year, core);
         if (fullName != null) {
@@ -673,7 +882,17 @@ public class RaceSearchService {
         // 报名（预报名）区间
         String[] reg = dateRange(t, year, "(?:预报名|报名)(?:时间)?");
         if (reg == null) reg = dateRange(t, year, "报名[^。；]{0,16}?(?:启动|开始|开启)");
+        if (reg == null) reg = dateRange(t, year, "(?:报名通道|预报名通道)[^。；]{0,12}?(?:开启|开放)");
         if (reg != null) { f.put("registrationStart", reg[0]); f.put("registrationEnd", reg[1]); }
+        else {
+            // 分离写法：报名开始/启动日与报名截止日分别出现，两端齐全才填（宁留空不填半截）
+            Matcher rs = Pattern.compile("报名(?:开始|启动|开启)[^。；]{0,16}?(?:(20\\d\\d)年)?(\\d{1,2})月(\\d{1,2})日").matcher(t);
+            Matcher re = Pattern.compile("报名(?:截止|结束)[^。；]{0,16}?(?:(20\\d\\d)年)?(\\d{1,2})月(\\d{1,2})日").matcher(t);
+            if (rs.find() && re.find()) {
+                f.put("registrationStart", iso(rs.group(1) == null ? String.valueOf(year) : rs.group(1), rs.group(2), rs.group(3)));
+                f.put("registrationEnd", iso(re.group(1) == null ? String.valueOf(year) : re.group(1), re.group(2), re.group(3)));
+            }
+        }
         // 抽签/缴费：抽签缴费区间起=抽签日、止=缴费截止；单独抽签结果公布日、缴费截止日
         String[] lotteryPay = dateRange(t, year, "(?:抽签缴费|中签缴费|抽签结果及缴费|查询抽签结果及缴费)(?:时间)?");
         if (lotteryPay != null) { f.put("lotteryDate", lotteryPay[0]); f.put("paymentDeadline", lotteryPay[1]); }
@@ -945,54 +1164,86 @@ public class RaceSearchService {
         return null;
     }
 
-    /**
-     * 规模只算正式组别：分项人数相加 > 总规模减欢乐跑 > 总规模。
-     * 分项不全（如全马+半马赛事页面只写半马12000人）不返回部分和，改走总规模口径或留空待规程页。
-     */
-    static Integer parseScale(String t, List<String> events) {
+    /** 规模分项人数（全程/半程/10公里），跨页拼分项与单页规模判定共用。 */
+    static Map<String, Integer> parseScaleParts(String t) {
         Map<String, Integer> parts = new LinkedHashMap<>();
         for (String label : List.of("全程马拉松", "半程马拉松", "10公里")) {
-            Matcher m = Pattern.compile(Pattern.quote(label) + "(?:项目|组别)?(?:[（(][^）)]{0,16}[）)])?\\s*[:：]?\\s*([\\d,]{3,7})\\s*(?:人|名)").matcher(t);
+            Matcher m = Pattern.compile(Pattern.quote(label) + "(?:项目|组别)?(?:[（(][^）)]{0,16}[）)])?\\s*[:：]?\\s*([\\d,]{3,7})\\s*(?:人|名)?(?![\\d.])").matcher(t);
             if (m.find()) parts.put(label, Integer.parseInt(m.group(1).replace(",", "")));
         }
         if (!parts.containsKey("全程马拉松")) { // 「马拉松项目4000人」「全马4000人」无全程字样时补全马人数
-            Matcher m = Pattern.compile("(?:(?<!半程)(?<!全程)马拉松项目|全马(?:项目)?)\\s*[:：]?\\s*([\\d,]{3,7})\\s*(?:人|名)").matcher(t);
+            Matcher m = Pattern.compile("(?:(?<!半程)(?<!全程)马拉松项目|全马(?:项目)?)\\s*[:：]?\\s*([\\d,]{3,7})\\s*(?:人|名)?(?![\\d.])").matcher(t);
             if (m.find()) parts.put("全程马拉松", Integer.parseInt(m.group(1).replace(",", "")));
         }
         if (!parts.containsKey("半程马拉松")) {
-            Matcher m = Pattern.compile("半马(?:项目)?\\s*[:：]?\\s*([\\d,]{3,7})\\s*(?:人|名)").matcher(t);
+            Matcher m = Pattern.compile("半马(?:项目)?\\s*[:：]?\\s*([\\d,]{3,7})\\s*(?:人|名)?(?![\\d.])").matcher(t);
             if (m.find()) parts.put("半程马拉松", Integer.parseInt(m.group(1).replace(",", "")));
         }
+        return parts;
+    }
+
+    /**
+     * 规模只算正式组别，宁可留空不填错值（通用原则）：
+     * 分项齐全（≥2 项或有总规模佐证）相加；只有单个分项（如只抓到全马4000）不当总规模；
+     * 总规模须大于已抓分项之和才采信（等于单分项的「规模4000」多半是分项规模误采）；
+     * 总规模含欢乐跑时减欢乐跑人数，欢乐跑人数不明且分项不全则留空待管理员核对。
+     */
+    static Integer parseScale(String t, List<String> events) {
+        Map<String, Integer> parts = parseScaleParts(t);
         int sum = parts.values().stream().mapToInt(Integer::intValue).sum();
         boolean complete = !events.isEmpty() && parts.keySet().containsAll(
             events.stream().filter(e -> !e.equals("10公里")).toList());
-        if (complete && sum > 0) return sum;
         Integer total = null;
-        Matcher scale = Pattern.compile("(?:规模|参赛人数|名额)[^。；]{0,20}?([\\d,]{3,7})\\s*(?:人|名)").matcher(t);
-        if (scale.find()) total = Integer.parseInt(scale.group(1).replace(",", ""));
+        // 总规模优先取明确总口径写法，避免把「马拉松项目规模4000人」的分项规模当总规模
+        Matcher explicit = Pattern.compile("(?:赛事规模|总规模|参赛总人数|总参赛人数|总名额|规模共|共计)[^。；]{0,16}?([\\d,]{3,7})\\s*(?:人|名)").matcher(t);
+        if (explicit.find()) total = Integer.parseInt(explicit.group(1).replace(",", ""));
         if (total == null) {
-            Matcher wan = Pattern.compile("(?:规模|参赛人数|名额)[^。；]{0,20}?(\\d+(?:\\.\\d+)?)\\s*万\\s*(?:人|名)").matcher(t);
-            if (wan.find()) total = (int) Math.round(Double.parseDouble(wan.group(1)) * 10000);
+            Matcher scale = Pattern.compile("(?:规模|参赛人数|名额)[^。；]{0,20}?([\\d,]{3,7})\\s*(?:人|名)").matcher(t);
+            while (scale.find()) {
+                String ctx = t.substring(Math.max(0, scale.start() - 14), scale.start());
+                if (ctx.contains("项目") || ctx.contains("组别")) continue; // 分项规模，跳过
+                total = Integer.parseInt(scale.group(1).replace(",", ""));
+                break;
+            }
         }
-        if (total == null) return null;
+        if (total == null) {
+            Matcher wan = Pattern.compile("(?:赛事规模|总规模|规模|参赛人数|名额)[^。；]{0,20}?(\\d+(?:\\.\\d+)?)\\s*万\\s*(?:人|名)"
+                + "|(\\d+(?:\\.\\d+)?)\\s*万\\s*(?:人|名)(?:参赛|参加|参与)").matcher(t);
+            if (wan.find()) total = (int) Math.round(Double.parseDouble(
+                wan.group(1) != null ? wan.group(1) : wan.group(2)) * 10000);
+        }
+        Integer funN = null;
         Matcher fun = Pattern.compile("(?:欢乐跑|健康跑|亲子跑)(?:项目)?(?:[（(][^）)]{0,16}[）)])?\\s*[:：]?\\s*([\\d,]{3,7})\\s*(?:人|名)").matcher(t);
-        if (fun.find()) {
-            int funN = Integer.parseInt(fun.group(1).replace(",", ""));
-            if (funN > 0 && funN < total) return total - funN;
+        if (fun.find()) funN = Integer.parseInt(fun.group(1).replace(",", ""));
+        if (complete && parts.size() >= 2 && sum > 0) return sum;
+        if (total != null) {
+            // 总规模不大于已抓分项之和：多半误采分项规模，宁可留空
+            if (!parts.isEmpty() && total <= sum && !(complete && total == sum)) return null;
+            if (funN != null && funN > 0 && funN < total) return total - funN;
+            if (events.size() >= 2 && !complete
+                    && (t.contains("欢乐跑") || t.contains("健康跑") || t.contains("亲子跑"))) return null;
+            return total;
         }
-        // 双组别赛事分项不全且总规模含欢乐跑人数不明：不猜，留空待规程页补全
-        if (events.size() >= 2 && !parts.isEmpty() && !complete
-                && (t.contains("欢乐跑") || t.contains("健康跑") || t.contains("亲子跑"))) return null;
-        return total;
+        // 无总规模：单个分项不当总规模（跨页拼齐分项在合并阶段处理），留空
+        return null;
     }
 
-    /** 日期区间：标签后 年月日（可无年/带时分）至 年月日。 */
+    /** 日期区间：标签后 年月日（可无年/带时分）至 年月日。逐个候选校验起止有序，
+     *  避免摘要里「报名开启…12月28日开跑，报名9月26日至10月8日」把比赛日误采为报名开始。 */
     private static String[] dateRange(String t, int year, String labelRegex) {
         Matcher m = Pattern.compile(labelRegex + "[^。；]{0,24}?(?:(20\\d\\d)年)?(\\d{1,2})月(\\d{1,2})日(?:\\s*\\d{1,2}[:：]\\d{2})?[^。；]{0,24}?(?:至|到|—|-|~)\\s*(?:(20\\d\\d)年)?(\\d{1,2})月(\\d{1,2})日").matcher(t);
-        if (!m.find()) return null;
-        String y1 = m.group(1) == null ? String.valueOf(year) : m.group(1);
-        String y2 = m.group(4) == null ? y1 : m.group(4);
-        return new String[]{iso(y1, m.group(2), m.group(3)), iso(y2, m.group(5), m.group(6))};
+        int pos = 0;
+        while (pos < t.length() && m.find(pos)) {
+            String y1 = m.group(1) == null ? String.valueOf(year) : m.group(1);
+            String y2 = m.group(4) == null ? y1 : m.group(4);
+            String a = iso(y1, m.group(2), m.group(3)), b = iso(y2, m.group(5), m.group(6));
+            LocalDate da = parseIso(a), db = parseIso(b);
+            if (da != null && db != null && !da.isAfter(db)
+                    && java.time.temporal.ChronoUnit.DAYS.between(da, db) <= 180)
+                return new String[]{a, b};
+            pos = m.start() + 1; // 误采候选已消费真区间时回退重找
+        }
+        return null;
     }
 
     private static String parseFee(String t) {
@@ -1052,11 +1303,15 @@ public class RaceSearchService {
 
     private static String cleanPoint(String s) {
         if (s == null) return null;
-        String v = s.trim()
+        String v = s.replace('　', ' ').trim()
+            .replaceAll("[【\\[《「『].*$", "") // 尾部「　　【报名入口】」等链接/标注残留整段切掉
             .replaceAll("(?:报名|比赛时间|比赛项目|项目及|规模|关门时间).*$", "")
             .replaceAll("[（(](?:东行|西行|南行|北行)[）)]", "")
-            .replaceAll("^[\\s:：、,，-]+|[\\s:：、,，-]+$", "")
+            .replaceAll("^[\\s:：、,，.。;；|｜/\\\\【】\\[\\]（）()《》「」『』-]+", "")
+            .replaceAll("[\\s:：、,，.。;；|｜/\\\\【】\\[\\]（）()《》「」『』-]+$", "")
             .trim();
+        // 括号不配对（如「海德三道（深圳湾体育中心」缺右括号）补齐，配对完整则保留
+        if (v.contains("（") && !v.contains("）")) v = v + "）";
         return v.length() < 2 || v.length() > 40 ? null : v;
     }
 
