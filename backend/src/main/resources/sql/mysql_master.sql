@@ -1114,3 +1114,32 @@ UPDATE race_event SET city_lat=29.65,city_lng=94.36 WHERE city='林芝' AND city
 UPDATE race_event SET city_lat=22.2,city_lng=113.54 WHERE city='澳门' AND city_lat IS NULL;
 UPDATE race_event SET city_lat=25.03,city_lng=121.57 WHERE city='台北' AND city_lat IS NULL;
 UPDATE race_event SET city_lat=22.62,city_lng=120.31 WHERE city='高雄' AND city_lat IS NULL;
+
+-- V008 马历详情轨迹（见 V008__race_route.sql）：实测轨迹样本 + 按组别官方路线图。
+CREATE TABLE IF NOT EXISTS race_route_sample (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  race_id BIGINT NOT NULL,
+  category VARCHAR(30) NOT NULL,
+  source VARCHAR(10) NOT NULL,
+  user_id BIGINT,
+  activity_id BIGINT,
+  points_json LONGTEXT NOT NULL,
+  point_count INT NOT NULL DEFAULT 0,
+  distance_m DECIMAL(12,1),
+  status VARCHAR(12) NOT NULL DEFAULT 'PENDING',
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  reviewed_at DATETIME(3),
+  CONSTRAINT fk_race_route_sample_race FOREIGN KEY (race_id) REFERENCES race_event(id) ON DELETE CASCADE,
+  CONSTRAINT fk_race_route_sample_user FOREIGN KEY (user_id) REFERENCES sys_user(id) ON DELETE SET NULL
+);
+CREATE INDEX idx_race_route_sample_race ON race_route_sample(race_id, category, status);
+CREATE INDEX idx_race_route_sample_status ON race_route_sample(status, created_at);
+CREATE INDEX idx_race_route_sample_user ON race_route_sample(user_id, race_id);
+CREATE TABLE IF NOT EXISTS race_route_official (
+  race_id BIGINT NOT NULL,
+  category VARCHAR(30) NOT NULL,
+  image_url LONGTEXT NOT NULL,
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (race_id, category),
+  CONSTRAINT fk_race_route_official_race FOREIGN KEY (race_id) REFERENCES race_event(id) ON DELETE CASCADE
+);
