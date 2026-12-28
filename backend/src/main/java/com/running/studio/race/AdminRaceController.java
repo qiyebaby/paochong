@@ -13,10 +13,12 @@ public class AdminRaceController {
     private final RaceService races;
     private final RaceSyncService sync;
     private final RaceRouteService routes;
-    public AdminRaceController(RaceService races, RaceSyncService sync, RaceRouteService routes) {
+    private final RaceSearchService search;
+    public AdminRaceController(RaceService races, RaceSyncService sync, RaceRouteService routes, RaceSearchService search) {
         this.races = races;
         this.sync = sync;
         this.routes = routes;
+        this.search = search;
     }
 
     private void require(Authentication auth) {
@@ -43,6 +45,14 @@ public class AdminRaceController {
         require(auth);
         races.adminUpdate(id, in);
         return ApiResponse.success(null);
+    }
+
+    /** 联网检索补全：按名称/城市/省份/年份检索官方记录，返回可预览勾选的字段，不直接入库。 */
+    @PostMapping("/search")
+    public ApiResponse<RaceSearchService.SearchResult> search(Authentication auth,
+            @RequestBody RaceSearchService.SearchInput in) {
+        require(auth);
+        return ApiResponse.success(search.search(in));
     }
 
     @DeleteMapping("/{id}")

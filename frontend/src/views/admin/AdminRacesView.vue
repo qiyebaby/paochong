@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { message, Modal, Button as AButton, Checkbox as ACheckbox, Input as AInput, Modal as AModal, Spin as ASpin, Table as ATable, TableColumn as ATableColumn, Drawer as ADrawer, Form as AForm, FormItem as AFormItem } from 'ant-design-vue';
 import { imageGenApi, waitImageJob } from '../../api/imagegen';
-import { raceApi, raceRouteApi, type Race, type RaceSyncLog, type RaceRouteAdmin, type RaceRouteReview } from '../../api/race';
+import { raceApi, raceRouteApi, type Race, type RaceSyncLog, type RaceRouteAdmin, type RaceRouteReview, type RaceSearchResult } from '../../api/race';
 import RaceRouteMap from '../race/RaceRouteMap.vue';
 import { errorMessage } from '../../api/client';
 
@@ -53,17 +53,83 @@ async function manualSync() {
   } catch (e) { message.error(errorMessage(e)); }
   finally { syncing.value = false; }
 }
+const copying = ref(false);
+function resetSearch() { searchResult.value = null; searchChecked.value = []; }
 function openCreate() {
   editingId.value = null;
+  copying.value = false;
   fields.forEach(f => form[f.key] = undefined);
   form.imageUrl = undefined;
+  resetSearch();
   editOpen.value = true;
 }
 function openEdit(race: Race) {
   editingId.value = race.id;
+  copying.value = false;
   fields.forEach(f => form[f.key] = (race as unknown as Record<string, string | number | undefined>)[f.key]);
   form.imageUrl = race.imageUrl;
+  resetSearch();
   editOpen.value = true;
+}
+// 复制：带出原赛事数据、标题加「副本」，保存为新记录；轨迹样本/收藏/公告等关联数据不复制，系列标识保留。
+function openCopy(race: Race) {
+  editingId.value = null;
+  copying.value = true;
+  fields.forEach(f => form[f.key] = (race as unknown as Record<string, string | number | undefined>)[f.key]);
+  form.imageUrl = race.imageUrl;
+  const name = String(form.name ?? '');
+  if (!name.endsWith('副本')) form.name = name + '副本';
+  resetSearch();
+  editOpen.value = true;
+}
+
+// ---- 联网检索补全：预览勾选后填入表单，不直接保存 ----
+const searching = ref(false);
+const searchYear = ref<number | undefined>(undefined);
+const searchResult = ref<RaceSearchResult | null>(null);
+const searchChecked = ref<string[]>([]);
+const fieldLabel = (key: string) => fields.find(f => f.key === key)?.label.replace(/（.*?）/g, '').trim() ?? key;
+const searchFieldKeys = computed(() => Object.keys(searchResult.value?.fields ?? {}));
+function guessYear(): number {
+  const fromDate = String(form.raceDate ?? '').match(/20\d\d/);
+  const fromName = String(form.name ?? '').match(/20\d\d/);
+  return Number(searchYear.value ?? fromDate?.[0] ?? fromName?.[0] ?? new Date().getFullYear());
+}
+async function runSearch() {
+  if (searching.value) return;
+  if (!String(form.name ?? '').trim()) { message.warning('请先填写赛事名称再检索'); return; }
+  searching.value = true;
+  searchResult.value = null;
+  try {
+    const result = await raceApi.adminSearch({
+      name: String(form.name), city: String(form.city ?? ''), province: String(form.province ?? ''),
+      year: guessYear(),
+    });
+    searchResult.value = result;
+    // 默认勾选表单空缺字段；已有手填值且不同的不默认覆盖，由管理员勾选采纳
+    searchChecked.value = Object.entries(result.fields)
+      .filter(([key, value]) => {
+        const cur = form[key];
+        return cur === undefined || cur === '' || String(cur) === value;
+      }).map(([key]) => key);
+    if (!Object.keys(result.fields).length) message.warning(result.message, 6);
+  } catch (e) { message.error(errorMessage(e), 6); }
+  finally { searching.value = false; }
+}
+function toggleSearchField(key: string, checked: boolean) {
+  searchChecked.value = checked
+    ? [...searchChecked.value, key]
+    : searchChecked.value.filter(k => k !== key);
+}
+function applySearch() {
+  if (!searchResult.value || !searchChecked.value.length) { message.warning('请先勾选要采纳的字段'); return; }
+  searchChecked.value.forEach(key => {
+    const value = searchResult.value!.fields[key];
+    form[key] = fields.find(f => f.key === key)?.type === 'number' ? Number(value) : value;
+  });
+  message.success(`已填入 ${searchChecked.value.length} 个字段，核对后点「保存」入库`);
+  searchResult.value = null;
+  searchChecked.value = [];
 }
 async function save() {
   const data: Record<string, unknown> = {};
@@ -498,6 +564,7 @@ onMounted(() => { load(); loadSyncLogs(); loadReviews(); });
       <a-table-column title="操作">
         <template #default="{ record }">
           <a-button size="small" type="link" @click="openEdit(record)">编辑</a-button>
+          <a-button size="small" type="link" @click="openCopy(record)">复制</a-button>
           <a-button size="small" type="link" @click="openRoute(record)">轨迹</a-button>
           <a-button size="small" type="link" danger @click="remove(record)">删除</a-button>
         </template>
@@ -505,9 +572,35 @@ onMounted(() => { load(); loadSyncLogs(); loadReviews(); });
     </a-table>
     </section>
     </template>
-    <a-modal v-model:open="editOpen" :title="editingId ? '编辑赛事' : '新增赛事'" centered
+    <a-modal v-model:open="editOpen" :title="editingId ? '编辑赛事' : copying ? '复制赛事（保存为新记录）' : '新增赛事'" centered
       :width="'min(880px, calc(100vw - 32px))'"
       :body-style="{ maxHeight: 'calc(100vh - 220px)', overflowY: 'auto', paddingRight: '4px' }">
+      <div class="search-panel">
+        <div class="search-row">
+          <span class="search-tip">填好名称、城市、省份、年份后，可联网检索官方记录补全（先预览勾选，不直接保存）</span>
+          <a-input v-model:value="searchYear" type="number" placeholder="年份" style="width:96px" />
+          <a-button :loading="searching" @click="runSearch">检索补全</a-button>
+        </div>
+        <template v-if="searchResult">
+          <p class="quad-tip" style="margin-top:8px">{{ searchResult.message }}（核实日期 {{ searchResult.verifiedAt }}）</p>
+          <div v-if="searchFieldKeys.length" class="search-fields">
+            <label v-for="key in searchFieldKeys" :key="key" class="search-field">
+              <a-checkbox :checked="searchChecked.includes(key)"
+                @change="(e: any) => toggleSearchField(key, e.target.checked)" />
+              <span class="search-field-label">{{ fieldLabel(key) }}</span>
+              <span class="search-field-value">{{ searchResult.fields[key] }}</span>
+              <span v-if="form[key] && String(form[key]) !== searchResult.fields[key]" class="quad-meta">当前：{{ form[key] }}</span>
+            </label>
+          </div>
+          <p v-if="searchResult.sources.length" class="search-sources">
+            来源：<a v-for="s in searchResult.sources" :key="s.url" :href="s.url" target="_blank" rel="noopener noreferrer">{{ s.host }}{{ s.official ? '（官方）' : '' }}</a>
+          </p>
+          <div v-if="searchFieldKeys.length" class="ai-actions" style="margin-top:8px">
+            <a-button @click="searchResult = null">取消预览</a-button>
+            <a-button type="primary" @click="applySearch">采纳勾选字段填入表单</a-button>
+          </div>
+        </template>
+      </div>
       <a-form layout="vertical" class="race-edit-form">
         <a-form-item class="span-2" label="赛事图片（城市地标横图，自动裁剪 640×360）">
           <div class="image-row">
@@ -699,6 +792,15 @@ onMounted(() => { load(); loadSyncLogs(); loadReviews(); });
 .review-filter button{border:0;background:transparent;cursor:pointer;padding:5px 14px;border-radius:99px;font-size:13px;color:var(--muted)}
 .review-filter button.on{background:#6d4fc2;color:#fff;font-weight:600}
 
+.search-panel{border:1px solid var(--border,#e5e7eb);border-radius:10px;padding:12px 14px;margin-bottom:16px}
+.search-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.search-tip{flex:1;min-width:220px;color:var(--muted,#5b6f62);font-size:13px}
+.search-fields{display:grid;grid-template-columns:1fr 1fr;gap:6px 16px;margin-top:6px}
+.search-field{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px}
+.search-field-label{color:var(--muted,#5b6f62);flex-shrink:0}
+.search-field-value{font-weight:600;word-break:break-all}
+.search-sources{font-size:12px;color:var(--muted,#84938a);margin:8px 0 0;display:flex;gap:12px;flex-wrap:wrap}
+@media (max-width:720px){.search-fields{grid-template-columns:1fr}}
 .race-edit-form{display:grid;grid-template-columns:1fr 1fr;column-gap:20px}
 .race-edit-form .span-2{grid-column:span 2}
 @media (max-width:720px){.race-edit-form{grid-template-columns:1fr}.race-edit-form .span-2{grid-column:span 1}}
