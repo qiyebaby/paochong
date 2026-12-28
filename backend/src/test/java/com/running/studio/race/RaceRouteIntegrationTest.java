@@ -142,6 +142,20 @@ class RaceRouteIntegrationTest {
         assertNull(routes.view(73, raceId).categories().get(1).myShare());
     }
 
+    @Test void autoTaggedAliasCategoryCandidateAndShare() {
+        // 自动识别标注、组别存量写法「半程马拉松」：候选应出现在半程 TAB，分享提交成功且样本组别归一为半程
+        long activity = taggedActivity(73, "半程马拉松", true);
+        jdbc.update("UPDATE running_activity SET race_match_type='AUTO' WHERE id=?", activity);
+        var view = routes.view(73, raceId);
+        assertTrue(view.categories().get(0).myCandidates().isEmpty());
+        assertEquals(1, view.categories().get(1).myCandidates().size());
+        assertEquals("半程", view.categories().get(1).myCandidates().get(0).category());
+        long sampleId = routes.share(73, raceId, activity);
+        assertEquals("半程", jdbc.queryForObject(
+            "SELECT category FROM race_route_sample WHERE id=?", String.class, sampleId));
+        assertEquals("PENDING", routes.view(73, raceId).categories().get(1).myShare().status());
+    }
+
     @Test void shareGuards() {
         long untagged = nextActivity++;
         jdbc.update("INSERT INTO running_activity(id,user_id,provider_code,external_activity_id,sport_type,"

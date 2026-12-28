@@ -94,14 +94,22 @@ async function toggleFavorite() {
     await load();
   } catch (e) { message.error(errorMessage(e)); }
 }
+const shareCandidates = computed(() => {
+  const seen = new Set<number>();
+  return routeCategories.value.flatMap(c => c.myCandidates).filter(c =>
+    seen.has(c.activityId) ? false : (seen.add(c.activityId), true));
+});
 function openShare() {
-  if (!currentRoute.value?.myCandidates.length) {
-    message.info('暂无可分享的记录：先把你的参赛记录标注到本赛事' +
-      (currentRoute.value ? '「' + categoryLabel(currentRoute.value.category) + '」组别' : '') +
-      '（运动记录详情里可标注），且记录需带 GPS 轨迹，再回来上传。');
+  const all = shareCandidates.value;
+  if (!all.length) {
+    message.info('暂无可分享的记录：先把你的参赛记录标注到本赛事（运动记录详情里可标注，自动识别的也可以），且记录需带 GPS 轨迹，再回来上传。');
     return;
   }
-  shareActivityId.value = currentRoute.value.myCandidates[0].activityId;
+  // 当前 TAB 组别没有候选、其他组别有时，自动切到记录所在组别，不再误报未标注
+  const preferred = currentRoute.value?.myCandidates[0] ?? all[0];
+  if (preferred.category && preferred.category !== currentRoute.value?.category)
+    activeCategory.value = preferred.category;
+  shareActivityId.value = preferred.activityId;
   shareOpen.value = true;
 }
 async function confirmShare() {
@@ -238,9 +246,10 @@ onMounted(load);
         {{ currentRoute ? categoryLabel(currentRoute.category) : '' }}组别的路线图上，所有能访问马历的用户可见；
         心率、配速、时间等其他数据不会公开。你可以随时在本页撤回。
       </p>
-      <label v-for="c in currentRoute?.myCandidates ?? []" :key="c.activityId" class="candidate">
+      <label v-for="c in shareCandidates" :key="c.activityId" class="candidate">
         <input type="radio" name="share-activity" :value="c.activityId" v-model="shareActivityId" />
         <span>{{ c.startTime.replace('T', ' ').slice(0, 16) }}</span>
+        <span v-if="c.category" class="candidate-cat">{{ categoryLabel(c.category) }}</span>
         <span class="candidate-dist">{{ fmtKm(c.distanceM) }}</span>
       </label>
       <div class="share-actions">
@@ -304,6 +313,7 @@ h2{margin:0;font-size:18px}
 .share-state{color:#16a34a;font-size:13px}
 .share-tip{color:var(--muted,#5b6f62);font-size:13px;line-height:1.7;margin:0 0 12px}
 .candidate{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--border,#e5e7eb);border-radius:10px;margin-bottom:8px;cursor:pointer}
+.candidate-cat{color:#6d4fc2;font-weight:600;font-size:13px}
 .candidate-dist{margin-left:auto;color:var(--muted,#84938a)}
 .share-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
 .ann-group{display:flex;gap:12px;align-items:baseline;padding:9px 0;border-top:1px solid var(--border,#eef1ee);flex-wrap:wrap}

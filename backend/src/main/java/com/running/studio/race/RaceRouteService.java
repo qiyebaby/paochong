@@ -23,7 +23,7 @@ public class RaceRouteService {
     private final ObjectMapper json;
     public RaceRouteService(JdbcTemplate jdbc, ObjectMapper json) { this.jdbc = jdbc; this.json = json; }
 
-    public record Candidate(long activityId, String startTime, Double distanceM) {}
+    public record Candidate(long activityId, String startTime, Double distanceM, String category) {}
     public record MyShare(long id, long activityId, String status) {}
     public record CategoryRoute(String category, double distanceM, int sampleCount,
         List<List<Double>> points, String officialImageUrl,
@@ -46,6 +46,7 @@ public class RaceRouteService {
         List<RaceMatchService.Category> categories = RaceMatchService.categories(str(race.get("events")));
         Map<String, String> official = officialImages(raceId);
         String fallbackOfficial = str(race.get("route_map_url"));
+        List<Candidate> mine = myCandidates(userId, raceId);
         List<CategoryRoute> result = new ArrayList<>();
         for (RaceMatchService.Category category : categories) {
             var approved = jdbc.queryForList(
@@ -55,7 +56,7 @@ public class RaceRouteService {
                 : parsePoints(str(approved.get(0).get("points_json")));
             result.add(new CategoryRoute(category.label(), category.distanceM(), approved.size(), points,
                 official.getOrDefault(category.label(), fallbackOfficial),
-                myCandidates(userId, raceId, category.label()), myShare(userId, raceId, category.label())));
+                mine.stream().filter(c -> category.label().equals(c.category())).toList(), myShare(userId, raceId, category.label())));
         }
         return new RouteView(raceId, result);
     }
@@ -68,7 +69,7 @@ public class RaceRouteService {
             "SELECT race_category FROM running_activity WHERE id=? AND user_id=? AND deleted=FALSE AND race_event_id=?",
             activityId, userId, raceId);
         if (rows.isEmpty()) throw new ApiException(400, "只能分享自己已标注到本赛事的运动记录");
-        String category = str(rows.get(0).get("race_category"));
+        String category = normalizeCategory(str(rows.get(0).get("race_category")));
         if (category == null || category.isBlank()) throw new ApiException(400, "该记录未标注组别，无法分享轨迹");
         Integer dup = jdbc.queryForObject(
             "SELECT COUNT(*) FROM race_route_sample WHERE user_id=? AND activity_id=? AND status IN ('PENDING','APPROVED')",
@@ -108,8 +109,9 @@ public class RaceRouteService {
         Map<Long, String> candidateCategories = new LinkedHashMap<>();
         for (var r : mine) {
             long id = num(r.get("id"));
-            candidates.add(new Candidate(id, r.get("start_time").toString(), dbl(r.get("distance_m"))));
-            candidateCategories.put(id, str(r.get("race_category")));
+            String cat = normalizeCategory(str(r.get("race_category")));
+            candidates.add(new Candidate(id, r.get("start_time").toString(), dbl(r.get("distance_m")), cat));
+            candidateCategories.put(id, cat);
         }
         return new AdminRouteView(categories, officialImages(raceId), samples, candidates, candidateCategories);
     }
@@ -153,9 +155,10 @@ public class RaceRouteService {
     public long adminSampleFromActivity(long adminUserId, long raceId, String category, long activityId) {
         requireCategory(raceId, category);
         var rows = jdbc.queryForList(
-            "SELECT id FROM running_activity WHERE id=? AND user_id=? AND deleted=FALSE AND race_event_id=? AND race_category=?",
-            activityId, adminUserId, raceId, category);
-        if (rows.isEmpty()) throw new ApiException(400, "只能选自己已标注到本赛事该组别的记录");
+            "SELECT race_category FROM running_activity WHERE id=? AND user_id=? AND deleted=FALSE AND race_event_id=?",
+            activityId, adminUserId, raceId);
+        if (rows.isEmpty() || !category.trim().equals(normalizeCategory(str(rows.get(0).get("race_category")))))
+            throw new ApiException(400, "只能选自己已标注到本赛事该组别的记录");
         return insertSample(raceId, category, "ADMIN", adminUserId, activityId,
             activityPoints(adminUserId, activityId), "APPROVED");
     }
@@ -213,13 +216,29 @@ public class RaceRouteService {
         return map;
     }
 
-    private List<Candidate> myCandidates(long userId, long raceId, String category) {
+    /** 本人已标注本赛事（自动/手动均可）且有可用轨迹的全部候选，组别归一后分发到各 TAB。 */
+    private List<Candidate> myCandidates(long userId, long raceId) {
         return jdbc.queryForList(
-            "SELECT a.id,a.start_time,a.distance_m FROM running_activity a "
+            "SELECT a.id,a.start_time,a.distance_m,a.race_category FROM running_activity a "
                 + "JOIN running_activity_route rt ON rt.activity_id=a.id AND rt.user_id=a.user_id AND rt.status='AVAILABLE' "
-                + "WHERE a.user_id=? AND a.deleted=FALSE AND a.race_event_id=? AND a.race_category=? ORDER BY a.start_time DESC",
-            userId, raceId, category).stream().map(r -> new Candidate(num(r.get("id")),
-            r.get("start_time").toString(), dbl(r.get("distance_m")))).toList();
+                + "WHERE a.user_id=? AND a.deleted=FALSE AND a.race_event_id=? ORDER BY a.start_time DESC",
+            userId, raceId).stream().map(r -> new Candidate(num(r.get("id")),
+            r.get("start_time").toString(), dbl(r.get("distance_m")),
+            normalizeCategory(str(r.get("race_category"))))).toList();
+    }
+
+    /** 组别别名归一：标注存量可能是「半程马拉松/半马/全马/10K」等写法，TAB 组别是全程/半程/N公里。 */
+    static String normalizeCategory(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String v = raw.trim();
+        if (v.contains("半程") || v.contains("半马")) return "半程";
+        if (v.equals("全程") || v.contains("全马") || v.equals("马拉松") || v.equals("全程马拉松")) return "全程";
+        var km = java.util.regex.Pattern.compile("(\\d+(?:\\.\\d+)?)\\s*(?:公里|千米|km|KM|Km|K|k)").matcher(v);
+        if (km.find()) {
+            double d = Double.parseDouble(km.group(1));
+            return (d == Math.floor(d) ? String.valueOf((long) d) : String.valueOf(d)) + "公里";
+        }
+        return v;
     }
 
     private MyShare myShare(long userId, long raceId, String category) {
