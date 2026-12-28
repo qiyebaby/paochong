@@ -304,7 +304,7 @@ h2{margin:0;font-size:18px}
 .kv-value{flex:1;min-width:0;font-size:15px;font-weight:600;line-height:1.55;overflow-wrap:anywhere;white-space:pre-line}
 .kv-row.center{align-items:center}
 .kv-row.center .kv-label{padding-top:0}
-.kv-row.center .kv-value,.kv-value-center{display:flex;justify-content:center;text-align:left}
+.kv-row.center .kv-value,.kv-value-center{display:flex;justify-content:flex-start;text-align:left}
 .kv-value-block{display:flex;flex-direction:column;align-items:flex-start;width:fit-content;max-width:100%;text-align:left}
 .kv-value-block>span,.kv-value-block>a{display:block;text-align:left}
 .verified{display:block;font-weight:400;color:var(--muted,#84938a);font-size:12px;line-height:1.5}
