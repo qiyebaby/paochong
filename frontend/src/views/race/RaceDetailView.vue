@@ -150,6 +150,32 @@ const fmtCandidateTime = (t: string) => {
   return d.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false,
     year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).replace(/\//g, '-');
 };
+// 分圈详情：只展示赛道聚合列（公里/累计距离/海拔/爬升/下降/坡度/配速建议），无分享者个人数据
+const splits = computed(() => currentRoute.value?.splits ?? []);
+const hasSplits = computed(() => !!currentRoute.value?.points.length && splits.value.length > 0);
+const fmtSplitNum = (v?: number | null, digits = 0) =>
+  v == null ? '-' : v.toFixed(digits);
+const fmtGrade = (v?: number | null) => v == null ? '-' : (v > 0 ? '+' : '') + v.toFixed(1) + '%';
+const fmtAdvice = (v?: number | null) => v == null ? '-' : (v > 0 ? '+' : '') + v + 's';
+// 海拔剖面 SVG：x=累计km，y=海拔m（上下留边距，海拔范围太小时放大到至少 20m 跨度避免贴边）
+const profileChart = computed(() => {
+  const pts = currentRoute.value?.elevationProfile ?? [];
+  if (pts.length < 2) return null;
+  const W = 640, H = 300, padL = 44, padR = 12, padT = 14, padB = 28;
+  const maxKm = Math.max(...pts.map(p => p[0]), 1);
+  let minAlt = Math.min(...pts.map(p => p[1])), maxAlt = Math.max(...pts.map(p => p[1]));
+  if (maxAlt - minAlt < 20) { const mid = (maxAlt + minAlt) / 2; minAlt = mid - 10; maxAlt = mid + 10; }
+  const x = (km: number) => padL + (km / maxKm) * (W - padL - padR);
+  const y = (alt: number) => padT + (1 - (alt - minAlt) / (maxAlt - minAlt)) * (H - padT - padB);
+  const line = pts.map(p => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join(' ');
+  const area = `${padL},${H - padB} ${line} ${x(maxKm).toFixed(1)},${H - padB}`;
+  const kmTicks = [];
+  for (let km = 0; km <= maxKm; km += maxKm > 30 ? 10 : 5)
+    kmTicks.push({ km, x: x(km) });
+  return { W, H, padL, padB, line, area, kmTicks,
+    minAlt: Math.round(minAlt), maxAlt: Math.round(maxAlt),
+    yTop: y(maxAlt), yBottom: y(minAlt), baseY: H - padB };
+});
 onMounted(load);
 </script>
 
@@ -243,6 +269,45 @@ onMounted(load);
       </section>
     </div>
 
+    <section v-if="hasSplits" class="panel splits-panel">
+      <h2>分圈详情</h2>
+      <div class="splits-columns">
+        <div class="splits-table-wrap">
+          <table class="splits-table">
+            <thead><tr>
+              <th>公里</th><th>累计距离</th><th>海拔(m)</th><th>爬升(m)</th>
+              <th>下降(m)</th><th>坡度</th><th>配速建议</th>
+            </tr></thead>
+            <tbody>
+              <tr v-for="sp in splits" :key="sp.km">
+                <td>{{ sp.km }}</td>
+                <td>{{ sp.cumulativeKm.toFixed(2) }} km</td>
+                <td>{{ fmtSplitNum(sp.altitudeM, 1) }}</td>
+                <td>{{ fmtSplitNum(sp.ascentM) }}</td>
+                <td>{{ fmtSplitNum(sp.descentM) }}</td>
+                <td>{{ fmtGrade(sp.gradePercent) }}</td>
+                <td>{{ fmtAdvice(sp.paceAdviceSeconds) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="profile-wrap">
+          <template v-if="profileChart">
+            <svg class="profile-svg" :viewBox="`0 0 ${profileChart.W} ${profileChart.H}`" role="img" aria-label="海拔剖面图">
+              <polygon :points="profileChart.area" class="profile-area" />
+              <polyline :points="profileChart.line" class="profile-line" />
+              <text :x="profileChart.padL - 6" :y="profileChart.yTop + 4" text-anchor="end" class="profile-axis">{{ profileChart.maxAlt }}m</text>
+              <text :x="profileChart.padL - 6" :y="profileChart.yBottom + 4" text-anchor="end" class="profile-axis">{{ profileChart.minAlt }}m</text>
+              <text v-for="t in profileChart.kmTicks" :key="t.km" :x="t.x" :y="profileChart.baseY + 18"
+                text-anchor="middle" class="profile-axis">{{ t.km }}km</text>
+            </svg>
+          </template>
+          <div v-else class="profile-empty">该轨迹无海拔数据，暂无海拔剖面</div>
+        </div>
+      </div>
+      <p class="splits-note">分圈由已公开实测轨迹计算（不含分享者个人数据）；配速建议按坡度以平地 5'00"/km 为基准估算增减秒数，仅供参考。</p>
+    </section>
+
     <section v-if="hasAnnouncements" class="panel">
       <h2>官方公告</h2>
       <div v-for="g in grouped" :key="g.category" class="ann-group">
@@ -256,9 +321,9 @@ onMounted(load);
 
     <a-modal v-model:open="shareOpen" title="分享我的参赛轨迹" :width="520" :footer="null">
       <p class="share-tip">
-        分享后，仅这条记录的 <strong>GPS 轨迹点</strong> 会在审核通过后公开显示在本赛事
+        分享后，仅这条记录的 <strong>GPS 轨迹点与海拔</strong> 会在审核通过后公开显示在本赛事
         {{ currentRoute ? categoryLabel(currentRoute.category) : '' }}组别的路线图上，所有能访问马历的用户可见；
-        心率、配速、时间等其他数据不会公开。你可以随时在本页撤回。
+        海拔只用于生成分圈详情与海拔剖面；心率、配速、时间等其他数据不会公开。你可以随时在本页撤回。
       </p>
       <label v-for="c in shareCandidates" :key="c.activityId" class="candidate">
         <input type="radio" name="share-activity" :value="c.activityId" v-model="shareActivityId" :disabled="c.hasRoute === false" />
@@ -336,6 +401,21 @@ h2{margin:0;font-size:18px}
 .candidate-cat{color:#6d4fc2;font-weight:600;font-size:13px}
 .candidate-dist{margin-left:auto;color:var(--muted,#84938a)}
 .share-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.splits-columns{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:12px;align-items:stretch}
+@media(max-width:1100px){.splits-columns{grid-template-columns:1fr}}
+.splits-table-wrap{overflow:auto;max-height:520px;border:1px solid var(--border,#eef1ee);border-radius:10px}
+.splits-table{width:100%;border-collapse:collapse;font-size:14px}
+.splits-table th{position:sticky;top:0;background:var(--soft,#f3f6f4);color:var(--muted,#5b6f62);font-weight:600;padding:9px 10px;text-align:center;white-space:nowrap}
+.splits-table td{padding:8px 10px;text-align:center;border-top:1px solid var(--border,#eef1ee);white-space:nowrap}
+.profile-wrap{display:flex;align-items:center;justify-content:center;border:1px solid var(--border,#eef1ee);border-radius:10px;padding:10px;min-height:240px}
+.profile-svg{width:100%!important;height:auto!important;max-height:520px}
+.profile-area{fill:rgba(46,125,79,.16)}
+.profile-line{fill:none;stroke:#2e7d4f;stroke-width:2;stroke-linejoin:round}
+:global([data-theme='dark'] .profile-line){stroke:#7bc79a}
+:global([data-theme='dark'] .profile-area){fill:rgba(123,199,154,.16)}
+.profile-axis{font-size:11px;fill:var(--muted,#84938a)}
+.profile-empty{color:var(--muted,#84938a);font-size:14px}
+.splits-note{margin:10px 0 0;color:var(--muted,#84938a);font-size:12px;line-height:1.5}
 .ann-group{display:flex;gap:12px;align-items:baseline;padding:9px 0;border-top:1px solid var(--border,#eef1ee);flex-wrap:wrap}
 .ann-group strong{min-width:76px}
 .none{color:var(--muted,#84938a)}
