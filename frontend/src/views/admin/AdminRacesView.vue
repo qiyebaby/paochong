@@ -11,7 +11,7 @@ const syncLogs = ref<RaceSyncLog[]>([]);
 const syncing = ref(false);
 const activeTab = ref<'maintain' | 'sync' | 'route'>('maintain');
 const keyword = ref('');
-const drawerOpen = ref(false);
+const editOpen = ref(false);
 const editingId = ref<number | null>(null);
 const form = reactive<Record<string, string | number | undefined>>({});
 
@@ -56,13 +56,13 @@ function openCreate() {
   editingId.value = null;
   fields.forEach(f => form[f.key] = undefined);
   form.imageUrl = undefined;
-  drawerOpen.value = true;
+  editOpen.value = true;
 }
 function openEdit(race: Race) {
   editingId.value = race.id;
   fields.forEach(f => form[f.key] = (race as unknown as Record<string, string | number | undefined>)[f.key]);
   form.imageUrl = race.imageUrl;
-  drawerOpen.value = true;
+  editOpen.value = true;
 }
 async function save() {
   const data: Record<string, unknown> = {};
@@ -71,7 +71,7 @@ async function save() {
   try {
     if (editingId.value) await raceApi.adminUpdate(editingId.value, data);
     else await raceApi.adminCreate(data);
-    message.success('已保存'); drawerOpen.value = false; await load();
+    message.success('已保存'); editOpen.value = false; await load();
   } catch (e) { message.error(errorMessage(e)); }
 }
 function remove(race: Race) {
@@ -101,7 +101,7 @@ function pickImage(event: Event) {
   img.src = url;
 }
 
-// ---- AI 生图：单张（编辑抽屉内）+ 四宫格批量（无图赛事） ----
+// ---- AI 生图：单张（编辑弹窗内）+ 四宫格批量（无图赛事） ----
 async function ensureAiConfigured(): Promise<boolean> {
   try {
     const settings = await imageGenApi.settings();
@@ -504,9 +504,11 @@ onMounted(() => { load(); loadSyncLogs(); loadReviews(); });
     </a-table>
     </section>
     </template>
-    <a-drawer v-model:open="drawerOpen" :title="editingId ? '编辑赛事' : '新增赛事'" width="520">
-      <a-form layout="vertical">
-        <a-form-item label="赛事图片（城市地标横图，自动裁剪 640×360）">
+    <a-modal v-model:open="editOpen" :title="editingId ? '编辑赛事' : '新增赛事'" centered
+      :width="'min(880px, calc(100vw - 32px))'"
+      :body-style="{ maxHeight: 'calc(100vh - 220px)', overflowY: 'auto', paddingRight: '4px' }">
+      <a-form layout="vertical" class="race-edit-form">
+        <a-form-item class="span-2" label="赛事图片（城市地标横图，自动裁剪 640×360）">
           <div class="image-row">
             <img v-if="form.imageUrl" :src="form.imageUrl as string" class="image-preview" alt="" />
             <div v-else class="image-empty">无图片时列表显示默认马拉松图</div>
@@ -516,16 +518,16 @@ onMounted(() => { load(); loadSyncLogs(); loadReviews(); });
           </div>
           <a-input v-model:value="form.imageUrl as string" placeholder="或粘贴图片链接 https://…" style="margin-top:8px" />
         </a-form-item>
-        <a-form-item v-for="f in fields" :key="f.key" :label="f.label">
+        <a-form-item v-for="f in fields" :key="f.key" :label="f.label" :class="{ 'span-2': f.type === 'textarea' }">
           <a-textarea v-if="f.type === 'textarea'" v-model:value="form[f.key] as string" :rows="3" />
           <a-input v-else v-model:value="form[f.key] as string" :type="f.type === 'date' ? 'date' : f.type === 'number' ? 'number' : 'text'" />
         </a-form-item>
       </a-form>
       <template #footer>
-        <a-button @click="drawerOpen = false">取消</a-button>
-        <a-button type="primary" style="margin-left:8px" @click="save">保存</a-button>
+        <a-button @click="editOpen = false">取消</a-button>
+        <a-button type="primary" @click="save">保存</a-button>
       </template>
-    </a-drawer>
+    </a-modal>
 
 
     <a-drawer v-model:open="routeDrawerOpen" :title="'赛事轨迹 · ' + (routeRace?.name ?? '')" width="560">
@@ -695,4 +697,8 @@ onMounted(() => { load(); loadSyncLogs(); loadReviews(); });
 .review-filter{display:inline-flex;background:var(--soft,#eef3f0);border-radius:99px;padding:3px;flex-shrink:0}
 .review-filter button{border:0;background:transparent;cursor:pointer;padding:5px 14px;border-radius:99px;font-size:13px;color:var(--muted)}
 .review-filter button.on{background:#6d4fc2;color:#fff;font-weight:600}
+
+.race-edit-form{display:grid;grid-template-columns:1fr 1fr;column-gap:20px}
+.race-edit-form .span-2{grid-column:span 2}
+@media (max-width:720px){.race-edit-form{grid-template-columns:1fr}.race-edit-form .span-2{grid-column:span 1}}
 </style>
