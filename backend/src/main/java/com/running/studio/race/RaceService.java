@@ -22,7 +22,7 @@ public class RaceService {
         LocalDate registrationEnd, LocalDate lotteryDate, LocalDate paymentDeadline,
         String entryFee, String officialWebsite, String registrationUrl, String routeMapUrl,
         String statusNote, String sourceUrl, String imageUrl, String landmark, String sourceVerifiedAt, boolean favorite,
-        Double cityLat, Double cityLng, String courseIntro, String elevationGain, String cutoffTime) {}
+        Double cityLat, Double cityLng, String courseIntro, String elevationGain, String cutoffTime, boolean hasRoute) {}
     public record Announcement(long id, long raceId, String category, String title, String url,
         String sourceName, LocalDate publishedAt, boolean official) {}
     public record Board(List<Race> races, List<String> provinces, long monthCount, long upcomingCount,
@@ -65,7 +65,8 @@ public class RaceService {
             com.running.studio.common.DbValues.bool(r.get("favorite")),
             r.get("city_lat") == null ? null : ((Number) r.get("city_lat")).doubleValue(),
             r.get("city_lng") == null ? null : ((Number) r.get("city_lng")).doubleValue(),
-            str(r.get("course_intro")), str(r.get("elevation_gain")), str(r.get("cutoff_time")));
+            str(r.get("course_intro")), str(r.get("elevation_gain")), str(r.get("cutoff_time")),
+            com.running.studio.common.DbValues.bool(r.get("has_route")));
     }
     private static LocalDate date(Object v) { return v == null ? null : ((Date) v).toLocalDate(); }
     private static String str(Object v) {
@@ -78,8 +79,9 @@ public class RaceService {
     }
     private static long num(Object v) { return ((Number) v).longValue(); }
 
+    private static final String HAS_ROUTE = "(EXISTS(SELECT 1 FROM race_route_sample s WHERE s.race_id=r.id AND s.status='APPROVED') OR EXISTS(SELECT 1 FROM race_route_official o WHERE o.race_id=r.id AND o.image_url IS NOT NULL AND o.image_url<>'') OR (r.route_map_url IS NOT NULL AND r.route_map_url<>'')) AS has_route";
     private static final String SELECT =
-        "SELECT r.*, (f.race_id IS NOT NULL) AS favorite FROM race_event r LEFT JOIN user_race_favorite f ON f.race_id=r.id AND f.user_id=? ";
+        "SELECT r.*, (f.race_id IS NOT NULL) AS favorite, " + HAS_ROUTE + " FROM race_event r LEFT JOIN user_race_favorite f ON f.race_id=r.id AND f.user_id=? ";
 
     public Board board(long userId, String month, String province, String level, String status, String keyword) {
         var rows = jdbc.queryForList(SELECT + "ORDER BY r.race_date IS NULL, r.race_date ASC, r.id ASC", userId);
@@ -92,6 +94,7 @@ public class RaceService {
             .filter(r -> status == null || status.isBlank() || status.equals(r.status()))
             .filter(r -> keyword == null || keyword.isBlank()
                 || (r.name() != null && r.name().contains(keyword)) || (r.city() != null && r.city().contains(keyword)))
+            .sorted(Comparator.comparing(Race::hasRoute).reversed())
             .toList();
         List<String> provinces = all.stream().map(Race::province).filter(Objects::nonNull).distinct().sorted().toList();
         long monthCount = all.stream().filter(r -> r.raceDate() != null && r.raceDate().getYear() == t.getYear()
@@ -128,7 +131,7 @@ public class RaceService {
 
     public MyRaces my(long userId) {
         var rows = jdbc.queryForList(SELECT + "WHERE f.user_id=? ORDER BY r.race_date IS NULL, r.race_date ASC", userId, userId);
-        List<Race> favorites = rows.stream().map(this::map).toList();
+        List<Race> favorites = rows.stream().map(this::map).sorted(Comparator.comparing(Race::hasRoute).reversed()).toList();
         LocalDate t = today();
         List<Reminder> reminders = new ArrayList<>();
         for (Race r : favorites) {
@@ -148,7 +151,7 @@ public class RaceService {
 
     // ---- 管理端 ----
     public List<Race> adminList(String keyword) {
-        return jdbc.queryForList("SELECT r.*, FALSE AS favorite FROM race_event r ORDER BY r.race_date IS NULL, r.race_date ASC")
+        return jdbc.queryForList("SELECT r.*, FALSE AS favorite, " + HAS_ROUTE + " FROM race_event r ORDER BY r.race_date IS NULL, r.race_date ASC")
             .stream().map(this::map)
             .filter(r -> keyword == null || keyword.isBlank() || (r.name() != null && r.name().contains(keyword))
                 || (r.city() != null && r.city().contains(keyword))).toList();
