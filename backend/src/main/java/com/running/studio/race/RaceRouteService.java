@@ -34,10 +34,15 @@ public class RaceRouteService {
     /** 分圈一行：只含赛道聚合数据（公里/累计距离/海拔/爬升/下降/坡度/配速建议秒），无分享者个人数据。 */
     public record Split(int km, double cumulativeKm, Double altitudeM, Double ascentM,
         Double descentM, Double gradePercent, Integer paceAdviceSeconds) {}
+    /** 跑友实测汇总：已公开样本聚合（多份取平均），只含赛道统计，无个人数据。无海拔样本相关项为 null。 */
+    public record MeasuredSummary(int sampleCount, Double avgDistanceKm, Double avgAscentM,
+        Double avgDescentM, Double avgMaxAltitudeM, Double avgMinAltitudeM,
+        Double avgGradePercent, Double maxGradePercent) {}
     public record CategoryRoute(String category, double distanceM, int sampleCount,
         List<List<Double>> points, String officialImageUrl,
         List<Candidate> myCandidates, MyShare myShare,
-        List<Split> splits, List<List<Double>> elevationProfile, boolean hasElevation) {}
+        List<Split> splits, List<List<Double>> elevationProfile, boolean hasElevation,
+        MeasuredSummary measuredSummary) {}
     public record RouteView(long raceId, List<CategoryRoute> categories) {}
     public record ReviewItem(long id, long raceId, String raceName, String category, String source,
         String userNickname, long pointCount, Double distanceM, String status, String createdAt,
@@ -71,7 +76,7 @@ public class RaceRouteService {
             result.add(new CategoryRoute(category.label(), category.distanceM(), approved.size(), points,
                 official.getOrDefault(category.label(), fallbackOfficial),
                 mine.stream().filter(c -> category.label().equals(c.category())).toList(), myShare(userId, raceId, category.label()),
-                splits, profile, !profile.isEmpty()));
+                splits, profile, !profile.isEmpty(), measuredSummary(approved)));
         }
         return new RouteView(raceId, result);
     }
@@ -426,6 +431,41 @@ public class RaceRouteService {
                 Math.round(trackDistanceM(fresh) * 10) / 10.0, num(sample.get("id")));
             return fresh;
         } catch (Exception e) { return points; }
+    }
+
+    /**
+     * 跑友实测汇总：对该组别全部已公开样本逐份计算后取平均。
+     * 平均坡度 = 累计爬升 / 实测距离；最大坡度 = 该份分圈坡度绝对值最大者（与分圈口径一致）。
+     * 无海拔的样本只计入距离平均，海拔相关项只平均有海拔的样本；全无海拔时为 null。
+     */
+    private MeasuredSummary measuredSummary(List<Map<String, Object>> approved) {
+        if (approved.isEmpty()) return null;
+        double distSum = 0; int distN = 0;
+        double ascSum = 0, descSum = 0, maxAltSum = 0, minAltSum = 0, avgGradeSum = 0, maxGradeSum = 0;
+        int altN = 0;
+        for (Map<String, Object> sample : approved) {
+            List<List<Double>> pts = withElevationBackfill(sample);
+            if (pts.size() < 2) continue;
+            double distM = trackDistanceM(pts);
+            if (distM <= 0) continue;
+            distSum += distM; distN++;
+            List<Split> sp = computeSplits(pts);
+            if (sp.stream().anyMatch(x -> x.ascentM() != null)) {
+                double asc = sp.stream().mapToDouble(x -> x.ascentM() == null ? 0 : x.ascentM()).sum();
+                double desc = sp.stream().mapToDouble(x -> x.descentM() == null ? 0 : x.descentM()).sum();
+                double maxAlt = pts.stream().filter(pt -> pt.size() > 2).mapToDouble(pt -> pt.get(2)).max().orElse(0);
+                double minAlt = pts.stream().filter(pt -> pt.size() > 2).mapToDouble(pt -> pt.get(2)).min().orElse(0);
+                double maxGrade = sp.stream().filter(x -> x.gradePercent() != null)
+                    .mapToDouble(x -> Math.abs(x.gradePercent())).max().orElse(0);
+                ascSum += asc; descSum += desc; maxAltSum += maxAlt; minAltSum += minAlt;
+                avgGradeSum += asc / distM * 100; maxGradeSum += maxGrade; altN++;
+            }
+        }
+        if (distN == 0) return null;
+        return new MeasuredSummary(approved.size(), round2(distSum / distN / 1000),
+            altN == 0 ? null : round1(ascSum / altN), altN == 0 ? null : round1(descSum / altN),
+            altN == 0 ? null : round1(maxAltSum / altN), altN == 0 ? null : round1(minAltSum / altN),
+            altN == 0 ? null : round2(avgGradeSum / altN), altN == 0 ? null : round1(maxGradeSum / altN));
     }
 
     // ---------- 分圈详情（只下发聚合，无分享者个人数据） ----------
