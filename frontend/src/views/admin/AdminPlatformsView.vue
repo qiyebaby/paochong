@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted, onActivated, ref } from 'vue';
-import { Alert, Switch } from 'ant-design-vue';
+import { onMounted, onActivated, ref , watch} from 'vue';
+import { Alert, Switch , message as toast} from 'ant-design-vue';
 import { adminApi, type PlatformPolicy } from '../../api/admin';
 import { useAuthStore } from '../../stores/auth';
 import SourceBrand from '../../components/SourceBrand.vue';
@@ -28,6 +28,7 @@ async function change(value: PlatformPolicy, enabled: boolean) {
 }
 onMounted(load);
 onActivated(() => { if (data.value.length) void load(); });
+watch(message,v=>{if(v){toast.success(v);message.value='';}});
 </script>
 
 <template>
@@ -35,7 +36,7 @@ onActivated(() => { if (data.value.length) void load(); });
     <div><h1>设备平台</h1><p>控制用户可使用的平台入口及自动同步能力。关闭后暂停新授权与后台同步，已保存数据仍可查看。</p></div>
   </div>
   <Alert v-if="error" type="error" show-icon :message="error" class="page-alert" />
-  <Alert v-if="message" type="success" show-icon :message="message" closable class="page-alert" @close="message = ''" />
+  
   <section class="panel platform-list">
     <div class="platform-row platform-head">
       <span>平台</span><span class="col-desc">说明</span><span>接入状态</span><span>开放状态</span><span class="col-action">启用</span>

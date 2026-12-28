@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,onActivated,onMounted,reactive,ref} from 'vue';
+import {computed,onActivated,onMounted,reactive,ref, watch} from 'vue';
 import {Alert,Button,Input,InputNumber,message as toast,Select,Spin,Switch} from 'ant-design-vue';
 import {imageGenApi,type ImageGenSettings} from '../../api/imagegen';
 import {settingsApi,type MapSettings,type MapVerification,type MapDisplay,type MapDisplayMode,type RouteDownloads} from '../../api/settings';
@@ -32,7 +32,7 @@ async function loadDownloads(){if(downloadsLoading.value)return;downloadsLoading
 async function saveDownloads(){if(!downloadsSaved.value||downloadsSaving.value)return;const limit=downloadsForm.dailyLimit;if(limit==null||!Number.isInteger(limit)||limit<1||limit>50){downloadsError.value='每日自动获取上限须为1–50的整数';return;}downloadsSaving.value=true;downloadsError.value='';downloadsMessage.value='';try{const value=await settingsApi.saveDownloads(downloadsForm.autoEnabled,limit,downloadsSaved.value.revision);downloadsSaved.value=value;downloadsForm.autoEnabled=value.autoEnabled;downloadsForm.dailyLimit=value.dailyLimit;downloadsMessage.value='配置已保存。新请求按此设置执行，今日已用次数保留；刷新运动记录标签可重新检查额度。';}catch(cause){downloadsError.value=errorMessage(cause);}finally{downloadsSaving.value=false;}}
 const publicOrigin=ref('');const publicOriginSaved=ref('');const publicOriginMsg=ref('');const publicOriginSaving=ref(false);
 async function loadPublicOrigin(){try{const v=await settingsApi.publicOrigin();publicOrigin.value=v.publicOrigin;publicOriginSaved.value=v.publicOrigin;}catch{/* 旧后端无此接口 */}}
-async function savePublicOrigin(){if(publicOriginSaving.value)return;publicOriginSaving.value=true;publicOriginMsg.value='';try{const v=await settingsApi.savePublicOrigin(publicOrigin.value.trim());publicOrigin.value=v.publicOrigin;publicOriginSaved.value=v.publicOrigin;publicOriginMsg.value=v.publicOrigin?'已保存，华为书签将回传到 '+v.publicOrigin:'已清空，华为书签回传地址自动识别';}catch(cause){publicOriginMsg.value=errorMessage(cause);}finally{publicOriginSaving.value=false;}}
+async function savePublicOrigin(){if(publicOriginSaving.value)return;publicOriginSaving.value=true;publicOriginMsg.value='';try{const v=await settingsApi.savePublicOrigin(publicOrigin.value.trim());publicOrigin.value=v.publicOrigin;publicOriginSaved.value=v.publicOrigin;publicOriginMsg.value=v.publicOrigin?'已保存，华为书签将回传到 '+v.publicOrigin:'已清空，华为书签回传地址自动识别';}catch(cause){toast.error(errorMessage(cause));}finally{publicOriginSaving.value=false;}}
 
 // ---- AI 生图（通用配置，赛事配图等功能共用） ----
 const aiSaved=ref<ImageGenSettings>();const aiLoading=ref(false);const aiSaving=ref(false);
@@ -44,6 +44,10 @@ async function loadAi(){if(aiLoading.value)return;aiLoading.value=true;try{accep
 async function saveAi(){if(!aiSaved.value||aiSaving.value)return;aiSaving.value=true;try{acceptAi(await imageGenApi.saveSettings({baseUrl:aiForm.baseUrl.trim(),apiKey:aiForm.apiKey.trim(),model:aiForm.model.trim(),size:aiForm.size.trim(),quality:aiForm.quality,revision:aiSaved.value.revision}));toast.success('AI 生图配置已保存');}catch(cause){toast.error(errorMessage(cause));}finally{aiSaving.value=false;}}
 async function clearAiKey(){if(!aiSaved.value||aiSaving.value)return;aiSaving.value=true;try{acceptAi(await imageGenApi.saveSettings({baseUrl:aiForm.baseUrl.trim(),apiKey:'',clearKey:true,model:aiForm.model.trim(),size:aiForm.size.trim(),quality:aiForm.quality,revision:aiSaved.value.revision}));toast.success('AI 生图 Key 已清除');}catch(cause){toast.error(errorMessage(cause));}finally{aiSaving.value=false;}}
 onMounted(()=>{void loadAi();void load();void loadDisplay();void loadDownloads();void loadPublicOrigin();});onActivated(()=>{if(aiSaved.value&&!aiDirty.value)void loadAi();if(saved.value&&!dirty.value)void load();if(displaySaved.value&&!displayDirty.value)void loadDisplay();if(downloadsSaved.value&&!downloadsDirty.value)void loadDownloads();});
+watch(message,v=>{if(v){toast.success(v);message.value='';}});
+watch(displayMessage,v=>{if(v){toast.success(v);displayMessage.value='';}});
+watch(downloadsMessage,v=>{if(v){toast.success(v);downloadsMessage.value='';}});
+watch(publicOriginMsg,v=>{if(v){toast.success(v);publicOriginMsg.value='';}});
 </script>
 
 <template>
@@ -63,7 +67,7 @@ onMounted(()=>{void loadAi();void load();void loadDisplay();void loadDownloads()
     </section>
     <section v-if="activeTab==='basic'" class="panel settings-card">
      <div class="settings-card-heading"><div><h2>公开访问地址（可选）</h2><p>默认留空自动识别：本地 localhost/127.0.0.1/局域网 IP 访问时，华为训练营书签自动回传本机；部署 https 域名后自动用该域名。只有反向代理后访问地址与对外地址不一致时才需要填，如 https://run.example.com。</p></div></div>
-     <Alert v-if="publicOriginMsg" type="info" show-icon :message="publicOriginMsg" class="settings-verification"/>
+     
      <form @submit.prevent="savePublicOrigin">
       <div class="settings-row"><div><strong>公开访问地址</strong><p>留空 = 自动识别（推荐）</p></div><Input class="settings-input" v-model:value="publicOrigin" :disabled="!canWrite||publicOriginSaving" placeholder="留空自动识别，或填 https://你的域名"/></div>
       <div class="settings-savebar"><small>{{publicOrigin!==publicOriginSaved?'有未保存的修改':'所有修改已保存'}}</small><div><Button v-if="canWrite" type="primary" html-type="submit" :loading="publicOriginSaving" :disabled="publicOrigin===publicOriginSaved">保存配置</Button></div></div>
@@ -82,7 +86,7 @@ onMounted(()=>{void loadAi();void load();void loadDisplay();void loadDownloads()
      </form>
     </Spin></section>
     <template v-if="activeTab==='map'">
-    <Alert v-if="error" type="error" show-icon :message="error" class="page-alert"/><Alert v-if="message" type="success" show-icon :message="message" closable class="page-alert" @close="message=''"/>
+    <Alert v-if="error" type="error" show-icon :message="error" class="page-alert"/>
     <section class="panel settings-card"><Spin :spinning="loading">
      <div class="settings-card-heading"><div><h2>高德地图授权</h2><p>为运动记录展示真实轨迹与地图底图。{{saved?.updatedAt?'最后更新 '+new Date(saved.updatedAt).toLocaleString('zh-CN'):''}}</p></div><span class="tag" :class="saved?.enabled&&saved?.configured?'success':'neutral'">{{saved?.enabled&&saved?.configured?'已启用':saved?.configured?'已配置 · 未启用':'待配置'}}</span></div>
      <form @submit.prevent="save">
@@ -97,7 +101,7 @@ onMounted(()=>{void loadAi();void load();void loadDisplay();void loadDownloads()
     </Spin></section>
     <section class="panel settings-card"><Spin :spinning="displayLoading">
      <div class="settings-card-heading"><div><h2>地图显示方式</h2><p>列表小地图与详情大地图可分别配置，原始轨迹始终保留。{{displaySaved?.updatedAt?'最后更新 '+new Date(displaySaved.updatedAt).toLocaleString('zh-CN'):''}}</p></div></div>
-     <Alert v-if="displayError" type="error" show-icon :message="displayError" class="settings-verification"/><Alert v-if="displayMessage" type="success" show-icon :message="displayMessage" closable class="settings-verification" @close="displayMessage=''"/>
+     <Alert v-if="displayError" type="error" show-icon :message="displayError" class="settings-verification"/>
      <form @submit.prevent="saveDisplay">
       <div class="settings-row"><div><strong>列表小地图</strong><p>{{modeDescription}}</p></div><Select class="settings-input" v-model:value="selectedMode" aria-label="运动记录列表地图显示方式" :options="mapDisplayOptions" :disabled="!canWrite||displayLoading||displaySaving"/></div>
       <div class="settings-row"><div><strong>详情大地图</strong><p>{{detailModeDescription}}</p></div><Select class="settings-input" v-model:value="selectedDetailMode" aria-label="运动详情地图显示方式" :options="mapDisplayOptions" :disabled="!canWrite||displayLoading||displaySaving"/></div>
@@ -108,7 +112,7 @@ onMounted(()=>{void loadAi();void load();void loadDisplay();void loadDownloads()
     <template v-if="activeTab==='sync'">
     <section class="panel settings-card"><Spin :spinning="downloadsLoading">
      <div class="settings-card-heading"><div><h2>轨迹自动获取</h2><p>控制未缓存轨迹的自动获取频率，保护官方共享额度。{{downloadsSaved?.updatedAt?'最后更新 '+new Date(downloadsSaved.updatedAt).toLocaleString('zh-CN'):''}}</p></div><span class="tag neutral">{{downloadsSaved?.autoEnabled?'每日 '+downloadsSaved.dailyLimit+' 次':'已暂停'}}</span></div>
-     <Alert v-if="downloadsError" type="error" show-icon :message="downloadsError" class="settings-verification"/><Alert v-if="downloadsMessage" type="success" show-icon :message="downloadsMessage" closable class="settings-verification" @close="downloadsMessage=''"/>
+     <Alert v-if="downloadsError" type="error" show-icon :message="downloadsError" class="settings-verification"/>
      <form @submit.prevent="saveDownloads">
       <div class="settings-row"><div><strong>自动获取新轨迹</strong><p>关闭后停止发起新获取，已缓存轨迹仍可查看；在途请求可正常完成</p></div><Switch v-model:checked="downloadsForm.autoEnabled" :disabled="!canWrite||downloadsLoading||downloadsSaving"/></div>
       <div class="settings-row"><div><strong>每日自动获取上限</strong><p>可设置 1–50 次，默认 20 次；按北京时间每天重置，失败也计入，缓存读取不计入</p></div><div class="downloads-limit"><InputNumber v-model:value="downloadsForm.dailyLimit" aria-label="每日自动轨迹获取次数" :min="1" :max="50" :precision="0" :disabled="!canWrite||downloadsSaving"/><span>次 / 用户 / 天</span></div></div>

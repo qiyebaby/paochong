@@ -168,4 +168,39 @@ class RaceRouteIntegrationTest {
         long others = taggedActivity(74, "半程", true);
         assertThrows(ApiException.class, () -> routes.share(73, raceId, others));
     }
+
+    @Test void shareWhenTaggedToDuplicateRaceRowOrRouteStatusNotAvailable() {
+        // Clark 场景：记录已识别横琴半马（21.29km），但标注指向同名重复赛事行，
+        // 且轨迹状态不是 AVAILABLE——提交应按日期/距离/起点复核补标到本赛事并进待审核。
+        jdbc.update("INSERT INTO race_event(name,race_date,province,city,events) "
+            + "VALUES('测试横琴轨迹马拉松','2026-12-27','广东省','珠海','马拉松、半程马拉松')");
+        long dupRace = jdbc.queryForObject("SELECT MAX(id) FROM race_event", Long.class);
+        long activity = taggedActivity(73, "半程马拉松", true);
+        jdbc.update("UPDATE running_activity SET race_event_id=?,race_match_type='AUTO',distance_m=21290,"
+            + "start_time='2026-12-27 00:01:00' WHERE id=?", dupRace, activity);
+        jdbc.update("UPDATE running_activity_route SET status='PENDING' WHERE activity_id=?", activity);
+        long sampleId = routes.share(73, raceId, activity);
+        assertEquals("PENDING", jdbc.queryForObject(
+            "SELECT status FROM race_route_sample WHERE id=?", String.class, sampleId));
+        assertEquals(raceId, jdbc.queryForObject(
+            "SELECT race_event_id FROM running_activity WHERE id=?", Long.class, activity).longValue());
+        // 候选不按状态枚举过滤
+        assertEquals(1, routes.view(73, raceId).categories().get(1).myCandidates().size());
+        assertTrue(routes.view(73, raceId).categories().get(1).myCandidates().get(0).hasRoute());
+        jdbc.update("DELETE FROM race_route_sample WHERE race_id=?", raceId);
+        jdbc.update("DELETE FROM race_event WHERE id=?", dupRace);
+    }
+
+    @Test void shareSpecificReasons() {
+        long noRoute = taggedActivity(73, "半程", false);
+        var e1 = assertThrows(ApiException.class, () -> routes.share(73, raceId, noRoute));
+        assertTrue(e1.getMessage().contains("无 GPS 轨迹点"), e1.getMessage());
+        // 无轨迹候选也列出并标 hasRoute=false
+        var cand = routes.view(73, raceId).categories().get(1).myCandidates();
+        assertEquals(1, cand.size());
+        assertFalse(cand.get(0).hasRoute());
+        long others = taggedActivity(74, "半程", true);
+        var e2 = assertThrows(ApiException.class, () -> routes.share(73, raceId, others));
+        assertTrue(e2.getMessage().contains("不属于你"), e2.getMessage());
+    }
 }

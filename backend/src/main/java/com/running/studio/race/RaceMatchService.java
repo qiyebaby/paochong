@@ -59,7 +59,8 @@ public class RaceMatchService {
     public record Match(long raceId, String category) {}
     public record RescanResult(int scanned, int matched, int newlyTagged) {}
     public record RaceOption(long id, String name, String shortName, LocalDate raceDate,
-                             String city, String events, List<Category> categories) {}
+                             String city, String events, List<Category> categories, String derivedCategory) {}
+    public record TagEligibility(boolean eligible, String category, String city, List<RaceOption> options) {}
 
     // ---------- 纯逻辑（可单测） ----------
 
@@ -276,21 +277,114 @@ public class RaceMatchService {
         return new RescanResult(ids.size(), matched == null ? 0 : matched, newly);
     }
 
-    /** 手动标注/修改标注。组别必须是该赛事已解析组别之一。 */
+    /** 按距离在赛事组别中定组别（容差同自动匹配），不命中返回 null。 */
+    static String categoryForDistance(List<Category> categories, double distanceM) {
+        String best = null; double bestRatio = Double.MAX_VALUE;
+        for (Category c : categories) {
+            if (!distanceMatches(distanceM, c.distanceM())) continue;
+            double ratio = Math.abs(distanceM - c.distanceM()) / c.distanceM();
+            if (ratio < bestRatio) { bestRatio = ratio; best = c.label(); }
+        }
+        return best;
+    }
+
+    private record ActivityFacts(LocalDate date, double distanceM, double[] start) {}
+
+    /** 活动事实：跑步类型、日期、距离、GPS 起点；任一缺失返回 null（不满足标注条件）。 */
+    private ActivityFacts activityFacts(long userId, long activityId) {
+        var rows = jdbc.queryForList(
+            "SELECT sport_type,start_time,distance_m FROM running_activity "
+                + "WHERE id=? AND user_id=? AND deleted=FALSE", activityId, userId);
+        if (rows.isEmpty()) return null;
+        Map<String, Object> row = rows.get(0);
+        if (!RUN_TYPES.contains(String.valueOf(row.get("sport_type")))) return null;
+        if (row.get("start_time") == null || row.get("distance_m") == null) return null;
+        Object startTime = row.get("start_time");
+        LocalDateTime startUtc = startTime instanceof Timestamp ts
+            ? ts.toLocalDateTime() : LocalDateTime.parse(String.valueOf(startTime).replace(' ', 'T'));
+        LocalDate date = startUtc.toInstant(ZoneOffset.UTC).atZone(ZONE).toLocalDate();
+        double[] start = routeStart(userId, activityId);
+        if (start == null) return null; // 无 GPS 轨迹不满足标注条件
+        return new ActivityFacts(date, ((Number) row.get("distance_m")).doubleValue(), start);
+    }
+
+    /** 同日、同城（起点距城市中心≤50km）、距离命中组别的赛事选项；组别按距离定。 */
+    private List<RaceOption> eligibleOptions(ActivityFacts facts, String keyword) {
+        String kw = keyword == null ? "" : keyword.trim();
+        List<RaceOption> result = new ArrayList<>();
+        for (Candidate race : candidatesOn(facts.date())) {
+            Double lat = race.cityLat(), lng = race.cityLng();
+            if (lat == null || lng == null) {
+                CityCoordinates.LatLng center = CityCoordinates.of(race.city());
+                if (center == null) continue;
+                lat = center.lat(); lng = center.lng();
+            }
+            if (haversineKm(facts.start()[0], facts.start()[1], lat, lng) > CITY_RADIUS_KM) continue;
+            List<Category> cats = categories(race.events());
+            String derived = categoryForDistance(cats, facts.distanceM());
+            if (derived == null) continue;
+            if (!kw.isEmpty() && !(race.name() != null && race.name().contains(kw))
+                    && !(race.city() != null && race.city().contains(kw))
+                    && !(race.shortName() != null && race.shortName().contains(kw))) continue;
+            result.add(new RaceOption(race.raceId(), race.name(), race.shortName(), race.raceDate(),
+                race.city(), race.events(), cats, derived));
+        }
+        return result;
+    }
+
+    /**
+     * 手动标注资格：距离达到组别标准、活动日期对应、GPS 轨迹存在、
+     * 马历该日期有同城赛事——全满足才 eligible（前端据此显示标注按钮）。
+     */
+    public TagEligibility tagEligibility(long userId, long activityId) {
+        ActivityFacts facts = activityFacts(userId, activityId);
+        if (facts == null) return new TagEligibility(false, null, null, List.of());
+        List<RaceOption> options = eligibleOptions(facts, "");
+        if (options.isEmpty()) return new TagEligibility(false, null, null, List.of());
+        return new TagEligibility(true, options.get(0).derivedCategory(), options.get(0).city(), options);
+    }
+
+    /** 标注弹窗赛事列表：只能是同城（GPS 判定）、同年同日、距离达标的赛事。 */
+    public List<RaceOption> optionsForActivity(long userId, long activityId, String keyword) {
+        ActivityFacts facts = activityFacts(userId, activityId);
+        if (facts == null) return List.of();
+        return eligibleOptions(facts, keyword);
+    }
+
+    /**
+     * 手动标注/修改标注，规则收紧：GPS 存在、赛事日期=活动日期、赛事城市与轨迹起点同城、
+     * 距离达到组别标准；组别按距离自动定，提交的 category 不采信。
+     */
     @Transactional
-    public void manualTag(long userId, long activityId, long raceId, String category) {
-        Integer owned = jdbc.queryForObject(
-            "SELECT COUNT(*) FROM running_activity WHERE id=? AND user_id=? AND deleted=FALSE",
-            Integer.class, activityId, userId);
-        if (owned == null || owned == 0) throw new ApiException(404, "运动记录不存在");
-        var races = jdbc.queryForList("SELECT events FROM race_event WHERE id=?", raceId);
+    public void manualTag(long userId, long activityId, long raceId, String ignoredCategory) {
+        ActivityFacts facts = activityFacts(userId, activityId);
+        if (facts == null)
+            throw new ApiException(400, "这条记录不满足赛事标注条件（需跑步记录、带 GPS 轨迹且距离达到组别标准）");
+        var races = jdbc.queryForList(
+            "SELECT name,race_date,city,city_lat,city_lng,events FROM race_event WHERE id=?", raceId);
         if (races.isEmpty()) throw new ApiException(404, "赛事不存在");
-        List<Category> options = categories(
-            races.get(0).get("events") == null ? null : String.valueOf(races.get(0).get("events")));
-        String chosen = category == null ? null : category.trim();
-        if (chosen == null || options.stream().noneMatch(c -> c.label().equals(chosen)))
-            throw new ApiException(400, "组别不合法，请选择该赛事的组别"
-                + (options.isEmpty() ? "" : "（" + String.join("、", options.stream().map(Category::label).toList()) + "）"));
+        Map<String, Object> race = races.get(0);
+        Object raceDate = race.get("race_date");
+        LocalDate expected = raceDate instanceof Date d ? d.toLocalDate()
+            : raceDate == null ? null : LocalDate.parse(String.valueOf(raceDate).substring(0, 10));
+        if (expected == null || !expected.equals(facts.date()))
+            throw new ApiException(400, "只能标注活动当天（" + facts.date() + "）的赛事");
+        Double lat = race.get("city_lat") == null ? null : ((Number) race.get("city_lat")).doubleValue();
+        Double lng = race.get("city_lng") == null ? null : ((Number) race.get("city_lng")).doubleValue();
+        if (lat == null || lng == null) {
+            CityCoordinates.LatLng center = CityCoordinates.of(
+                race.get("city") == null ? null : String.valueOf(race.get("city")));
+            if (center == null) throw new ApiException(400, "该赛事城市坐标未知，无法判定是否同城");
+            lat = center.lat(); lng = center.lng();
+        }
+        if (haversineKm(facts.start()[0], facts.start()[1], lat, lng) > CITY_RADIUS_KM)
+            throw new ApiException(400, "只能标注轨迹所在城市的赛事（该赛事在"
+                + String.valueOf(race.get("city")) + "，与轨迹起点不在同一城市）");
+        String chosen = categoryForDistance(
+            categories(race.get("events") == null ? null : String.valueOf(race.get("events"))),
+            facts.distanceM());
+        if (chosen == null)
+            throw new ApiException(400, "这条记录的距离未达到该赛事任一组别标准，无法标注");
         jdbc.update("UPDATE running_activity SET race_event_id=?,race_category=?,race_match_type='MANUAL',"
                 + "race_match_dismissed=FALSE,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=? AND deleted=FALSE",
             raceId, chosen, activityId, userId);
@@ -329,7 +423,7 @@ public class RaceMatchService {
                 row.get("short_name") == null ? null : String.valueOf(row.get("short_name")),
                 raceDate == null ? null : ((Date) raceDate).toLocalDate(),
                 row.get("city") == null ? null : String.valueOf(row.get("city")),
-                events, categories(events)));
+                events, categories(events), null));
         }
         return result;
     }

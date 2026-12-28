@@ -97,10 +97,10 @@ class RaceMatchIntegrationTest {
 
     @Test void manualTagAndDismissSurviveAutoMatch() {
         long id = activity(71, "2026-12-26 23:30:00", 21200, 22.14, 113.54);
-        matcher.manualTag(71, id, raceId, "全程"); // 手动改成全程（与自动判定不同）
-        assertEquals(raceId + "/全程/MANUAL/false", tagOf(id));
+        matcher.manualTag(71, id, raceId, "全程"); // 提交组别不采信，按距离定半程
+        assertEquals(raceId + "/半程/MANUAL/false", tagOf(id));
         assertFalse(matcher.tryMatch(71, id));
-        assertEquals(raceId + "/全程/MANUAL/false", tagOf(id));
+        assertEquals(raceId + "/半程/MANUAL/false", tagOf(id));
 
         matcher.dismiss(71, id);
         assertEquals("null/null/null/true", tagOf(id));
@@ -111,8 +111,17 @@ class RaceMatchIntegrationTest {
         matcher.manualTag(71, id, raceId, "半程");
         assertEquals(raceId + "/半程/MANUAL/false", tagOf(id));
 
-        assertThrows(Exception.class, () -> matcher.manualTag(71, id, raceId, "10公里"));
         assertThrows(Exception.class, () -> matcher.manualTag(71, id, 99999999L, "半程"));
+        // 其他城市/其他日期赛事不可标注（后端收紧，前端绕不过）
+        jdbc.update("INSERT INTO race_event(name,race_date,province,city,events,city_lat,city_lng) "
+            + "VALUES('测试广州马拉松','2026-12-27','广东省','广州','马拉松、半程马拉松',23.13,113.26)");
+        long gz = jdbc.queryForObject("SELECT MAX(id) FROM race_event", Long.class);
+        assertThrows(Exception.class, () -> matcher.manualTag(71, id, gz, "半程"));
+        jdbc.update("INSERT INTO race_event(name,race_date,province,city,events,city_lat,city_lng) "
+            + "VALUES('测试珠海明年马拉松','2027-12-26','广东省','珠海','马拉松、半程马拉松',22.27,113.58)");
+        long nextYear = jdbc.queryForObject("SELECT MAX(id) FROM race_event", Long.class);
+        assertThrows(Exception.class, () -> matcher.manualTag(71, id, nextYear, "半程"));
+        jdbc.update("DELETE FROM race_event WHERE id IN (?,?)", gz, nextYear);
     }
 
     @Test void rescanIsIdempotentAndCountsNewlyTagged() {
@@ -143,5 +152,25 @@ class RaceMatchIntegrationTest {
         var byDate = matcher.options(null, LocalDate.of(2026, 12, 27));
         assertFalse(byDate.isEmpty());
         assertEquals(LocalDate.of(2026, 12, 27), byDate.get(0).raceDate());
+    }
+
+    @Test void tagEligibilityRules() {
+        long ok = activity(71, "2026-12-27 00:01:00", 21290, 22.14, 113.54);
+        var e = matcher.tagEligibility(71, ok);
+        assertTrue(e.eligible());
+        assertEquals("半程", e.category());
+        assertEquals(1, e.options().size());
+        assertEquals(raceId, e.options().get(0).id());
+        // 距离不达标 / 无 GPS / 非赛事日 / 其他城市：均不 eligible（前端不显示按钮）
+        assertFalse(matcher.tagEligibility(71,
+            activity(71, "2026-12-26 23:30:00", 10000, 22.14, 113.54)).eligible());
+        assertFalse(matcher.tagEligibility(71,
+            activity(71, "2026-12-26 23:30:00", 21200, null, null)).eligible());
+        assertFalse(matcher.tagEligibility(71,
+            activity(71, "2026-12-20 23:30:00", 21200, 22.14, 113.54)).eligible());
+        assertFalse(matcher.tagEligibility(71,
+            activity(71, "2026-12-26 23:30:00", 21200, 23.13, 113.26)).eligible());
+        // 列表只含同城同日赛事
+        assertEquals(1, matcher.optionsForActivity(71, ok, "").size());
     }
 }
