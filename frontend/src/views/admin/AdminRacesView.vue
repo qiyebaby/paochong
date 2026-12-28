@@ -19,7 +19,7 @@ const fields: { key: string; label: string; type?: string }[] = [
   { key: 'name', label: '赛事全称 *' }, { key: 'shortName', label: '简称' }, { key: 'edition', label: '届次' },
   { key: 'seriesKey', label: '系列标识（同赛事各年份填相同值，如 横琴马拉松，可空自动判定）' },
   { key: 'raceDate', label: '比赛日期', type: 'date' }, { key: 'startTime', label: '起跑时间（如 07:30）' },
-  { key: 'province', label: '省份' }, { key: 'city', label: '城市' }, { key: 'district', label: '区县' },
+  { key: 'province', label: '省份' }, { key: 'city', label: '城市' }, { key: 'district', label: '区县' }, { key: 'countryRegion', label: '国家/地区' },
   { key: 'landmark', label: '地标（AI生图用，如 东方明珠，可空）' },
   { key: 'startPoint', label: '起点' }, { key: 'finishPoint', label: '终点' },
   { key: 'events', label: '项目（全程马拉松、半程马拉松）' }, { key: 'scale', label: '规模（人）', type: 'number' },
@@ -54,7 +54,7 @@ async function manualSync() {
   finally { syncing.value = false; }
 }
 const copying = ref(false);
-function resetSearch() { searchResult.value = null; }
+function resetSearch() { searchResult.value = null; searchYear.value = undefined; }
 function openCreate() {
   editingId.value = null;
   copying.value = false;
@@ -114,6 +114,7 @@ async function runSearch() {
       form[key] = fields.find(f => f.key === key)?.type === 'number' ? Number(value) : value;
       filled.push(fieldLabel(key));
     });
+    if (!form.seriesKey && form.shortName) form.seriesKey = form.shortName;
     message.success(`已补全 ${filled.length} 个字段：${filled.join('、')}`
       + (overwritten.length ? `；其中覆盖已有填写：${overwritten.join('、')}` : '')
       + '。核对后点「保存」入库', 6);
@@ -148,6 +149,7 @@ async function recheckRace(race: Race): Promise<string> {
     if (data[key] !== null && data[key] !== undefined && String(data[key]) !== value) overwritten.push(fieldLabel(key));
     data[key] = fields.find(f => f.key === key)?.type === 'number' ? Number(value) : value;
   });
+  if (!data.seriesKey && data.shortName) data.seriesKey = data.shortName;
   await raceApi.adminUpdate(race.id, data);
   return `已补全 ${entries.length} 个字段（${entries.map(([k]) => fieldLabel(k)).join('、')}）`
     + (overwritten.length ? `，覆盖已有：${overwritten.join('、')}` : '')

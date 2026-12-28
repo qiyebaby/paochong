@@ -77,7 +77,8 @@ public class RaceSearchService {
             year + " " + core,
             (city.isBlank() ? province : city) + " " + core + " " + year + " 组委会 报名",
             year + " " + core + " site:gov.cn",
-            year + " " + core + " site:marathon.org.cn");
+            year + " " + core + " site:marathon.org.cn",
+            year + " " + core + " 竞赛规程 起跑时间 关门时间");
         LinkedHashMap<String, Source> candidates = new LinkedHashMap<>();
         Map<String, EngineStatus> engineStatus = new LinkedHashMap<>();
         Set<String> hardFailed = new HashSet<>();
@@ -110,7 +111,7 @@ public class RaceSearchService {
             if (parsed.isEmpty()) continue;
             parsed.forEach(fields::putIfAbsent);
             used.add(s);
-            if (fields.size() >= 16) break;
+            // 不设字段数上限提前停：起跑/关门等常在后续规程页，截断会丢字段
         }
         if (!used.isEmpty()) {
             fields.putIfAbsent("sourceUrl", used.get(0).url());
