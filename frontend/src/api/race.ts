@@ -33,7 +33,7 @@ export interface RaceSearchResult {
   sources: { title: string; url: string; host: string; official: boolean }[];
   candidates?: { title: string; url: string; host: string; official: boolean }[];
   engines?: { engine: string; state: string; detail: string }[];
-  message: string; verifiedAt: string;
+  message: string; verifiedAt: string; note?: string;
 }
 
 export const raceApi = {
@@ -51,7 +51,7 @@ export const raceApi = {
   adminDelete: (id: number) => send<void>('DELETE', `/admin/races/${id}`),
   adminAddAnnouncement: (id: number, data: Record<string, unknown>) => send<number>('POST', `/admin/races/${id}/announcements`, data),
   adminDeleteAnnouncement: (id: number) => send<void>('DELETE', `/admin/races/announcements/${id}`),
-  adminSearch: (data: { name: string; city?: string; province?: string; year?: number }) =>
+  adminSearch: (data: { name: string; city?: string; province?: string; year?: number; anchorDate?: string; knownRaceDates?: string[] }) =>
     send<RaceSearchResult>('POST', '/admin/races/search', data, { timeout: 60000 }),
   adminSync: () => send<RaceSyncLog>('POST', '/admin/races/sync'),
   adminSyncLogs: (limit = 20) => get<RaceSyncLog[]>('/admin/races/sync-logs?limit=' + limit),

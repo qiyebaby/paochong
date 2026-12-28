@@ -104,6 +104,9 @@ function applySearchFields(target: Record<string, unknown>, entries: [string, st
     protectPlace: boolean): { filled: string[]; overwritten: string[]; skipped: string[] } {
   const filled: string[] = []; const overwritten: string[] = []; const skipped: string[] = [];
   entries.forEach(([key, value]) => {
+    // 空值/未知字段不赋值也不报补全（toast 与实际赋值一致，如配图为空不报补全配图）
+    if (value === undefined || value === null || String(value).trim() === '') return;
+    if (key !== 'imageUrl' && !fields.some(f => f.key === key)) return;
     const cur = target[key];
     const hasCur = cur !== undefined && cur !== null && cur !== '';
     // 垃圾值校验丢弃；检索检查更新已有赛事时，省份/城市/区县已有正确值不被覆盖
@@ -111,12 +114,22 @@ function applySearchFields(target: Record<string, unknown>, entries: [string, st
         || (protectPlace && hasCur && ['province', 'city', 'district'].includes(key) && String(cur) !== value)) {
       skipped.push(fieldLabel(key)); return;
     }
+    const assigned = fields.find(f => f.key === key)?.type === 'number' ? Number(value) : value;
+    if (typeof assigned === 'number' && Number.isNaN(assigned)) { skipped.push(fieldLabel(key)); return; }
     if (hasCur && String(cur) !== value) overwritten.push(fieldLabel(key));
-    target[key] = fields.find(f => f.key === key)?.type === 'number' ? Number(value) : value;
-    filled.push(fieldLabel(key));
+    target[key] = assigned;
+    if (target[key] !== undefined && target[key] !== null && target[key] !== '')
+      filled.push(key === 'imageUrl' ? '配图' : fieldLabel(key));
   });
   if (!target.seriesKey && target.shortName) target.seriesKey = target.shortName;
   return { filled, overwritten, skipped };
+}
+// 同系列已有记录日期（同年多场消歧：优先接近/同月份场次）；核心名去年份后包含匹配
+function knownRaceDates(name: string, excludeId?: number): string[] {
+  const core = name.replace(/20\d\d/g, '').replace(/副本$/, '').trim();
+  if (!core) return [];
+  return races.value.filter(r => r.id !== excludeId && r.raceDate && r.name.includes(core))
+    .map(r => r.raceDate as string);
 }
 async function runSearch() {
   if (searching.value) return;
@@ -127,6 +140,9 @@ async function runSearch() {
     const result = await raceApi.adminSearch({
       name: String(form.name), city: String(form.city ?? ''), province: String(form.province ?? ''),
       year: guessYear(),
+      // 编辑/复制已有日期作锚点只取同日期场次；新增传同系列已有日期消歧
+      anchorDate: String(form.raceDate ?? '') || undefined,
+      knownRaceDates: knownRaceDates(String(form.name), editingId.value ?? undefined),
     });
     searchResult.value = result;
     const entries = Object.entries(result.fields);
@@ -136,7 +152,8 @@ async function runSearch() {
     message.success(`已补全 ${filled.length} 个字段：${filled.join('、')}`
       + (overwritten.length ? `；其中覆盖已有填写：${overwritten.join('、')}` : '')
       + (skipped.length ? `；校验未通过已丢弃：${skipped.join('、')}` : '')
-      + '。核对后点「保存」入库', 6);
+      + (result.note ? `。${result.note}` : '')
+      + '。核对后点「保存」入库', 8);
   } catch (e) { message.error(errorMessage(e), 6); }
   finally { searching.value = false; }
 }
@@ -156,6 +173,9 @@ async function recheckRace(race: Race): Promise<string> {
     ?? String(race.name).match(/20\d\d/)?.[0] ?? new Date().getFullYear());
   const result = await raceApi.adminSearch({
     name: race.name, city: race.city ?? '', province: race.province ?? '', year,
+    // 检索检查以已有比赛日期为锚，只取同日期场次候选
+    anchorDate: race.raceDate || undefined,
+    knownRaceDates: knownRaceDates(race.name, race.id),
   });
   const entries = Object.entries(result.fields);
   if (!entries.length) return `未检索到：${result.message}`;
@@ -169,7 +189,8 @@ async function recheckRace(race: Race): Promise<string> {
   return `已补全 ${filled.length} 个字段（${filled.join('、')}）`
     + (overwritten.length ? `，覆盖已有：${overwritten.join('、')}` : '')
     + (skipped.length ? `，校验丢弃：${skipped.join('、')}` : '')
-    + (result.sources.length ? `，来源 ${result.sources.map(x => x.host).join('、')}` : '');
+    + (result.sources.length ? `，来源 ${result.sources.map(x => x.host).join('、')}` : '')
+    + (result.note ? `。${result.note}` : '');
 }
 async function recheckOne(race: Race) {
   if (recheckingIds.value.includes(race.id) || batchRechecking.value) return;

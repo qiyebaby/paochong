@@ -313,4 +313,59 @@ class RaceSearchLogicTest {
         assertTrue(result.fields().get("sourceUrl").contains("hengqinmarathon.com"),
             "核实来源应为组委会官网而非聚合站：" + result.fields().get("sourceUrl"));
     }
+
+    /** 同年两场消歧：2025横琴3月延期届与12月当年届不得混选，优先同系列同月份/最晚场次。 */
+    @Test void sameYearTwoEditionsDisambiguated() {
+        RaceSearchService.Transport mock = url -> {
+            if (url.contains("baidu.com/s"))
+                return "<div class=\"result c-container\" mu=\"https://www.hengqin.gov.cn/mar.html\">"
+                    + "<h3 class=\"t\"><a href=\"http://www.baidu.com/link?url=a\">2025横琴马拉松3月开跑</a></h3></div>"
+                    + "<div class=\"result c-container\" mu=\"https://www.hengqin.gov.cn/dec.html\">"
+                    + "<h3 class=\"t\"><a href=\"http://www.baidu.com/link?url=b\">2025横琴马拉松12月开跑</a></h3></div>"
+                    + "<div class=\"result c-container\" mu=\"https://www.hengqinmarathon.com/race-255.html\">"
+                    + "<h3 class=\"t\"><a href=\"http://www.baidu.com/link?url=c\">横琴人寿横琴马拉松竞赛规程</a></h3></div>";
+            if (url.contains("mar.html"))
+                return "<html><body>2025横琴人寿横琴马拉松 比赛时间：2025年3月23日 上午7:00。"
+                    + "全程马拉松 半程马拉松 规模14000人。报名时间2025年1月6日至1月15日。报名费200元。</body></html>";
+            if (url.contains("dec.html"))
+                return "<html><body>2025横琴人寿保险横琴马拉松 比赛时间：2025年12月28日 上午7:30。"
+                    + "马拉松项目4000人，半程马拉松项目12000人，欢乐跑4000人。"
+                    + "报名时间2025年9月26日至10月8日。报名费200元。起点：横琴金融岛中央公园。</body></html>";
+            if (url.contains("hengqinmarathon"))
+                return "<html><body>横琴人寿横琴马拉松竞赛规程 比赛时间：2026年12月27日 上午7:30。"
+                    + "全程马拉松 半程马拉松 关门时间表：21.0975公里 3小时 42.195公里 6小时。</body></html>";
+            return "<html>无结果</html>";
+        };
+        var result = new RaceSearchService(mock).search(new RaceSearchService.SearchInput(
+            "横琴马拉松", "", "", 2025, null, java.util.List.of("2026-12-27")));
+        assertEquals("2025-12-28", result.fields().get("raceDate"), "应选12月当年届而非3月延期届");
+        assertEquals("07:30", result.fields().get("startTime"));
+        assertEquals("16000", result.fields().get("scale"), "不得混入3月规模14000");
+        assertEquals("2025-09-26", result.fields().get("registrationStart"), "不得混入3月报名日期");
+        assertEquals("2025横琴人寿保险横琴马拉松", result.fields().get("name"), "全称取最长含保险");
+        assertEquals("全马6小时、半马3小时", result.fields().get("cutoffTime"),
+            "规程页已更新为下一届也应补关门时间");
+        assertTrue(result.note().contains("同年多场") && result.note().contains("2025-12-28"), result.note());
+        // 检索检查锚点：已有日期为3月时只取3月场次
+        var anchored = new RaceSearchService(mock).search(new RaceSearchService.SearchInput(
+            "横琴马拉松", "", "", 2025, "2025-03-23", java.util.List.of("2026-12-27")));
+        assertEquals("2025-03-23", anchored.fields().get("raceDate"));
+        assertEquals("14000", anchored.fields().get("scale"));
+        assertEquals("2025-01-06", anchored.fields().get("registrationStart"));
+    }
+
+    /** 抽签/缴费与报名起止完全相同为误提取丢弃；关门表空格数字形态可解析。 */
+    @Test void lotteryIdenticalToRegistrationDiscardedAndCutoffSpaced() {
+        var f = RaceSearchService.parseFields(
+            "2025横琴马拉松 比赛时间：2025年12月28日。报名时间2025年9月26日至10月8日。"
+            + "抽签缴费时间2025年9月26日至10月8日。全程马拉松 半程马拉松。",
+            2025, "横琴马拉松", "", "");
+        assertFalse(f.containsKey("lotteryDate"), "抽签=报名开始为误提取");
+        assertFalse(f.containsKey("paymentDeadline"), "缴费=报名截止为误提取");
+        var g = RaceSearchService.parseFields(
+            "2025横琴 人寿 保险 横琴马拉松 全程马拉松 半程马拉松 关门时间：21.0975 公里 3 小时，42.195 公里 6 小时。",
+            2025, "横琴马拉松", "", "");
+        assertEquals("全马6小时、半马3小时", g.get("cutoffTime"));
+        assertEquals("2025横琴人寿保险横琴马拉松", g.get("name"), "汉字间空格归一化后全称含保险");
+    }
 }
