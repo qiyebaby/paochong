@@ -2,13 +2,14 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { message, Modal, Button as AButton, Checkbox as ACheckbox, Input as AInput, Modal as AModal, Spin as ASpin, Table as ATable, TableColumn as ATableColumn, Drawer as ADrawer, Form as AForm, FormItem as AFormItem } from 'ant-design-vue';
 import { imageGenApi, waitImageJob } from '../../api/imagegen';
-import { raceApi, type Race, type RaceSyncLog } from '../../api/race';
+import { raceApi, raceRouteApi, type Race, type RaceSyncLog, type RaceRouteAdmin, type RaceRouteReview } from '../../api/race';
+import RaceRouteMap from '../race/RaceRouteMap.vue';
 import { errorMessage } from '../../api/client';
 
 const races = ref<Race[]>([]);
 const syncLogs = ref<RaceSyncLog[]>([]);
 const syncing = ref(false);
-const activeTab = ref<'maintain' | 'sync'>('maintain');
+const activeTab = ref<'maintain' | 'sync' | 'route'>('maintain');
 const keyword = ref('');
 const drawerOpen = ref(false);
 const editingId = ref<number | null>(null);
@@ -271,7 +272,119 @@ async function confirmQuad() {
   finally { quadAssigning.value = false; }
 }
 
-onMounted(() => { load(); loadSyncLogs(); });
+
+// ---- 赛事轨迹维护：官方图 / 实测样本上传 / 分享审核 ----
+const routeDrawerOpen = ref(false);
+const routeRace = ref<Race | null>(null);
+const routeAdmin = ref<RaceRouteAdmin | null>(null);
+const routeCategory = ref('');
+const officialUrl = ref('');
+const routeBusy = ref(false);
+const reviews = ref<RaceRouteReview[]>([]);
+const reviewTotal = ref(0);
+const reviewPage = ref(1);
+const reviewStatus = ref('PENDING');
+const previewReview = ref<RaceRouteReview | null>(null);
+const categoryLabel = (c: string) => c === '全程' ? '全程马拉松' : c === '半程' ? '半程马拉松' : c;
+const sampleStatusLabel: Record<string, string> = { PENDING: '待审核', APPROVED: '已公开', REJECTED: '已拒绝', WITHDRAWN: '已撤回' };
+
+async function openRoute(race: Race) {
+  routeRace.value = race;
+  routeDrawerOpen.value = true;
+  await loadRouteAdmin();
+}
+async function loadRouteAdmin() {
+  if (!routeRace.value) return;
+  try {
+    routeAdmin.value = await raceRouteApi.adminView(routeRace.value.id);
+    if (!routeAdmin.value.categories.includes(routeCategory.value))
+      routeCategory.value = routeAdmin.value.categories[0] ?? '';
+    officialUrl.value = '';
+  } catch (e) { message.error(errorMessage(e)); }
+}
+function pickOfficialImage(event: Event) {
+  const file = (event.target as HTMLInputElement).files?.[0];
+  if (!file) return;
+  if (!file.type.startsWith('image/')) { message.warning('请选择图片文件'); return; }
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    const scale = Math.min(1, 1400 / img.width);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(img.width * scale); canvas.height = Math.round(img.height * scale);
+    canvas.getContext('2d')?.drawImage(img, 0, 0, canvas.width, canvas.height);
+    officialUrl.value = canvas.toDataURL('image/jpeg', 0.85);
+    URL.revokeObjectURL(url);
+  };
+  img.onerror = () => message.warning('图片读取失败');
+  img.src = url;
+}
+async function saveOfficial() {
+  if (!routeRace.value || !routeCategory.value || routeBusy.value) return;
+  if (!officialUrl.value.trim()) { message.warning('请先上传官方路线图或填写图片链接'); return; }
+  routeBusy.value = true;
+  try {
+    await raceRouteApi.adminSetOfficial(routeRace.value.id, routeCategory.value, officialUrl.value.trim());
+    message.success(`${categoryLabel(routeCategory.value)}官方图已保存`);
+    await loadRouteAdmin();
+  } catch (e) { message.error(errorMessage(e)); }
+  finally { routeBusy.value = false; }
+}
+async function removeOfficial() {
+  if (!routeRace.value || !routeCategory.value) return;
+  try {
+    await raceRouteApi.adminDeleteOfficial(routeRace.value.id, routeCategory.value);
+    message.success('已移除该组别官方图');
+    await loadRouteAdmin();
+  } catch (e) { message.error(errorMessage(e)); }
+}
+async function uploadSample(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file || !routeRace.value || !routeCategory.value || routeBusy.value) return;
+  routeBusy.value = true;
+  try {
+    await raceRouteApi.adminUploadSample(routeRace.value.id, routeCategory.value, file);
+    message.success('实测轨迹已上传并公开');
+    await loadRouteAdmin();
+  } catch (e) { message.error(errorMessage(e)); }
+  finally { routeBusy.value = false; }
+}
+async function sampleFromActivity(activityId: number) {
+  if (!routeRace.value || routeBusy.value) return;
+  const category = routeAdmin.value?.candidateCategories[String(activityId)];
+  if (!category) return;
+  routeBusy.value = true;
+  try {
+    await raceRouteApi.adminSampleFromActivity(routeRace.value.id, category, activityId);
+    message.success('已选为实测轨迹并公开');
+    await loadRouteAdmin();
+  } catch (e) { message.error(errorMessage(e)); }
+  finally { routeBusy.value = false; }
+}
+function removeSample(id: number) {
+  Modal.confirm({
+    title: '删除这条轨迹样本？', content: '删除后不再公开显示，不可恢复。', okType: 'danger',
+    onOk: async () => { await raceRouteApi.adminDeleteSample(id); message.success('已删除'); await loadRouteAdmin(); },
+  });
+}
+async function loadReviews() {
+  try {
+    const page = await raceRouteApi.adminReviews(reviewStatus.value, reviewPage.value, 10);
+    reviews.value = page.items; reviewTotal.value = page.total;
+  } catch (e) { message.error(errorMessage(e)); }
+}
+async function doReview(item: RaceRouteReview, approve: boolean) {
+  try {
+    await raceRouteApi.adminReview(item.id, approve);
+    message.success(approve ? '已通过，轨迹已公开' : '已拒绝，不会公开');
+    previewReview.value = null;
+    await loadReviews();
+  } catch (e) { message.error(errorMessage(e)); }
+}
+
+onMounted(() => { load(); loadSyncLogs(); loadReviews(); });
 </script>
 
 <template>
@@ -282,6 +395,7 @@ onMounted(() => { load(); loadSyncLogs(); });
     <div class="race-tabs" role="tablist">
       <button role="tab" :class="{ on: activeTab === 'maintain' }" @click="activeTab = 'maintain'">赛事维护</button>
       <button role="tab" :class="{ on: activeTab === 'sync' }" @click="activeTab = 'sync'">赛事拉取</button>
+      <button role="tab" :class="{ on: activeTab === 'route' }" @click="activeTab = 'route'; loadReviews()">轨迹审核</button>
     </div>
     <template v-if="activeTab === 'sync'">
     <section class="panel sync-panel">
@@ -313,6 +427,48 @@ onMounted(() => { load(); loadSyncLogs(); });
       </a-table>
     </section>
     </template>
+
+    <template v-else-if="activeTab === 'route'">
+    <section class="panel sync-panel">
+      <div class="sync-head">
+        <div>
+          <strong>用户分享轨迹审核</strong>
+          <p>跑友分享的参赛轨迹审核通过后才公开在赛事详情页；拒绝或撤回的不会显示。预览只含 GPS 轨迹点。</p>
+        </div>
+        <div class="review-filter">
+          <button v-for="st in ['PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN']" :key="st"
+            :class="{ on: reviewStatus === st }"
+            @click="reviewStatus = st; reviewPage = 1; loadReviews()">{{ sampleStatusLabel[st] }}</button>
+        </div>
+      </div>
+      <a-table :data-source="reviews" row-key="id" size="small"
+        :pagination="{ current: reviewPage, pageSize: 10, total: reviewTotal, showSizeChanger: false, showTotal: (t: number) => '共 ' + t + ' 条', onChange: (p: number) => { reviewPage = p; loadReviews(); } }"
+        :scroll="{ x: 980 }" :locale="{ emptyText: '暂无' + sampleStatusLabel[reviewStatus] + '的轨迹分享。' }">
+        <a-table-column title="赛事" data-index="raceName" />
+        <a-table-column title="组别" width="110">
+          <template #default="{ record }">{{ categoryLabel(record.category) }}</template>
+        </a-table-column>
+        <a-table-column title="分享用户" width="140">
+          <template #default="{ record }">{{ record.userNickname || '-' }}</template>
+        </a-table-column>
+        <a-table-column title="轨迹距离" width="110">
+          <template #default="{ record }">{{ record.distanceM ? (record.distanceM / 1000).toFixed(2) + ' km' : '-' }}</template>
+        </a-table-column>
+        <a-table-column title="提交时间" width="160">
+          <template #default="{ record }">{{ record.createdAt?.replace('T', ' ').slice(0, 16) }}</template>
+        </a-table-column>
+        <a-table-column title="操作" width="220">
+          <template #default="{ record }">
+            <a-button size="small" type="link" @click="previewReview = record">预览轨迹</a-button>
+            <template v-if="record.status === 'PENDING'">
+              <a-button size="small" type="link" @click="doReview(record, true)">通过</a-button>
+              <a-button size="small" type="link" danger @click="doReview(record, false)">拒绝</a-button>
+            </template>
+          </template>
+        </a-table-column>
+      </a-table>
+    </section>
+    </template>
     <template v-else>
     <div class="race-toolbar">
       <a-input v-model:value="keyword" placeholder="搜索赛事、城市" allow-clear style="width:240px" @press-enter="load" @change="load" />
@@ -339,6 +495,7 @@ onMounted(() => { load(); loadSyncLogs(); });
       <a-table-column title="操作">
         <template #default="{ record }">
           <a-button size="small" type="link" @click="openEdit(record)">编辑</a-button>
+          <a-button size="small" type="link" @click="openRoute(record)">轨迹</a-button>
           <a-button size="small" type="link" danger @click="remove(record)">删除</a-button>
         </template>
       </a-table-column>
@@ -366,6 +523,61 @@ onMounted(() => { load(); loadSyncLogs(); });
         <a-button type="primary" style="margin-left:8px" @click="save">保存</a-button>
       </template>
     </a-drawer>
+
+
+    <a-drawer v-model:open="routeDrawerOpen" :title="'赛事轨迹 · ' + (routeRace?.name ?? '')" width="560">
+      <template v-if="routeAdmin">
+        <p v-if="!routeAdmin.categories.length" class="quad-tip">本赛事尚未填写可识别的组别（项目里填「全程马拉松、半程马拉松」等），先编辑赛事补上组别。</p>
+        <template v-else>
+          <div class="route-cat-tabs">
+            <button v-for="c in routeAdmin.categories" :key="c" :class="{ on: routeCategory === c }"
+              @click="routeCategory = c; officialUrl = ''">{{ categoryLabel(c) }}</button>
+          </div>
+          <h3 class="route-h">官方路线图（{{ categoryLabel(routeCategory) }}）</h3>
+          <img v-if="routeAdmin.officialImages[routeCategory]" :src="routeAdmin.officialImages[routeCategory]"
+            class="official-preview" alt="官方路线图" />
+          <p v-else class="quad-tip">该组别暂无官方图，详情页会回退赛事的「官方路线图链接」。</p>
+          <div class="image-row" style="margin-top:8px">
+            <label class="upload-button">上传官方图<input type="file" accept="image/*" hidden @change="pickOfficialImage" /></label>
+            <a-button v-if="routeAdmin.officialImages[routeCategory]" type="link" danger @click="removeOfficial">移除</a-button>
+          </div>
+          <a-input v-model:value="officialUrl" placeholder="或粘贴图片链接 https://…（上传后自动填入）" style="margin-top:8px" />
+          <a-button type="primary" :loading="routeBusy" style="margin-top:8px" @click="saveOfficial">保存官方图</a-button>
+
+          <h3 class="route-h">实测轨迹样本</h3>
+          <div class="image-row">
+            <label class="upload-button">上传 GPX/FIT/TCX<input type="file" accept=".gpx,.fit,.tcx" hidden @change="uploadSample" /></label>
+            <span class="quad-tip">解析轨迹点后直接公开为{{ categoryLabel(routeCategory) }}样本</span>
+          </div>
+          <template v-if="routeAdmin.myCandidates.length">
+            <p class="quad-tip" style="margin-top:12px">或选自己已标注本赛事的记录（他人轨迹走用户分享+审核）：</p>
+            <div v-for="c in routeAdmin.myCandidates" :key="c.activityId" class="candidate-row">
+              <span>{{ c.startTime.replace('T', ' ').slice(0, 16) }}</span>
+              <span class="quad-meta">{{ categoryLabel(routeAdmin.candidateCategories[String(c.activityId)] ?? '') }} · {{ c.distanceM ? (c.distanceM / 1000).toFixed(2) + ' km' : '-' }}</span>
+              <a-button size="small" type="link" :loading="routeBusy" @click="sampleFromActivity(c.activityId)">选为样本</a-button>
+            </div>
+          </template>
+          <div v-for="sample in routeAdmin.samples" :key="sample.id" class="candidate-row">
+            <span>{{ categoryLabel(sample.category) }}</span>
+            <span class="quad-meta">{{ sample.source === 'ADMIN' ? '管理端' : '用户分享' }}{{ sample.userNickname ? ' · ' + sample.userNickname : '' }} · {{ sample.distanceM ? (sample.distanceM / 1000).toFixed(2) + ' km' : '-' }} · {{ sampleStatusLabel[sample.status] }}</span>
+            <a-button size="small" type="link" danger @click="removeSample(sample.id)">删除</a-button>
+          </div>
+          <p v-if="!routeAdmin.samples.length" class="quad-tip">暂无样本。</p>
+        </template>
+      </template>
+    </a-drawer>
+
+    <a-modal :open="!!previewReview" title="轨迹预览" :width="720" :footer="null" @cancel="previewReview = null">
+      <template v-if="previewReview">
+        <p class="quad-tip">{{ previewReview.raceName }} · {{ categoryLabel(previewReview.category) }} ·
+          {{ previewReview.userNickname || '跑友' }}分享 · {{ previewReview.distanceM ? (previewReview.distanceM / 1000).toFixed(2) + ' km' : '-' }}</p>
+        <RaceRouteMap :points="previewReview.points" :height="420" />
+        <div v-if="previewReview.status === 'PENDING'" class="ai-actions">
+          <a-button danger @click="doReview(previewReview, false)">拒绝</a-button>
+          <a-button type="primary" @click="doReview(previewReview, true)">通过并公开</a-button>
+        </div>
+      </template>
+    </a-modal>
 
     <a-modal v-model:open="aiOpen" title="AI 生成赛事图" :width="640" :footer="null" :mask-closable="!aiGenerating">
       <label class="ai-label">提示词（城市地标风景图自动生成，可修改）</label>
@@ -469,4 +681,15 @@ onMounted(() => { load(); loadSyncLogs(); });
 .quad-preview figure{margin:0}
 .quad-preview img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px}
 .quad-preview figcaption{font-size:12px;color:var(--muted,#5b6f62);margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.route-cat-tabs{display:flex;gap:20px;border-bottom:1px solid var(--border);margin-bottom:6px}
+.route-cat-tabs button{border:0;background:none;cursor:pointer;padding:8px 2px;font-size:15px;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}
+.route-cat-tabs button.on{color:var(--text);font-weight:700;border-bottom-color:#6d4fc2}
+.route-h{font-size:15px;margin:20px 0 8px}
+.official-preview{width:100%;max-height:320px;object-fit:contain;background:var(--soft,#f3f6f4);border-radius:10px}
+.candidate-row{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--border,#eef1ee)}
+.candidate-row .quad-meta{flex:1}
+.review-filter{display:inline-flex;background:var(--soft,#eef3f0);border-radius:99px;padding:3px;flex-shrink:0}
+.review-filter button{border:0;background:transparent;cursor:pointer;padding:5px 14px;border-radius:99px;font-size:13px;color:var(--muted)}
+.review-filter button.on{background:#6d4fc2;color:#fff;font-weight:600}
 </style>

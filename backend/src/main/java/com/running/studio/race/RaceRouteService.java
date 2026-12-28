@@ -1,0 +1,326 @@
+package com.running.studio.race;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.running.studio.activity.route.FitRouteParser;
+import com.running.studio.activity.route.XmlRouteParser;
+import com.running.studio.common.ApiException;
+import java.util.*;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 马历详情轨迹：按组别（全程/半程/10公里…，与批次1标注 category 同源）展示实测轨迹与官方图。
+ * 实测样本两来源：管理端上传 GPX/FIT/TCX 或选自己已标注记录（直接公开）；
+ * 用户分享自己已标注该赛事+组别的记录（待审核，通过才公开，可撤回）。
+ * 展示策略：每组别选一条主样本（管理端样本优先，其次最早通过的用户样本）+ 显示已公开样本数。
+ * 隐私：points_json 只存 [lat,lng] 轨迹点快照，不含心率/时间/配速；
+ * 未审核/已拒绝/已撤回样本的轨迹点不下发普通用户端。
+ */
+@Service
+public class RaceRouteService {
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper json;
+    public RaceRouteService(JdbcTemplate jdbc, ObjectMapper json) { this.jdbc = jdbc; this.json = json; }
+
+    public record Candidate(long activityId, String startTime, Double distanceM) {}
+    public record MyShare(long id, long activityId, String status) {}
+    public record CategoryRoute(String category, double distanceM, int sampleCount,
+        List<List<Double>> points, String officialImageUrl,
+        List<Candidate> myCandidates, MyShare myShare) {}
+    public record RouteView(long raceId, List<CategoryRoute> categories) {}
+    public record ReviewItem(long id, long raceId, String raceName, String category, String source,
+        String userNickname, long pointCount, Double distanceM, String status, String createdAt,
+        List<List<Double>> points) {}
+    public record ReviewPage(List<ReviewItem> items, long total, int page, int size) {}
+    public record AdminSample(long id, String category, String source, String userNickname,
+        long pointCount, Double distanceM, String status, String createdAt) {}
+    public record AdminRouteView(List<String> categories, Map<String, String> officialImages,
+        List<AdminSample> samples, List<Candidate> myCandidates, Map<Long, String> candidateCategories) {}
+
+    private static final int MAX_POINTS = 2000;
+
+    // ---------- 普通用户端 ----------
+    public RouteView view(long userId, long raceId) {
+        Map<String, Object> race = raceRow(raceId);
+        List<RaceMatchService.Category> categories = RaceMatchService.categories(str(race.get("events")));
+        Map<String, String> official = officialImages(raceId);
+        String fallbackOfficial = str(race.get("route_map_url"));
+        List<CategoryRoute> result = new ArrayList<>();
+        for (RaceMatchService.Category category : categories) {
+            var approved = jdbc.queryForList(
+                "SELECT points_json FROM race_route_sample WHERE race_id=? AND category=? AND status='APPROVED' "
+                    + "ORDER BY (source='ADMIN') DESC, created_at ASC, id ASC", raceId, category.label());
+            List<List<Double>> points = approved.isEmpty() ? List.of()
+                : parsePoints(str(approved.get(0).get("points_json")));
+            result.add(new CategoryRoute(category.label(), category.distanceM(), approved.size(), points,
+                official.getOrDefault(category.label(), fallbackOfficial),
+                myCandidates(userId, raceId, category.label()), myShare(userId, raceId, category.label())));
+        }
+        return new RouteView(raceId, result);
+    }
+
+    /** 用户分享自己已标注该赛事的记录轨迹：提交待审核；同一记录已有待审核/已公开分享时拒绝重复。 */
+    @Transactional
+    public long share(long userId, long raceId, long activityId) {
+        raceRow(raceId);
+        var rows = jdbc.queryForList(
+            "SELECT race_category FROM running_activity WHERE id=? AND user_id=? AND deleted=FALSE AND race_event_id=?",
+            activityId, userId, raceId);
+        if (rows.isEmpty()) throw new ApiException(400, "只能分享自己已标注到本赛事的运动记录");
+        String category = str(rows.get(0).get("race_category"));
+        if (category == null || category.isBlank()) throw new ApiException(400, "该记录未标注组别，无法分享轨迹");
+        Integer dup = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM race_route_sample WHERE user_id=? AND activity_id=? AND status IN ('PENDING','APPROVED')",
+            Integer.class, userId, activityId);
+        if (dup != null && dup > 0) throw new ApiException(400, "这条记录的轨迹已分享（待审核或已公开），无需重复提交");
+        List<List<Double>> points = activityPoints(userId, activityId);
+        return insertSample(raceId, category, "USER", userId, activityId, points, "PENDING");
+    }
+
+    /** 撤回自己的分享（待审核/已公开均可），撤回后立即不再公开。 */
+    @Transactional
+    public void withdraw(long userId, long raceId, long sampleId) {
+        int n = jdbc.update(
+            "UPDATE race_route_sample SET status='WITHDRAWN' WHERE id=? AND race_id=? AND user_id=? AND source='USER' "
+                + "AND status IN ('PENDING','APPROVED')", sampleId, raceId, userId);
+        if (n == 0) throw new ApiException(404, "分享不存在或已撤回");
+    }
+
+    // ---------- 管理端 ----------
+    public AdminRouteView adminView(long adminUserId, long raceId) {
+        Map<String, Object> race = raceRow(raceId);
+        List<String> categories = RaceMatchService.categories(str(race.get("events"))).stream()
+            .map(RaceMatchService.Category::label).toList();
+        var samples = jdbc.queryForList(
+            "SELECT s.id,s.category,s.source,s.point_count,s.distance_m,s.status,s.created_at,u.nickname "
+                + "FROM race_route_sample s LEFT JOIN sys_user u ON u.id=s.user_id WHERE s.race_id=? "
+                + "ORDER BY s.category, s.created_at DESC, s.id DESC", raceId).stream().map(r -> new AdminSample(
+            num(r.get("id")), str(r.get("category")), str(r.get("source")), str(r.get("nickname")),
+            num(r.get("point_count")), dbl(r.get("distance_m")), str(r.get("status")),
+            r.get("created_at") == null ? null : r.get("created_at").toString())).toList();
+        // 管理端「选已有记录」只选管理员自己已标注本赛事的记录，避免未经同意公开他人轨迹；
+        // 他人轨迹走用户分享+审核。
+        var mine = jdbc.queryForList(
+            "SELECT id,start_time,distance_m,race_category FROM running_activity WHERE user_id=? AND deleted=FALSE "
+                + "AND race_event_id=? ORDER BY start_time DESC", adminUserId, raceId);
+        List<Candidate> candidates = new ArrayList<>();
+        Map<Long, String> candidateCategories = new LinkedHashMap<>();
+        for (var r : mine) {
+            long id = num(r.get("id"));
+            candidates.add(new Candidate(id, r.get("start_time").toString(), dbl(r.get("distance_m"))));
+            candidateCategories.put(id, str(r.get("race_category")));
+        }
+        return new AdminRouteView(categories, officialImages(raceId), samples, candidates, candidateCategories);
+    }
+
+    @Transactional
+    public void adminSetOfficial(long raceId, String category, String imageUrl) {
+        requireCategory(raceId, category);
+        String image = cleanOfficialImage(imageUrl);
+        jdbc.update("INSERT INTO race_route_official(race_id,category,image_url,updated_at) VALUES(?,?,?,CURRENT_TIMESTAMP) "
+            + "ON DUPLICATE KEY UPDATE image_url=VALUES(image_url),updated_at=CURRENT_TIMESTAMP", raceId, category, image);
+    }
+
+    @Transactional
+    public void adminDeleteOfficial(long raceId, String category) {
+        jdbc.update("DELETE FROM race_route_official WHERE race_id=? AND category=?", raceId, category);
+    }
+
+    /** 管理端上传 GPX/FIT/TCX 解析轨迹点（复用手动导入解析器），直接公开。 */
+    @Transactional
+    public long adminUploadSample(long adminUserId, long raceId, String category, String fileName, byte[] bytes) {
+        requireCategory(raceId, category);
+        if (bytes == null || bytes.length == 0) throw new ApiException(400, "请选择轨迹文件");
+        if (bytes.length > 30 * 1024 * 1024) throw new ApiException(400, "轨迹文件过大（上限 30MB）");
+        FitRouteParser.Route route;
+        try {
+            String name = fileName == null ? "" : fileName.toLowerCase(Locale.ROOT);
+            if (name.endsWith(".fit")) route = new FitRouteParser().parse(bytes);
+            else if (name.endsWith(".tcx")) route = new XmlRouteParser().parseTcx(bytes);
+            else if (name.endsWith(".gpx")) route = new XmlRouteParser().parseGpx(bytes);
+            else throw new ApiException(400, "只支持 GPX / FIT / TCX 轨迹文件");
+        } catch (ApiException e) { throw e; }
+        catch (Exception e) { throw new ApiException(400, "轨迹文件解析失败，请确认是有效的 GPX/FIT/TCX 文件"); }
+        List<List<Double>> points = new ArrayList<>();
+        for (var segment : route.segments())
+            for (var p : segment) points.add(List.of(p.latitude(), p.longitude()));
+        return insertSample(raceId, category, "ADMIN", adminUserId, null, points, "APPROVED");
+    }
+
+    /** 管理端选自己已标注本赛事+组别的记录作为实测样本，直接公开。 */
+    @Transactional
+    public long adminSampleFromActivity(long adminUserId, long raceId, String category, long activityId) {
+        requireCategory(raceId, category);
+        var rows = jdbc.queryForList(
+            "SELECT id FROM running_activity WHERE id=? AND user_id=? AND deleted=FALSE AND race_event_id=? AND race_category=?",
+            activityId, adminUserId, raceId, category);
+        if (rows.isEmpty()) throw new ApiException(400, "只能选自己已标注到本赛事该组别的记录");
+        return insertSample(raceId, category, "ADMIN", adminUserId, activityId,
+            activityPoints(adminUserId, activityId), "APPROVED");
+    }
+
+    public ReviewPage reviews(String status, int page, int size) {
+        String wanted = status == null || status.isBlank() ? "PENDING" : status.trim().toUpperCase(Locale.ROOT);
+        if (!Set.of("PENDING", "APPROVED", "REJECTED", "WITHDRAWN").contains(wanted))
+            throw new ApiException(400, "status 只支持 PENDING/APPROVED/REJECTED/WITHDRAWN");
+        int p = Math.max(1, page), s = Math.min(50, Math.max(1, size));
+        Long total = jdbc.queryForObject("SELECT COUNT(*) FROM race_route_sample WHERE status=?", Long.class, wanted);
+        var items = jdbc.queryForList(
+            "SELECT s.id,s.race_id,s.category,s.source,s.point_count,s.distance_m,s.status,s.created_at,s.points_json,"
+                + "r.name AS race_name,u.nickname FROM race_route_sample s JOIN race_event r ON r.id=s.race_id "
+                + "LEFT JOIN sys_user u ON u.id=s.user_id WHERE s.status=? ORDER BY s.created_at ASC, s.id ASC LIMIT ? OFFSET ?",
+            wanted, s, (p - 1) * s).stream().map(r -> new ReviewItem(
+            num(r.get("id")), num(r.get("race_id")), str(r.get("race_name")), str(r.get("category")),
+            str(r.get("source")), str(r.get("nickname")), num(r.get("point_count")), dbl(r.get("distance_m")),
+            str(r.get("status")), r.get("created_at") == null ? null : r.get("created_at").toString(),
+            parsePoints(str(r.get("points_json"))))).toList();
+        return new ReviewPage(items, total == null ? 0 : total, p, s);
+    }
+
+    @Transactional
+    public void review(long sampleId, boolean approve) {
+        int n = jdbc.update(
+            "UPDATE race_route_sample SET status=?,reviewed_at=CURRENT_TIMESTAMP WHERE id=? AND status='PENDING'",
+            approve ? "APPROVED" : "REJECTED", sampleId);
+        if (n == 0) throw new ApiException(404, "待审核样本不存在或已处理");
+    }
+
+    @Transactional
+    public void adminDeleteSample(long sampleId) {
+        if (jdbc.update("DELETE FROM race_route_sample WHERE id=?", sampleId) == 0)
+            throw new ApiException(404, "样本不存在");
+    }
+
+    // ---------- 内部 ----------
+    private Map<String, Object> raceRow(long raceId) {
+        var rows = jdbc.queryForList("SELECT events,route_map_url FROM race_event WHERE id=?", raceId);
+        if (rows.isEmpty()) throw new ApiException(404, "赛事不存在");
+        return rows.get(0);
+    }
+
+    private void requireCategory(long raceId, String category) {
+        Map<String, Object> race = raceRow(raceId);
+        boolean ok = category != null && RaceMatchService.categories(str(race.get("events"))).stream()
+            .anyMatch(c -> c.label().equals(category.trim()));
+        if (!ok) throw new ApiException(400, "组别不属于本赛事（请先在赛事项目里填写全程/半程等组别）");
+    }
+
+    private Map<String, String> officialImages(long raceId) {
+        Map<String, String> map = new LinkedHashMap<>();
+        for (var r : jdbc.queryForList("SELECT category,image_url FROM race_route_official WHERE race_id=?", raceId))
+            map.put(str(r.get("category")), str(r.get("image_url")));
+        return map;
+    }
+
+    private List<Candidate> myCandidates(long userId, long raceId, String category) {
+        return jdbc.queryForList(
+            "SELECT a.id,a.start_time,a.distance_m FROM running_activity a "
+                + "JOIN running_activity_route rt ON rt.activity_id=a.id AND rt.user_id=a.user_id AND rt.status='AVAILABLE' "
+                + "WHERE a.user_id=? AND a.deleted=FALSE AND a.race_event_id=? AND a.race_category=? ORDER BY a.start_time DESC",
+            userId, raceId, category).stream().map(r -> new Candidate(num(r.get("id")),
+            r.get("start_time").toString(), dbl(r.get("distance_m")))).toList();
+    }
+
+    private MyShare myShare(long userId, long raceId, String category) {
+        var rows = jdbc.queryForList(
+            "SELECT id,activity_id,status FROM race_route_sample WHERE user_id=? AND race_id=? AND category=? "
+                + "AND source='USER' AND status IN ('PENDING','APPROVED') ORDER BY created_at DESC, id DESC LIMIT 1",
+            userId, raceId, category);
+        if (rows.isEmpty()) return null;
+        var r = rows.get(0);
+        return new MyShare(num(r.get("id")), r.get("activity_id") == null ? 0 : num(r.get("activity_id")), str(r.get("status")));
+    }
+
+    /** 从已保存轨迹快照取点（只取经纬度，心率等采样不进样本）。 */
+    private List<List<Double>> activityPoints(long userId, long activityId) {
+        var rows = jdbc.queryForList(
+            "SELECT payload_json FROM running_activity_route WHERE user_id=? AND activity_id=? AND status='AVAILABLE'",
+            userId, activityId);
+        if (rows.isEmpty()) throw new ApiException(400, "该记录没有可用的 GPS 轨迹，无法分享");
+        try {
+            var root = json.readTree(str(rows.get(0).get("payload_json")));
+            List<List<Double>> points = new ArrayList<>();
+            for (var segment : root.path("segments"))
+                for (var p : segment)
+                    points.add(List.of(p.path("latitude").asDouble(), p.path("longitude").asDouble()));
+            return points;
+        } catch (ApiException e) { throw e; }
+        catch (Exception e) { throw new ApiException(500, "轨迹读取失败"); }
+    }
+
+    private long insertSample(long raceId, String category, String source, Long userId, Long activityId,
+            List<List<Double>> rawPoints, String status) {
+        List<List<Double>> points = cleanPoints(rawPoints);
+        if (points.size() < 10) throw new ApiException(400, "轨迹点太少（至少 10 个有效 GPS 点），无法作为实测轨迹");
+        String pointsJson;
+        try { pointsJson = json.writeValueAsString(points); }
+        catch (Exception e) { throw new ApiException(500, "轨迹保存失败"); }
+        jdbc.update("INSERT INTO race_route_sample(race_id,category,source,user_id,activity_id,points_json,"
+                + "point_count,distance_m,status,created_at,reviewed_at) VALUES(?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,?)",
+            raceId, category, source, userId, activityId, pointsJson, points.size(),
+            Math.round(trackDistanceM(points) * 10) / 10.0, status,
+            "APPROVED".equals(status) ? new java.sql.Timestamp(System.currentTimeMillis()) : null);
+        return jdbc.queryForObject("SELECT MAX(id) FROM race_route_sample", Long.class);
+    }
+
+    /** 过滤无效/跳点、去重、抽稀到上限、坐标保留 6 位小数。 */
+    static List<List<Double>> cleanPoints(List<List<Double>> raw) {
+        List<List<Double>> valid = new ArrayList<>();
+        for (List<Double> p : raw) {
+            if (p == null || p.size() < 2) continue;
+            double lat = p.get(0), lng = p.get(1);
+            if (!Double.isFinite(lat) || !Double.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) continue;
+            if (lat == 0 && lng == 0) continue;
+            if (!valid.isEmpty()) {
+                List<Double> last = valid.get(valid.size() - 1);
+                double step = haversineM(last.get(0), last.get(1), lat, lng);
+                if (step < 1) continue;              // 原地抖动
+                if (step > 2000) continue;           // GPS 跳点
+            }
+            valid.add(List.of(round6(lat), round6(lng)));
+        }
+        if (valid.size() <= MAX_POINTS) return valid;
+        List<List<Double>> sampled = new ArrayList<>(MAX_POINTS);
+        for (int i = 0; i < MAX_POINTS; i++)
+            sampled.add(valid.get((int) Math.round((double) i * (valid.size() - 1) / (MAX_POINTS - 1))));
+        return sampled;
+    }
+
+    static double trackDistanceM(List<List<Double>> points) {
+        double total = 0;
+        for (int i = 1; i < points.size(); i++)
+            total += haversineM(points.get(i - 1).get(0), points.get(i - 1).get(1), points.get(i).get(0), points.get(i).get(1));
+        return total;
+    }
+
+    static double haversineM(double lat1, double lng1, double lat2, double lng2) {
+        double r = 6371000, dLat = Math.toRadians(lat2 - lat1), dLng = Math.toRadians(lng2 - lng1);
+        double a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
+            + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+        return 2 * r * Math.asin(Math.min(1, Math.sqrt(a)));
+    }
+
+    private List<List<Double>> parsePoints(String pointsJson) {
+        if (pointsJson == null || pointsJson.isBlank()) return List.of();
+        try {
+            List<List<Double>> points = new ArrayList<>();
+            for (var p : json.readTree(pointsJson)) points.add(List.of(p.get(0).asDouble(), p.get(1).asDouble()));
+            return points;
+        } catch (Exception e) { return List.of(); }
+    }
+
+    private String cleanOfficialImage(String image) {
+        if (image == null || image.isBlank()) throw new ApiException(400, "请上传官方路线图或填写图片链接");
+        String v = image.trim();
+        if (v.length() > 2_000_000) throw new ApiException(400, "官方路线图过大，请压缩后重试");
+        if (!v.startsWith("data:image/") && !v.startsWith("https://") && !v.startsWith("http://"))
+            throw new ApiException(400, "官方路线图只支持图片上传或 http/https 链接");
+        return v;
+    }
+
+    private static double round6(double v) { return Math.round(v * 1_000_000) / 1_000_000.0; }
+    private static String str(Object v) { return v == null ? null : v.toString(); }
+    private static long num(Object v) { return ((Number) v).longValue(); }
+    private static Double dbl(Object v) { return v == null ? null : ((Number) v).doubleValue(); }
+}
