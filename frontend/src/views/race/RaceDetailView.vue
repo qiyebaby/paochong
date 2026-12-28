@@ -64,7 +64,7 @@ const archiveItems = computed(() => {
     { icon: 'clock', label: '起跑时间', value: r.startTime ?? '待官方确认' },
     { icon: 'route', label: '项目', value: r.events ?? '待官方确认' },
     { icon: 'users', label: '规模', value: r.scale ? r.scale + ' 人' : '待官方确认' },
-    { icon: 'calendar', label: '报名时间', value: `${r.registrationStart ?? '待官方确认'} 至 ${r.registrationEnd ?? '待官方确认'}` },
+    { icon: 'calendar', label: '报名时间', value: `${r.registrationStart ?? '待官方确认'}\n至 ${r.registrationEnd ?? '待官方确认'}` },
     { icon: 'ticket', label: '报名费', value: r.entryFee ?? '待官方确认' },
   ];
   if (r.lotteryDate) items.push({ icon: 'calendar', label: '抽签日期', value: r.lotteryDate });
@@ -196,7 +196,19 @@ onMounted(load);
       </section>
 
       <section class="panel profile-panel">
-        <h2>赛道档案</h2>
+        <div class="profile-head">
+          <h2>赛道档案</h2>
+          <div class="profile-upload">
+            <template v-if="currentRoute?.myShare">
+              <span class="share-state">{{ currentRoute.myShare.status === 'PENDING' ? '轨迹待审核' : '轨迹已公开' }}</span>
+              <button type="button" class="upload-btn ghost" @click="withdrawShare">撤回</button>
+            </template>
+            <button v-else type="button" class="upload-btn" @click="openShare">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons.upload" /></svg>
+              上传我的轨迹
+            </button>
+          </div>
+        </div>
         <p v-if="race.courseIntro" class="course-intro">{{ race.courseIntro }}</p>
         <p v-else class="course-intro muted">赛道介绍待官方确认</p>
         <div class="archive-list">
@@ -213,18 +225,8 @@ onMounted(load);
           <div v-if="race.sourceUrl" class="kv-row">
           <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons.source" /></svg></span>
           <span class="kv-label">数据来源</span>
-          <strong class="kv-value"><a :href="race.sourceUrl" target="_blank" rel="noopener">官方来源</a><span v-if="race.sourceVerifiedAt" class="verified"> · 核实于 {{ race.sourceVerifiedAt.slice(0, 10) }}</span></strong>
+          <strong class="kv-value"><a :href="race.sourceUrl" target="_blank" rel="noopener">官方来源</a><span v-if="race.sourceVerifiedAt" class="verified">核实于 {{ race.sourceVerifiedAt.slice(0, 10) }}</span></strong>
         </div>
-        </div>
-        <div class="profile-upload">
-          <template v-if="currentRoute?.myShare">
-            <span class="share-state">{{ currentRoute.myShare.status === 'PENDING' ? '你的轨迹已提交，待审核' : '你的轨迹已公开在本页' }}</span>
-            <button type="button" class="upload-btn ghost" @click="withdrawShare">撤回分享</button>
-          </template>
-          <button v-else type="button" class="upload-btn" @click="openShare">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons.upload" /></svg>
-            上传我的轨迹
-          </button>
         </div>
       </section>
     </div>
@@ -281,14 +283,14 @@ h2{margin:0;font-size:18px}
 .fav-btn:hover{background:rgba(245,166,35,.14)}
 .archive-list{margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:4px 28px;flex:1;align-content:space-evenly}
 @media(max-width:640px){.archive-list{grid-template-columns:1fr}}
-.kv-row{display:flex;align-items:center;gap:9px;min-height:46px;padding:8px 0;border-bottom:1px solid var(--border,#eef1ee);min-width:0}
+.kv-row{display:flex;align-items:flex-start;gap:9px;min-height:44px;padding:8px 0;border-bottom:1px solid var(--border,#eef1ee);min-width:0}
 
-.kv-icon{flex:0 0 20px;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;color:#2e7d4f}
+.kv-icon{margin-top:2px;flex:0 0 20px;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;color:#2e7d4f}
 :global([data-theme='dark'] .kv-icon){color:#7bc79a}
 .kv-icon svg{width:16px!important;height:16px!important;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.kv-label{flex:0 0 72px;font-size:13.5px;color:var(--muted,#7d8f83);white-space:nowrap}
-.kv-value{flex:1;min-width:0;font-size:15px;font-weight:600;line-height:1.45;overflow-wrap:anywhere}
-.verified{font-weight:400;color:var(--muted,#84938a);font-size:12px}
+.kv-label{flex:0 0 68px;padding-top:1px;font-size:13.5px;color:var(--muted,#7d8f83);white-space:nowrap}
+.kv-value{flex:1;min-width:0;font-size:15px;font-weight:600;line-height:1.55;overflow-wrap:anywhere;white-space:pre-line}
+.verified{display:block;font-weight:400;color:var(--muted,#84938a);font-size:12px;line-height:1.5}
 .course-intro{margin:12px 0 6px;font-size:14.5px;line-height:1.8;color:var(--text,#26352d)}
 .course-intro.muted{color:var(--muted,#84938a);font-size:13px}
 .detail-columns{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:stretch}
@@ -304,13 +306,14 @@ h2{margin:0;font-size:18px}
 .route-note{margin:10px 0;padding:6px 10px;border-left:3px solid #6d4fc2;background:rgba(109,79,194,.07);border-radius:0 8px 8px 0;color:var(--muted,#5b6f62);font-size:12px;line-height:1.5}
 .route-empty{flex:1;min-height:420px;display:flex;align-items:center;justify-content:center;color:var(--muted,#84938a);background:var(--soft,#f3f6f4);border-radius:10px;font-size:14px;padding:20px;text-align:center}
 .official-img{width:100%;max-height:560px;object-fit:contain;background:var(--soft,#f3f6f4);border-radius:10px}
-.profile-upload{display:flex;align-items:center;gap:10px;margin-top:auto;padding-top:16px;border-top:1px solid var(--border,#eef1ee)}
-.upload-btn{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 16px;border:1px solid #2e7d4f;border-radius:8px;background:#2e7d4f;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+.profile-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.profile-upload{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.upload-btn{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 11px;border:1px solid #2e7d4f;border-radius:7px;background:#2e7d4f;color:#fff;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
 .upload-btn:hover{background:#276b43}
-.upload-btn svg{width:16px!important;height:16px!important;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.upload-btn svg{width:13px!important;height:13px!important;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .upload-btn.ghost{background:transparent;color:var(--muted,#5b6f62);border-color:var(--border,#d8ded9);font-weight:500}
 .upload-btn.ghost:hover{color:#c0392b;border-color:#c0392b;background:transparent}
-.share-state{color:#16a34a;font-size:13px}
+.share-state{color:#16a34a;font-size:12px;white-space:nowrap}
 .share-tip{color:var(--muted,#5b6f62);font-size:13px;line-height:1.7;margin:0 0 12px}
 .candidate{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--border,#e5e7eb);border-radius:10px;margin-bottom:8px;cursor:pointer}
 .candidate-cat{color:#6d4fc2;font-weight:600;font-size:13px}
