@@ -28,6 +28,11 @@ export interface RaceSyncLog {
   checkedCount: number; reachableCount: number; statusChanges: number; message?: string;
 }
 export interface MyRaces { favorites: Race[]; reminders: RaceReminder[] }
+export interface RaceSearchResult {
+  fields: Record<string, string>;
+  sources: { title: string; url: string; host: string; official: boolean }[];
+  message: string; verifiedAt: string;
+}
 
 export const raceApi = {
   board: (params: Record<string, string>) => {
@@ -44,6 +49,8 @@ export const raceApi = {
   adminDelete: (id: number) => send<void>('DELETE', `/admin/races/${id}`),
   adminAddAnnouncement: (id: number, data: Record<string, unknown>) => send<number>('POST', `/admin/races/${id}/announcements`, data),
   adminDeleteAnnouncement: (id: number) => send<void>('DELETE', `/admin/races/announcements/${id}`),
+  adminSearch: (data: { name: string; city?: string; province?: string; year?: number }) =>
+    send<RaceSearchResult>('POST', '/admin/races/search', data, { timeout: 60000 }),
   adminSync: () => send<RaceSyncLog>('POST', '/admin/races/sync'),
   adminSyncLogs: (limit = 20) => get<RaceSyncLog[]>('/admin/races/sync-logs?limit=' + limit),
 };
