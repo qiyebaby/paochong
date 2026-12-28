@@ -8,7 +8,7 @@ export interface Race {
   registrationStart?: string; registrationEnd?: string; lotteryDate?: string; paymentDeadline?: string;
   entryFee?: string; officialWebsite?: string; registrationUrl?: string; routeMapUrl?: string;
   statusNote?: string; sourceUrl?: string; imageUrl?: string; landmark?: string; sourceVerifiedAt?: string; favorite: boolean;
-  courseIntro?: string; elevationGain?: string; cutoffTime?: string;
+  courseIntro?: string; intro?: string; elevationGain?: string; cutoffTime?: string;
 }
 export interface RaceAnnouncement {
   id: number; raceId: number; category: string; title: string; url?: string;
@@ -53,7 +53,7 @@ export function weekday(date?: string): string {
   return '周' + '日一二三四五六'[new Date(date + 'T00:00:00').getDay()];
 }
 
-export interface RaceRouteCandidate { activityId: number; startTime: string; distanceM?: number }
+export interface RaceRouteCandidate { activityId: number; startTime: string; distanceM?: number; category?: string }
 export interface RaceRouteCategory {
   category: string; distanceM: number; sampleCount: number;
   points: [number, number][]; officialImageUrl?: string;
