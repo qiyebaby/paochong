@@ -48,14 +48,19 @@ public class RaceController {
         return ApiResponse.success(routes.view(CurrentUser.id(auth), id));
     }
 
-    public record ShareInput(Long activityId) {}
+    public record ShareInput(String activityId) {
+        long parsedActivityId() {
+            try { return Long.parseLong(activityId.trim()); }
+            catch (Exception e) { throw new com.running.studio.common.ApiException(400, "请选择要分享的运动记录"); }
+        }
+    }
 
     /** 分享自己已标注本赛事的记录轨迹，提交待审核。 */
     @PostMapping("/{id}/route/share")
     public ApiResponse<Long> shareRoute(Authentication auth, @PathVariable long id, @RequestBody ShareInput in) {
-        if (in == null || in.activityId() == null)
+        if (in == null || in.activityId() == null || in.activityId().isBlank())
             throw new com.running.studio.common.ApiException(400, "请选择要分享的运动记录");
-        return ApiResponse.success(routes.share(CurrentUser.id(auth), id, in.activityId()));
+        return ApiResponse.success(routes.share(CurrentUser.id(auth), id, in.parsedActivityId()));
     }
 
     /** 撤回自己的轨迹分享。 */

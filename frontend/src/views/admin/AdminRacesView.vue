@@ -353,9 +353,9 @@ async function uploadSample(event: Event) {
   } catch (e) { message.error(errorMessage(e)); }
   finally { routeBusy.value = false; }
 }
-async function sampleFromActivity(activityId: number) {
+async function sampleFromActivity(activityId: string) {
   if (!routeRace.value || routeBusy.value) return;
-  const category = routeAdmin.value?.candidateCategories[String(activityId)];
+  const category = routeAdmin.value?.candidateCategories[activityId];
   if (!category) return;
   routeBusy.value = true;
   try {
@@ -556,7 +556,7 @@ onMounted(() => { load(); loadSyncLogs(); loadReviews(); });
             <p class="quad-tip" style="margin-top:12px">或选自己已标注本赛事的记录（他人轨迹走用户分享+审核）：</p>
             <div v-for="c in routeAdmin.myCandidates" :key="c.activityId" class="candidate-row">
               <span>{{ c.startTime.replace('T', ' ').slice(0, 16) }}</span>
-              <span class="quad-meta">{{ categoryLabel(routeAdmin.candidateCategories[String(c.activityId)] ?? '') }} · {{ c.distanceM ? (c.distanceM / 1000).toFixed(2) + ' km' : '-' }}</span>
+              <span class="quad-meta">{{ categoryLabel(routeAdmin.candidateCategories[c.activityId] ?? '') }} · {{ c.distanceM ? (c.distanceM / 1000).toFixed(2) + ' km' : '-' }}</span>
               <a-button size="small" type="link" :loading="routeBusy" @click="sampleFromActivity(c.activityId)">选为样本</a-button>
             </div>
           </template>

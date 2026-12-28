@@ -53,12 +53,12 @@ export function weekday(date?: string): string {
   return '周' + '日一二三四五六'[new Date(date + 'T00:00:00').getDay()];
 }
 
-export interface RaceRouteCandidate { activityId: number; startTime: string; distanceM?: number; category?: string; hasRoute?: boolean }
+export interface RaceRouteCandidate { activityId: string; startTime: string; distanceM?: number; category?: string; hasRoute?: boolean }
 export interface RaceRouteCategory {
   category: string; distanceM: number; sampleCount: number;
   points: [number, number][]; officialImageUrl?: string;
   myCandidates: RaceRouteCandidate[];
-  myShare?: { id: number; activityId: number; status: string } | null;
+  myShare?: { id: number; activityId: string; status: string } | null;
 }
 export interface RaceRouteView { raceId: number; categories: RaceRouteCategory[] }
 export interface RaceRouteReview {
@@ -75,7 +75,7 @@ export interface RaceRouteAdmin {
 
 export const raceRouteApi = {
   view: (raceId: number) => get<RaceRouteView>(`/races/${raceId}/route`),
-  share: (raceId: number, activityId: number) => send<number>('POST', `/races/${raceId}/route/share`, { activityId }),
+  share: (raceId: number, activityId: string) => send<number>('POST', `/races/${raceId}/route/share`, { activityId }),
   withdraw: (raceId: number, sampleId: number) => send<void>('DELETE', `/races/${raceId}/route/share/${sampleId}`),
   adminView: (raceId: number) => get<RaceRouteAdmin>(`/admin/races/${raceId}/route`),
   adminSetOfficial: (raceId: number, category: string, imageUrl: string) =>
@@ -88,7 +88,7 @@ export const raceRouteApi = {
     form.append('file', file);
     return send<number>('POST', `/admin/races/${raceId}/route/sample`, form, { timeout: 60000 });
   },
-  adminSampleFromActivity: (raceId: number, category: string, activityId: number) =>
+  adminSampleFromActivity: (raceId: number, category: string, activityId: string) =>
     send<number>('POST', `/admin/races/${raceId}/route/sample/from-activity`, { category, activityId }),
   adminReviews: (status: string, page: number, size: number) =>
     get<{ items: RaceRouteReview[]; total: number; page: number; size: number }>(

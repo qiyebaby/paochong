@@ -107,15 +107,20 @@ public class AdminRaceController {
             file.getOriginalFilename(), file.getBytes()));
     }
 
-    public record FromActivityInput(String category, Long activityId) {}
+    public record FromActivityInput(String category, String activityId) {
+        long parsedActivityId() {
+            try { return Long.parseLong(activityId.trim()); }
+            catch (Exception e) { throw new ApiException(400, "请选择记录"); }
+        }
+    }
 
     @PostMapping("/{id}/route/sample/from-activity")
     public ApiResponse<Long> sampleFromActivity(Authentication auth, @PathVariable long id,
             @RequestBody FromActivityInput in) {
         require(auth);
-        if (in == null || in.activityId() == null) throw new ApiException(400, "请选择记录");
+        if (in == null || in.activityId() == null || in.activityId().isBlank()) throw new ApiException(400, "请选择记录");
         return ApiResponse.success(routes.adminSampleFromActivity(
-            com.running.studio.security.CurrentUser.id(auth), id, in.category(), in.activityId()));
+            com.running.studio.security.CurrentUser.id(auth), id, in.category(), in.parsedActivityId()));
     }
 
     @GetMapping("/route/reviews")

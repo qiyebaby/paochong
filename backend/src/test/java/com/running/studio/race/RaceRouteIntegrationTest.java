@@ -150,6 +150,8 @@ class RaceRouteIntegrationTest {
         assertTrue(view.categories().get(0).myCandidates().isEmpty());
         assertEquals(1, view.categories().get(1).myCandidates().size());
         assertEquals("半程", view.categories().get(1).myCandidates().get(0).category());
+        // activityId 必须以字符串下发：雪花 ID 作 JSON 数字到前端丢精度，提交会报不属于你
+        assertEquals(String.valueOf(activity), view.categories().get(1).myCandidates().get(0).activityId());
         long sampleId = routes.share(73, raceId, activity);
         assertEquals("半程", jdbc.queryForObject(
             "SELECT category FROM race_route_sample WHERE id=?", String.class, sampleId));
