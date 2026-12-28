@@ -106,11 +106,11 @@ public class RaceSearchService {
             String text = htmlToText(html);
             if (!relevant(text + " " + s.title(), name, city, year)) continue;
             relevantPages++;
-            Map<String, String> parsed = parseFields(text, year);
+            Map<String, String> parsed = parseFields(s.title() + " " + text, year, core, city, province);
             if (parsed.isEmpty()) continue;
             parsed.forEach(fields::putIfAbsent);
             used.add(s);
-            if (fields.size() >= 8) break;
+            if (fields.size() >= 16) break;
         }
         if (!used.isEmpty()) {
             fields.putIfAbsent("sourceUrl", used.get(0).url());
@@ -120,7 +120,7 @@ public class RaceSearchService {
             .sorted(Comparator.comparingInt((Source s) -> score(s, name, city)).reversed()).limit(10).toList();
         String message;
         if (!used.isEmpty())
-            message = "已从 " + used.size() + " 个来源解析出 " + fields.size() + " 个字段，请勾选采纳后保存";
+            message = "已从 " + used.size() + " 个来源解析出 " + fields.size() + " 个字段并直接填入（全称已更新为官方全称、项目只含全马/半马等正式组别、规模只算正式组别），核对后保存";
         else if (candidates.isEmpty())
             message = "未检索到相关记录：搜索引擎未返回与「" + core + " " + year + "」相关的结果。各引擎状态："
                 + engines.stream().map(e -> e.engine() + " " + e.state()
@@ -376,8 +376,35 @@ public class RaceSearchService {
 
     /** 从官方页面正文解析可核实字段；解析不到的字段不返回，绝不编造。 */
     static Map<String, String> parseFields(String text, int year) {
+        return parseFields(text, year, "", "", "");
+    }
+
+    /**
+     * 字段口径（Clark 2026-12-28）：
+     * 全称检索后改为官方全称（填写名称只作检索词），简称保留核心名；
+     * 项目只保留全程/半程马拉松及 10 公里等正式组别，欢乐跑/健康跑/亲子跑不写入；
+     * 规模只算正式组别人数（如横琴 2025 总规模 20000 含欢乐跑 4000，规模写全马4000+半马12000=16000）。
+     */
+    static Map<String, String> parseFields(String text, int year, String core, String city, String province) {
         Map<String, String> f = new LinkedHashMap<>();
         String t = text.replaceAll("\\s+", " ");
+        // 官方全称：年份 + 含核心名尾部的马拉松全称，取最长合理候选（如 2025横琴人寿横琴马拉松）
+        String fullName = extractFullName(t, year, core);
+        if (fullName != null) {
+            f.put("name", fullName);
+            String shortName = core == null ? "" : core.trim();
+            if (!shortName.isBlank() && !fullName.equals(shortName)) f.put("shortName", shortName);
+        }
+        // 省份/城市/区县：页面「广东省珠海市」「广东省深圳市南山区」优先，缺则用检索填写值
+        Matcher pc = Pattern.compile("([\\u4e00-\\u9fa5]{2,4}?)(?:省|自治区)([\\u4e00-\\u9fa5]{2,4}?)市(?:([\\u4e00-\\u9fa5]{2,4}?)区)?").matcher(t);
+        if (pc.find()) {
+            f.put("province", pc.group(1));
+            f.put("city", pc.group(2));
+            if (pc.group(3) != null) f.put("district", pc.group(3) + "区");
+        } else {
+            if (province != null && !province.isBlank()) f.put("province", province.replace("省", ""));
+            if (city != null && !city.isBlank()) f.put("city", city.replace("市", ""));
+        }
         // 比赛日期：优先带比赛语境的日期
         Matcher raceDate = Pattern.compile("(?:比赛时间|开赛时间|比赛日期|将于|定于)[^。；]{0,30}?(20\\d\\d)年(\\d{1,2})月(\\d{1,2})日").matcher(t);
         if (raceDate.find() && Integer.parseInt(raceDate.group(1)) == year)
@@ -388,7 +415,6 @@ public class RaceSearchService {
                 f.put("raceDate", iso(any.group(1), any.group(2), any.group(3)));
         }
         if (!f.containsKey("raceDate")) {
-            // 无年份写法（如政府页「12月28日，横琴马拉松鸣枪开跑」）：页面已通过年份相关性校验，按检索年份补
             Matcher noYear = Pattern.compile("(?<![\\d年月])(\\d{1,2})月(\\d{1,2})日[^。；]{0,16}?(?:开赛|鸣枪|举行|开跑|起跑)").matcher(t);
             if (noYear.find()) f.put("raceDate", iso(String.valueOf(year), noYear.group(1), noYear.group(2)));
             else {
@@ -397,63 +423,305 @@ public class RaceSearchService {
                     f.put("raceDate", iso(slash.group(1), slash.group(2), slash.group(3)));
             }
         }
-        Matcher start = Pattern.compile("(?:起跑时间|发令时间|鸣枪时间|上午|早上)\\s*(\\d{1,2})[:：](\\d{2})").matcher(t);
-        if (start.find()) f.put("startTime", String.format("%02d:%s", Integer.parseInt(start.group(1)), start.group(2)));
+        String startTime = parseStartTime(t);
+        if (startTime != null) f.put("startTime", startTime);
+        // 项目：只正式组别，欢乐跑/健康跑/亲子跑/5公里不写入
         List<String> events = new ArrayList<>();
-        if (t.contains("全程马拉松") || t.contains("马拉松（42") || t.contains("马拉松(42")) events.add("全程马拉松");
-        if (t.contains("半程马拉松")) events.add("半程马拉松");
+        if (t.contains("全程马拉松") || t.contains("马拉松（42") || t.contains("马拉松(42") || t.contains("全马")) events.add("全程马拉松");
+        if (t.contains("半程马拉松") || t.contains("半马")) events.add("半程马拉松");
         if (t.contains("10公里") || t.contains("十公里")) events.add("10公里");
-        if (t.contains("5公里")) events.add("5公里");
         if (!events.isEmpty()) f.put("events", String.join("、", events));
-        Matcher scale = Pattern.compile("(?:规模|参赛人数|名额)[^。；]{0,20}?([\\d,]{3,7})\\s*(?:人|名)").matcher(t);
-        if (scale.find()) f.put("scale", scale.group(1).replace(",", ""));
-        if (!f.containsKey("scale")) {
-            Matcher wan = Pattern.compile("(?:规模|参赛人数|名额)[^。；]{0,20}?(\\d+(?:\\.\\d+)?)\\s*万\\s*(?:人|名)").matcher(t);
-            if (wan.find()) f.put("scale", String.valueOf(Math.round(Double.parseDouble(wan.group(1)) * 10000)));
+        // 规模：正式组别人数相加优先；只有总规模时减去欢乐跑等非正式组别人数
+        Integer scale = parseScale(t);
+        if (scale != null) f.put("scale", String.valueOf(scale));
+        // 报名（预报名）区间
+        String[] reg = dateRange(t, year, "(?:预报名|报名)(?:时间)?");
+        if (reg == null) reg = dateRange(t, year, "报名[^。；]{0,16}?(?:启动|开始|开启)");
+        if (reg != null) { f.put("registrationStart", reg[0]); f.put("registrationEnd", reg[1]); }
+        // 抽签/缴费：抽签缴费区间起=抽签日、止=缴费截止；单独抽签结果公布日、缴费截止日
+        String[] lotteryPay = dateRange(t, year, "(?:抽签缴费|中签缴费|缴费)(?:时间)?");
+        if (lotteryPay != null) { f.put("lotteryDate", lotteryPay[0]); f.put("paymentDeadline", lotteryPay[1]); }
+        if (!f.containsKey("lotteryDate")) {
+            Matcher lot = Pattern.compile("抽签(?:结果)?[^。；]{0,20}?(?:(20\\d\\d)年)?(\\d{1,2})月(\\d{1,2})日[^。；]{0,12}?(?:公布|揭晓)").matcher(t);
+            if (lot.find()) f.put("lotteryDate", iso(lot.group(1) == null ? String.valueOf(year) : lot.group(1), lot.group(2), lot.group(3)));
         }
-        Matcher reg = Pattern.compile("报名时间[^。；]{0,10}?(20\\d\\d)年(\\d{1,2})月(\\d{1,2})日[^。；]{0,30}?(?:至|到|—|-)\\s*(?:(20\\d\\d)年)?(\\d{1,2})月(\\d{1,2})日").matcher(t);
-        if (reg.find()) {
-            f.put("registrationStart", iso(reg.group(1), reg.group(2), reg.group(3)));
-            f.put("registrationEnd", iso(reg.group(4) == null ? reg.group(1) : reg.group(4), reg.group(5), reg.group(6)));
+        if (!f.containsKey("paymentDeadline")) {
+            Matcher pay = Pattern.compile("缴费[^。；]{0,20}?(?:截止|至|到)[^。；]{0,10}?(?:(20\\d\\d)年)?(\\d{1,2})月(\\d{1,2})日").matcher(t);
+            if (pay.find()) f.put("paymentDeadline", iso(pay.group(1) == null ? String.valueOf(year) : pay.group(1), pay.group(2), pay.group(3)));
         }
-        if (!f.containsKey("registrationStart")) {
-            Matcher reg2 = Pattern.compile("报名[^。；]{0,24}?(?<![\\d年月])(\\d{1,2})月(\\d{1,2})日[^。；]{0,24}?(?:至|到|—|-)\\s*(\\d{1,2})月(\\d{1,2})日").matcher(t);
-            if (reg2.find()) {
-                f.put("registrationStart", iso(String.valueOf(year), reg2.group(1), reg2.group(2)));
-                f.put("registrationEnd", iso(String.valueOf(year), reg2.group(3), reg2.group(4)));
-            }
+        // 报名费：只全马/半马，剔除欢乐跑费用段
+        String fee = parseFee(t);
+        if (fee != null) f.put("entryFee", fee);
+        // 起点/终点：起终点合写、分别标注、路线串（起点）…（终点）等形态
+        String[] points = parsePoints(t);
+        if (points[0] != null) f.put("startPoint", points[0]);
+        if (points[1] != null) f.put("finishPoint", points[1]);
+        // 组委会官网：正文 marathon 域名优先
+        Matcher site = Pattern.compile("(?:官网|官方网站|组委会官网)[^。；]{0,30}?((?:https?://)?(?:www\\.)?[a-zA-Z0-9-]+(?:\\.[a-zA-Z0-9-]+)+)").matcher(t);
+        if (site.find()) f.put("officialWebsite", normalizeSite(site.group(1)));
+        else {
+            Matcher dom = Pattern.compile("((?:www\\.)?[a-zA-Z0-9-]*marathon[a-zA-Z0-9-]*\\.(?:com|cn|com\\.cn|org\\.cn))").matcher(t);
+            if (dom.find()) f.put("officialWebsite", normalizeSite(dom.group(1)));
         }
-        Matcher fee = Pattern.compile("报名费[^。；]{0,30}?((?:全程|半程|马拉松)?[^。；]{0,20}?\\d{2,4}\\s*元(?:[^。；]{0,20}?\\d{2,4}\\s*元)?)").matcher(t);
-        if (fee.find()) f.put("entryFee", fee.group(1).trim());
-        Matcher sp = Pattern.compile("起点[:：]\\s*([^，。；]{2,40})").matcher(t);
-        if (sp.find()) f.put("startPoint", sp.group(1).trim());
-        Matcher fp = Pattern.compile("终点[:：]\\s*([^，。；]{2,40})").matcher(t);
-        if (fp.find()) f.put("finishPoint", fp.group(1).trim());
-        if (!f.containsKey("entryFee")) {
-            Matcher fee2 = Pattern.compile("报名费用?[:：]?\\s*([^。；]{0,40}?\\d{2,4}\\s*元(?:/人)?)").matcher(t);
-            if (fee2.find()) f.put("entryFee", fee2.group(1).trim());
-        }
-        if (!f.containsKey("startPoint")) {
-            Matcher sp2 = Pattern.compile("([^，。；\\s]{2,30})\\s*[（(]起点[）)]").matcher(t);
-            if (sp2.find()) f.put("startPoint", sp2.group(1).trim());
-            else {
-                Matcher sp3 = Pattern.compile("在([^，。；]{2,30}?)(?:鸣枪|开跑|起跑|出发)").matcher(t);
-                if (sp3.find()) f.put("startPoint", sp3.group(1).trim());
-            }
-        }
-        if (!f.containsKey("finishPoint")) {
-            Matcher fp2 = Pattern.compile("([^，。；\\s]{2,30})\\s*[（(]终点[）)]").matcher(t);
-            if (fp2.find()) f.put("finishPoint", fp2.group(1).trim());
-        }
+        Matcher regUrl = Pattern.compile("(?:报名链接|报名入口|报名网址)[:：]?\\s*(https?://[^\\s，。；）)]+)").matcher(t);
+        if (regUrl.find()) f.put("registrationUrl", regUrl.group(1));
+        Matcher routeMap = Pattern.compile("(?:路线图|赛道图)[^。；]{0,20}?(https?://[^\\s，。；）)]+\\.(?:jpg|jpeg|png|webp))").matcher(t);
+        if (routeMap.find()) f.put("routeMapUrl", routeMap.group(1));
         Matcher level = Pattern.compile("(?:田协|中国田径协会)[^。；]{0,20}?([ABC])类").matcher(t);
         if (level.find()) f.put("levelCaa", level.group(1));
         else {
             Matcher a = Pattern.compile("([ABC])类(?:标牌)?赛事").matcher(t);
             if (a.find()) f.put("levelCaa", a.group(1));
         }
+        Matcher wa = Pattern.compile("(?:世界田联|世界田径|WA)[^。；]{0,16}?(金标|精英标|标牌)").matcher(t);
+        if (wa.find()) f.put("levelWa", wa.group(1));
+        // 关门时间
+        String cutoff = parseCutoff(t, events);
+        if (cutoff != null) f.put("cutoffTime", cutoff);
+        Matcher gain = Pattern.compile("(?:累计爬升|总爬升)[^。；]{0,12}?(\\d+(?:\\s*-\\s*\\d+)?\\s*(?:m|米))").matcher(t);
+        if (gain.find()) f.put("elevationGain", gain.group(1).replaceAll("\\s+", " "));
+        // 赛道介绍：比赛路线/赛道描述句（截断防整页塞入）
+        Matcher intro = Pattern.compile("(?:比赛路线|赛道介绍|路线描述)[:：]\\s*([^。]{10,280})。").matcher(t);
+        if (intro.find()) f.put("courseIntro", intro.group(1).trim());
         Matcher edition = Pattern.compile("第(\\d+)届").matcher(t);
         if (edition.find()) f.put("edition", "第" + edition.group(1) + "届");
         return f;
+    }
+
+
+    /** 起跑时间：发令/第一枪/比赛时间带日期/上午7:30/7时30分发令 等写法。 */
+    private static String parseStartTime(String t) {
+        String[] patterns = {
+            "(?:第一枪|发令时间|起跑时间|鸣枪时间|开赛时间)[^。；]{0,16}?(\\d{1,2})[:：](\\d{2})",
+            "(?:比赛时间|比赛日期|开赛)[^。；]{0,40}?(?:上午|早上)?\\s*(\\d{1,2})[:：](\\d{2})",
+            "(\\d{1,2})月(\\d{1,2})日[^。；]{0,20}?(?:上午|早上)?\\s*(\\d{1,2})[:：](\\d{2})[^。；]{0,10}?(?:发令|鸣枪|起跑|开跑)",
+            "(?:上午|早上)\\s*(\\d{1,2})[:：](\\d{2})[^。；]{0,10}?(?:发令|鸣枪|起跑|开跑)",
+            "(\\d{1,2})时(\\d{2})分[^。；]{0,8}?(?:发令|鸣枪|起跑|开跑)",
+            "(?:发令|起跑|鸣枪)[^。；]{0,10}?(\\d{1,2})时(\\d{2})分",
+        };
+        for (String pat : patterns) {
+            Matcher m = Pattern.compile(pat).matcher(t);
+            if (m.find()) {
+                int h = Integer.parseInt(m.group(m.groupCount() - 1));
+                int min = Integer.parseInt(m.group(m.groupCount()));
+                if (h >= 4 && h <= 12 && min < 60) return String.format("%02d:%02d", h, min);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 关门时间按组别存（全马6小时、半马3小时）：
+     * 关门表「半程马拉松 21.0975公里 3小时、马拉松 42.195公里 6小时」；
+     * 「关门时间为分枪发令后6小时15分/3小时15分」大者全马小者半马；
+     * 「半程马拉松关门时间为分枪发令后3小时10分，第二枪关门北京时间11:00」取时长不取钟点；
+     * 分段关门表取终点行，不取 5 公里等中间行。
+     */
+    private static String parseCutoff(String t, List<String> events) {
+        String full = null, half = null;
+        // 分枪发令后双值优先（避免组别表正则把全马时长误采为半马）
+        Matcher pairFirst = Pattern.compile("关门[^。；]{0,20}?(?:分枪发令后|发令后)\\s*(\\d+)\\s*小时(?:\\s*(\\d+)\\s*分)?\\s*[/、]\\s*(\\d+)\\s*小时(?:\\s*(\\d+)\\s*分)?").matcher(t);
+        if (pairFirst.find()) {
+            String a = dur(pairFirst.group(1), pairFirst.group(2)), b = dur(pairFirst.group(3), pairFirst.group(4));
+            int am = minutes(pairFirst.group(1), pairFirst.group(2)), bm = minutes(pairFirst.group(3), pairFirst.group(4));
+            if (events.contains("全程马拉松") && events.contains("半程马拉松"))
+                return "全马" + (am >= bm ? a : b) + "、半马" + (am >= bm ? b : a);
+            if (events.contains("半程马拉松") && !events.contains("全程马拉松")) return "半马" + (am <= bm ? a : b);
+            return "全马" + (am >= bm ? a : b);
+        }
+        // 组别关门表/标注
+        Matcher halfM = Pattern.compile("半程马拉松\\s*(?:21\\.0975\\s*公里)?\\s*[:：]?\\s*(\\d+)\\s*小时(?:\\s*(\\d+)\\s*分)?"
+            + "|半程马拉松关门[^。；]{0,16}?(\\d+)\\s*小时(?:\\s*(\\d+)\\s*分)?").matcher(t);
+        if (halfM.find()) half = dur(halfM.group(1) != null ? halfM.group(1) : halfM.group(3),
+                                     halfM.group(1) != null ? halfM.group(2) : halfM.group(4));
+        Matcher fullM = Pattern.compile("(?:全程马拉松|(?<!半程)马拉松)\\s*(?:42\\.195\\s*公里)?\\s*[:：]?\\s*(\\d+)\\s*小时(?:\\s*(\\d+)\\s*分)?"
+            + "|全程马拉松关门[^。；]{0,16}?(\\d+)\\s*小时(?:\\s*(\\d+)\\s*分)?").matcher(t);
+        if (fullM.find()) {
+            String ctx = t.substring(Math.max(0, fullM.start() - 30), Math.min(t.length(), fullM.end() + 10));
+            if (ctx.contains("关门") || ctx.contains("42.195"))
+                full = dur(fullM.group(1) != null ? fullM.group(1) : fullM.group(3),
+                           fullM.group(1) != null ? fullM.group(2) : fullM.group(4));
+        }
+        // 分枪发令后 X小时Y分/Z小时W分
+        if (full == null && half == null) {
+            Matcher pair = Pattern.compile("关门[^。；]{0,20}?(?:分枪发令后|发令后)?\\s*(\\d+)\\s*小时(?:\\s*(\\d+)\\s*分)?\\s*[/、]\\s*(\\d+)\\s*小时(?:\\s*(\\d+)\\s*分)?").matcher(t);
+            if (pair.find()) {
+                String a = dur(pair.group(1), pair.group(2)), b = dur(pair.group(3), pair.group(4));
+                int am = minutes(pair.group(1), pair.group(2)), bm = minutes(pair.group(3), pair.group(4));
+                if (events.contains("全程马拉松") && events.contains("半程马拉松")) {
+                    full = am >= bm ? a : b; half = am >= bm ? b : a;
+                } else if (events.contains("半程马拉松")) half = am <= bm ? a : b;
+                else full = am >= bm ? a : b;
+            }
+        }
+        // 分段关门表优先于单值（取终点行）
+        if (full == null && half == null && t.contains("分段关门")) {
+            Matcher segFirst = Pattern.compile("分段关门[^。]{0,200}?终点[^。；]{0,16}?(\\d+)\\s*小时(?:\\s*(\\d+)\\s*分)?").matcher(t);
+            if (segFirst.find()) {
+                String v = dur(segFirst.group(1), segFirst.group(2));
+                if (events.contains("半程马拉松") && !events.contains("全程马拉松")) return "半马" + v;
+                return "全马" + v;
+            }
+        }
+        // 单值关门时长
+        if (full == null && half == null) {
+            Matcher single = Pattern.compile("关门(?:时间)?(?:为)?[^。；]{0,20}?(?:分枪发令后|发令后)?\\s*(\\d+)\\s*小时(?:\\s*(\\d+)\\s*分)?").matcher(t);
+            if (single.find()) {
+                String v = dur(single.group(1), single.group(2));
+                if (events.contains("半程马拉松") && !events.contains("全程马拉松")) half = v;
+                else if (events.contains("全程马拉松") && !events.contains("半程马拉松")) full = v;
+                else return v;
+            }
+        }
+        // 分段关门表：取终点行时长，不取 5 公里等中间行
+        if (full == null && half == null) {
+            Matcher seg = Pattern.compile("(?:分段)?关门[^。]{0,160}?终点[^。；]{0,16}?(\\d+)\\s*小时(?:\\s*(\\d+)\\s*分)?").matcher(t);
+            if (seg.find()) {
+                String v = dur(seg.group(1), seg.group(2));
+                if (events.contains("半程马拉松") && !events.contains("全程马拉松")) half = v; else full = v;
+            }
+        }
+        if (full == null && half == null) return null;
+        List<String> parts = new ArrayList<>();
+        if (full != null) parts.add("全马" + full);
+        if (half != null) parts.add("半马" + half);
+        return String.join("、", parts);
+    }
+
+    private static String dur(String h, String m) {
+        int min = m == null ? 0 : Integer.parseInt(m);
+        return h + "小时" + (min > 0 ? min + "分" : "");
+    }
+    private static int minutes(String h, String m) {
+        return Integer.parseInt(h) * 60 + (m == null ? 0 : Integer.parseInt(m));
+    }
+
+    /** 官方全称候选：年份开头、含核心名尾部、以马拉松结尾；取最长合理者，剔除规程/报名等后缀词。 */
+    private static String extractFullName(String t, int year, String core) {
+        String tail = core == null ? "" : core.trim();
+        if (tail.length() > 6) tail = tail.substring(tail.length() - 6);
+        Matcher m = Pattern.compile("(" + year + "[\\u4e00-\\u9fa5A-Za-z0-9·]{2,24}?马拉松)").matcher(t);
+        String best = null;
+        while (m.find()) {
+            String cand = m.group(1);
+            if (cand.contains("竞赛") || cand.contains("报名") || cand.contains("官方")) continue;
+            if (!tail.isBlank() && !cand.contains(tail) && !cand.contains("马拉松")) continue;
+            if (best == null || cand.length() > best.length()) best = cand;
+        }
+        if (best != null && best.length() <= 30) return best;
+        // 无年份写法：冠名+核心名，补年份
+        if (core != null && !core.isBlank()) {
+            Matcher m2 = Pattern.compile("([\\u4e00-\\u9fa5]{2,12}?" + Pattern.quote(core.trim()) + ")").matcher(t);
+            String best2 = null;
+            while (m2.find()) {
+                String cand = m2.group(1);
+                if (cand.contains("报名") || cand.contains("竞赛")) continue;
+                if (best2 == null || cand.length() > best2.length()) best2 = cand;
+            }
+            if (best2 != null && best2.length() > core.trim().length()) return year + best2;
+        }
+        return null;
+    }
+
+    /** 规模只算正式组别：分项人数相加 > 总规模减欢乐跑 > 总规模。 */
+    private static Integer parseScale(String t) {
+        int sum = 0; boolean any = false;
+        for (String label : List.of("全程马拉松", "半程马拉松", "10公里")) {
+            Matcher m = Pattern.compile(Pattern.quote(label) + "(?:项目|组别)?(?:[（(][^）)]{0,16}[）)])?\\s*[:：]?\\s*([\\d,]{3,7})\\s*(?:人|名)").matcher(t);
+            if (m.find()) { sum += Integer.parseInt(m.group(1).replace(",", "")); any = true; }
+        }
+        if (!t.contains("全程马拉松") || sum < 20000) { // 「马拉松项目4000人」无全程字样时补全马人数
+            Matcher m = Pattern.compile("(?<!半程)(?<!全程)马拉松项目\\s*([\\d,]{3,7})\\s*(?:人|名)").matcher(t);
+            if (m.find() && !t.contains("全程马拉松项目")) { sum += Integer.parseInt(m.group(1).replace(",", "")); any = true; }
+        }
+        if (any && sum > 0) return sum;
+        Integer total = null;
+        Matcher scale = Pattern.compile("(?:规模|参赛人数|名额)[^。；]{0,20}?([\\d,]{3,7})\\s*(?:人|名)").matcher(t);
+        if (scale.find()) total = Integer.parseInt(scale.group(1).replace(",", ""));
+        if (total == null) {
+            Matcher wan = Pattern.compile("(?:规模|参赛人数|名额)[^。；]{0,20}?(\\d+(?:\\.\\d+)?)\\s*万\\s*(?:人|名)").matcher(t);
+            if (wan.find()) total = (int) Math.round(Double.parseDouble(wan.group(1)) * 10000);
+        }
+        if (total == null) return null;
+        Matcher fun = Pattern.compile("(?:欢乐跑|健康跑|亲子跑)(?:项目)?(?:[（(][^）)]{0,16}[）)])?\\s*[:：]?\\s*([\\d,]{3,7})\\s*(?:人|名)").matcher(t);
+        if (fun.find()) {
+            int funN = Integer.parseInt(fun.group(1).replace(",", ""));
+            if (funN > 0 && funN < total) return total - funN;
+        }
+        return total;
+    }
+
+    /** 日期区间：标签后 年月日（可无年/带时分）至 年月日。 */
+    private static String[] dateRange(String t, int year, String labelRegex) {
+        Matcher m = Pattern.compile(labelRegex + "[^。；]{0,24}?(?:(20\\d\\d)年)?(\\d{1,2})月(\\d{1,2})日(?:\\s*\\d{1,2}[:：]\\d{2})?[^。；]{0,24}?(?:至|到|—|-|~)\\s*(?:(20\\d\\d)年)?(\\d{1,2})月(\\d{1,2})日").matcher(t);
+        if (!m.find()) return null;
+        String y1 = m.group(1) == null ? String.valueOf(year) : m.group(1);
+        String y2 = m.group(4) == null ? y1 : m.group(4);
+        return new String[]{iso(y1, m.group(2), m.group(3)), iso(y2, m.group(5), m.group(6))};
+    }
+
+    private static String parseFee(String t) {
+        Matcher m = Pattern.compile("报名费用?[:：]?\\s*([^。；]{0,80}?\\d{2,4}\\s*元(?:/人)?(?:[^。；]{0,40}?\\d{2,4}\\s*元(?:/人)?)*)").matcher(t);
+        if (!m.find()) return null;
+        String raw = m.group(1).trim();
+        // 剔除欢乐跑/健康跑/亲子跑费用段
+        raw = raw.replaceAll("[、,，]?\\s*(?:欢乐跑|健康跑|亲子跑)[^、,，]*?\\d{2,4}\\s*元(?:/人)?", "");
+        raw = raw.replaceAll("^[、,，\\s]+|[、,，\\s]+$", "");
+        return raw.isBlank() ? null : raw;
+    }
+
+    /**
+     * 起点/终点拆分：起终点合写同值；分别标注取标签后至分隔符；
+     * 路线串 X（起点）-…-Y（终点）取括号前最后一段，不把中间路线点塞进终点。
+     */
+    private static String[] parsePoints(String t) {
+        String start = null, finish = null;
+        Matcher both = Pattern.compile("(?:比赛)?起终点(?:均)?(?:为|设在|位于)?[:：]?\\s*([^，。；]{2,40})").matcher(t);
+        if (both.find()) { start = cleanPoint(both.group(1)); finish = start; }
+        if (start == null) {
+            Matcher sp = Pattern.compile("起点(?:为|设在|位于)?[:：]\\s*([^，。；]{2,40})").matcher(t);
+            if (sp.find()) start = cleanPoint(sp.group(1));
+        }
+        if (finish == null) {
+            Matcher fp = Pattern.compile("终点(?:为|设在|位于)?[:：]\\s*([^，。；]{2,40})").matcher(t);
+            if (fp.find()) finish = cleanPoint(fp.group(1));
+        }
+        if (start == null) {
+            Matcher sp2 = Pattern.compile("([^。；]{2,60}?)\\s*[（(]起点[）)]").matcher(t);
+            if (sp2.find()) start = cleanPoint(lastRouteSegment(sp2.group(1)));
+            else {
+                Matcher sp3 = Pattern.compile("在([^，。；]{2,30}?)(?:鸣枪|开跑|起跑|出发)").matcher(t);
+                if (sp3.find()) start = cleanPoint(sp3.group(1));
+            }
+        }
+        if (finish == null) {
+            Matcher fp2 = Pattern.compile("([^。；]{2,120}?)\\s*[（(]终点[）)]").matcher(t);
+            if (fp2.find()) finish = cleanPoint(lastRouteSegment(fp2.group(1)));
+        }
+        return new String[]{start, finish};
+    }
+
+    private static String lastRouteSegment(String s) {
+        String[] parts = s.split("[-—–→>]");
+        String last = parts[parts.length - 1];
+        int colon = Math.max(last.lastIndexOf('：'), last.lastIndexOf(':'));
+        if (colon >= 0) last = last.substring(colon + 1);
+        return last;
+    }
+
+    private static String cleanPoint(String s) {
+        if (s == null) return null;
+        String v = s.trim()
+            .replaceAll("(?:报名|比赛时间|比赛项目|项目及|规模|关门时间).*$", "")
+            .replaceAll("[（(](?:东行|西行|南行|北行)[）)]", "")
+            .replaceAll("^[\\s:：、,，-]+|[\\s:：、,，-]+$", "")
+            .trim();
+        return v.length() < 2 || v.length() > 40 ? null : v;
+    }
+
+    private static String normalizeSite(String site) {
+        String v = site.trim().replaceAll("[）)。，,；;]+$", "");
+        return v.startsWith("http") ? v : "https://" + v;
     }
 
     private static String iso(String y, String m, String d) {

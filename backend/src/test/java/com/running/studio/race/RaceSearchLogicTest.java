@@ -91,15 +91,80 @@ class RaceSearchLogicTest {
             + "项目及组别 马拉松(42.195公里);半程马拉松(21.0975公里);欢乐跑(约6公里)。"
             + "赛事规模：20000人。其中马拉松项目4000人，半程马拉松项目12000人。"
             + "横琴金融岛中央公园(起点)-汇通五路-横琴金融岛中央公园(终点)。报名费用：马拉松200元/人、半程马拉松200元/人。";
-        var f = RaceSearchService.parseFields(text, 2025);
+        var f = RaceSearchService.parseFields(text, 2025, "横琴马拉松", "珠海", "广东");
+        assertEquals("2025横琴人寿横琴马拉松", f.get("name"), "全称应改为官方全称");
+        assertEquals("横琴马拉松", f.get("shortName"));
+        assertEquals("广东", f.get("province"));
+        assertEquals("珠海", f.get("city"));
         assertEquals("2025-12-28", f.get("raceDate"));
         assertEquals("07:30", f.get("startTime"));
         assertTrue(f.get("events").contains("全程马拉松") && f.get("events").contains("半程马拉松"));
-        assertEquals("20000", f.get("scale"));
+        assertFalse(f.get("events").contains("欢乐跑"), "欢乐跑不写入项目");
+        assertEquals("16000", f.get("scale"), "规模只算全马4000+半马12000，不含欢乐跑");
         assertEquals("2025-09-26", f.get("registrationStart"));
         assertEquals("2025-10-08", f.get("registrationEnd"));
         assertTrue(f.get("entryFee").contains("200"));
         assertEquals("横琴金融岛中央公园", f.get("startPoint"));
+        assertEquals("横琴金融岛中央公园", f.get("finishPoint"), "路线串终点取最后一段，不塞中间点");
+    }
+
+    /** 2025 南山半马形态：起终点分别标注带括号、预报名、抽签缴费、只有半马。 */
+    @Test void parseNanshan2025() {
+        String text = "2025深圳南山半程马拉松竞赛规程 比赛时间：2025年12月14日 上午7:30。"
+            + "比赛地点：广东省深圳市南山区。项目：半程马拉松(21.0975公里)，规模20000人，另设欢乐跑。"
+            + "预报名时间：2025年11月4日10:00至11月8日18:00。抽签缴费时间：11月18日至11月20日。"
+            + "报名费：半程马拉松198元/人，欢乐跑80元/人。"
+            + "起点：沙河西路后海二桥（深圳人才公园东门），终点：海德三道（深圳湾体育中心）。"
+            + "组委会官网：www.szns-marathon.com。半程马拉松关门时间为分枪发令后3小时10分，第二枪关门北京时间11:00。";
+        var f = RaceSearchService.parseFields(text, 2025, "南山半程马拉松", "深圳", "广东");
+        assertEquals("2025深圳南山半程马拉松", f.get("name"));
+        assertEquals("南山半程马拉松", f.get("shortName"));
+        assertEquals("广东", f.get("province"));
+        assertEquals("深圳", f.get("city"));
+        assertEquals("南山区", f.get("district"));
+        assertEquals("2025-12-14", f.get("raceDate"));
+        assertEquals("07:30", f.get("startTime"));
+        assertEquals("半程马拉松", f.get("events"), "只有半马，不误加全马/欢乐跑");
+        assertEquals("20000", f.get("scale"));
+        assertEquals("2025-11-04", f.get("registrationStart"));
+        assertEquals("2025-11-08", f.get("registrationEnd"));
+        assertEquals("2025-11-18", f.get("lotteryDate"));
+        assertEquals("2025-11-20", f.get("paymentDeadline"));
+        assertTrue(f.get("entryFee").contains("198") && !f.get("entryFee").contains("80"), f.get("entryFee"));
+        assertEquals("沙河西路后海二桥（深圳人才公园东门）", f.get("startPoint"));
+        assertEquals("海德三道（深圳湾体育中心）", f.get("finishPoint"));
+        assertEquals("https://www.szns-marathon.com", f.get("officialWebsite"));
+        assertEquals("半马3小时10分", f.get("cutoffTime"), "取分枪时长不取第二枪钟点");
+    }
+
+    /** 关门时间多种写法 + 起跑时间写法。 */
+    @Test void parseCutoffAndStartVariants() {
+        // 横琴关门表
+        var a = RaceSearchService.parseFields(
+            "2025横琴马拉松 全程马拉松 半程马拉松 关门时间：半程马拉松 21.0975公里 3小时、马拉松 42.195公里 6小时。第一枪7:30发令。",
+            2025, "横琴马拉松", "珠海", "广东");
+        assertEquals("全马6小时、半马3小时", a.get("cutoffTime"));
+        assertEquals("07:30", a.get("startTime"));
+        // 分枪发令后双值
+        var b = RaceSearchService.parseFields(
+            "2025横琴马拉松 全程马拉松 半程马拉松 关门时间为分枪发令后6小时15分/3小时15分。比赛时间：2025年12月28日 7:30。",
+            2025, "横琴马拉松", "珠海", "广东");
+        assertEquals("全马6小时15分、半马3小时15分", b.get("cutoffTime"));
+        assertEquals("07:30", b.get("startTime"));
+        // 分段关门表取终点行，不取 5 公里行
+        var c = RaceSearchService.parseFields(
+            "2025横琴马拉松 全程马拉松 分段关门时间：5公里 50分钟，10公里 1小时30分，终点 6小时。7时30分发令。",
+            2025, "横琴马拉松", "珠海", "广东");
+        assertEquals("全马6小时", c.get("cutoffTime"));
+        assertEquals("07:30", c.get("startTime"));
+    }
+
+    /** 起终点合写形态。 */
+    @Test void parseSameStartFinish() {
+        var f = RaceSearchService.parseFields(
+            "2025横琴马拉松 比赛起终点：横琴金融岛中央公园。报名时间9月26日至10月8日。", 2025, "横琴马拉松", "珠海", "广东");
+        assertEquals("横琴金融岛中央公园", f.get("startPoint"));
+        assertEquals("横琴金融岛中央公园", f.get("finishPoint"));
     }
 
     /** Bing 返回无关英文结果时不能挡住 DDG lite 的官方候选（本地未检索到根源回归）。 */
