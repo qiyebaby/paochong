@@ -300,9 +300,9 @@ watch(() => props.id, () => { shareOpen.value = false; load(); });
       </section>
     </div>
 
-    <section v-if="hasSplits" class="panel splits-panel">
-      <h2>分圈详情</h2>
-      <div class="splits-columns">
+    <div v-if="hasSplits" class="splits-columns">
+      <section class="panel splits-panel">
+        <h2>分圈详情</h2>
         <div class="splits-table-wrap">
           <table class="splits-table">
             <thead><tr>
@@ -322,6 +322,9 @@ watch(() => props.id, () => { shareOpen.value = false; load(); });
             </tbody>
           </table>
         </div>
+        <p class="splits-note">分圈由已公开实测轨迹计算（不含分享者个人数据）；配速建议按坡度以平地 5'00"/km 为基准估算增减秒数，仅供参考。</p>
+      </section>
+      <section class="panel splits-side-panel">
         <div class="profile-column">
           <div class="profile-wrap">
             <ActivitySeriesChart v-if="elevationSeriesPoints.length >= 2" :key="currentRoute?.category"
@@ -338,9 +341,8 @@ watch(() => props.id, () => { shareOpen.value = false; load(); });
             <p class="summary-note">基于已公开实测样本聚合，多份取平均；平均坡度=累计爬升/实测距离，最大坡度为分圈坡度绝对值最大者。</p>
           </section>
         </div>
-      </div>
-      <p class="splits-note">分圈由已公开实测轨迹计算（不含分享者个人数据）；配速建议按坡度以平地 5'00"/km 为基准估算增减秒数，仅供参考。</p>
-    </section>
+      </section>
+    </div>
 
     <section v-if="hasAnnouncements" class="panel">
       <h2>官方公告</h2>
@@ -442,17 +444,18 @@ h2{margin:0;font-size:18px}
 .candidate-cat{color:#6d4fc2;font-weight:600;font-size:13px}
 .candidate-dist{margin-left:auto;color:var(--muted,#84938a)}
 .share-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
-.splits-columns{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:12px;align-items:stretch}
+.splits-columns{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:stretch}
 @media(max-width:1100px){.splits-columns{grid-template-columns:1fr}}
-.splits-table-wrap{overflow:auto;max-height:520px;border:1px solid var(--border,#eef1ee);border-radius:10px}
+.splits-panel,.splits-side-panel{display:flex;flex-direction:column;height:100%}
+.splits-table-wrap{flex:1;min-height:0;overflow:auto;max-height:560px;margin-top:12px;border:1px solid var(--border,#eef1ee);border-radius:10px}
 .splits-table{width:100%;border-collapse:collapse;font-size:14px}
 .splits-table th{position:sticky;top:0;background:var(--soft,#f3f6f4);color:var(--muted,#5b6f62);font-weight:600;padding:11px 10px;text-align:center;white-space:nowrap}
 .splits-table td{padding:11px 10px;text-align:center;border-top:1px solid var(--border,#eef1ee);white-space:nowrap}
 .profile-wrap{display:flex;align-items:flex-start}
 .profile-wrap>:deep(.overview-chart){flex:1;width:100%}
 .profile-empty{flex:1;display:flex;align-items:center;justify-content:center;border:1px solid var(--border,#eef1ee);border-radius:10px;color:var(--muted,#84938a);font-size:14px;min-height:240px}
-.profile-column{display:flex;flex-direction:column;gap:14px;min-width:0}
-.measured-summary{background:var(--surface,#fff);border:1px solid var(--border,#e5e7eb);border-radius:12px;padding:16px 18px}
+.profile-column{flex:1;display:flex;flex-direction:column;gap:14px;min-width:0;justify-content:space-between}
+.measured-summary{border-top:1px solid var(--border,#eef1ee);padding-top:14px}
 .measured-summary h3{margin:0 0 12px;font-size:15px;font-weight:650}
 .summary-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px 18px}
 @media(max-width:640px){.summary-grid{grid-template-columns:repeat(2,1fr)}}
