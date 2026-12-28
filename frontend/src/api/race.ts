@@ -8,11 +8,15 @@ export interface Race {
   registrationStart?: string; registrationEnd?: string; lotteryDate?: string; paymentDeadline?: string;
   entryFee?: string; officialWebsite?: string; registrationUrl?: string; routeMapUrl?: string;
   statusNote?: string; sourceUrl?: string; imageUrl?: string; landmark?: string; sourceVerifiedAt?: string; favorite: boolean;
-  courseIntro?: string; intro?: string; elevationGain?: string; cutoffTime?: string; hasRoute?: boolean;
+  courseIntro?: string; intro?: string; elevationGain?: string; cutoffTime?: string; hasRoute?: boolean; seriesKey?: string;
 }
 export interface RaceAnnouncement {
   id: number; raceId: number; category: string; title: string; url?: string;
   sourceName?: string; publishedAt?: string; official: boolean;
+}
+export interface RaceEdition {
+  id: number; year: number; name: string; raceDate?: string;
+  sampleCount: number; hasOfficial: boolean; label: string; current: boolean;
 }
 export interface RaceBoard {
   races: Race[]; provinces: string[]; monthCount: number; upcomingCount: number;
@@ -30,7 +34,7 @@ export const raceApi = {
     const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v));
     return get<RaceBoard>('/races' + (q.toString() ? '?' + q.toString() : ''));
   },
-  detail: (id: string) => get<{ race: Race; announcements: RaceAnnouncement[] }>('/races/' + id),
+  detail: (id: string) => get<{ race: Race; announcements: RaceAnnouncement[]; editions: RaceEdition[] }>('/races/' + id),
   my: () => get<MyRaces>('/races/my'),
   favorite: (id: number) => send<void>('POST', `/races/${id}/favorite`),
   unfavorite: (id: number) => send<void>('DELETE', `/races/${id}/favorite`),

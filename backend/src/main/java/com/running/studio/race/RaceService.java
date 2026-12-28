@@ -22,12 +22,15 @@ public class RaceService {
         LocalDate registrationEnd, LocalDate lotteryDate, LocalDate paymentDeadline,
         String entryFee, String officialWebsite, String registrationUrl, String routeMapUrl,
         String statusNote, String sourceUrl, String imageUrl, String landmark, String sourceVerifiedAt, boolean favorite,
-        Double cityLat, Double cityLng, String courseIntro, String elevationGain, String cutoffTime, boolean hasRoute) {}
+        Double cityLat, Double cityLng, String courseIntro, String elevationGain, String cutoffTime, boolean hasRoute, String seriesKey) {}
     public record Announcement(long id, long raceId, String category, String title, String url,
         String sourceName, LocalDate publishedAt, boolean official) {}
     public record Board(List<Race> races, List<String> provinces, long monthCount, long upcomingCount,
         long yearCount, long finishedCount, String updatedAt) {}
-    public record Detail(Race race, List<Announcement> announcements) {}
+    public record Detail(Race race, List<Announcement> announcements, List<Edition> editions) {}
+    /** 同系列其他年份届次（年份切换用）：label 按真实数据，实测优先，其次官方资料，否则仅赛历。 */
+    public record Edition(long id, Integer year, String name, LocalDate raceDate,
+        int sampleCount, boolean hasOfficial, String label, boolean current) {}
     public record Reminder(long raceId, String raceName, String type, LocalDate dueDate, long daysLeft) {}
     public record MyRaces(List<Race> favorites, List<Reminder> reminders) {}
     public record RaceInput(String name, String shortName, String edition, LocalDate raceDate, String startTime,
@@ -35,7 +38,7 @@ public class RaceService {
         String events, Integer scale, String levelWa, String levelCaa, String statusOverride,
         LocalDate registrationStart, LocalDate registrationEnd, LocalDate lotteryDate, LocalDate paymentDeadline,
         String entryFee, String officialWebsite, String registrationUrl, String routeMapUrl, String statusNote,
-        String sourceUrl, String imageUrl, String landmark, String courseIntro, String elevationGain, String cutoffTime) {}
+        String sourceUrl, String imageUrl, String landmark, String courseIntro, String elevationGain, String cutoffTime, String seriesKey) {}
     public record AnnouncementInput(String category, String title, String url, String sourceName,
         LocalDate publishedAt, Boolean official) {}
 
@@ -66,7 +69,7 @@ public class RaceService {
             r.get("city_lat") == null ? null : ((Number) r.get("city_lat")).doubleValue(),
             r.get("city_lng") == null ? null : ((Number) r.get("city_lng")).doubleValue(),
             str(r.get("course_intro")), str(r.get("elevation_gain")), str(r.get("cutoff_time")),
-            com.running.studio.common.DbValues.bool(r.get("has_route")));
+            com.running.studio.common.DbValues.bool(r.get("has_route")), str(r.get("series_key")));
     }
     private static LocalDate date(Object v) { return v == null ? null : ((Date) v).toLocalDate(); }
     private static String str(Object v) {
@@ -114,7 +117,36 @@ public class RaceService {
             .stream().map(r -> new Announcement(num(r.get("id")), num(r.get("race_id")), str(r.get("category")),
                 str(r.get("title")), str(r.get("url")), str(r.get("source_name")), date(r.get("published_at")),
                 com.running.studio.common.DbValues.bool(r.get("is_official")))).toList();
-        return new Detail(map(rows.get(0)), anns);
+        Race race = map(rows.get(0));
+        return new Detail(race, anns, editions(race));
+    }
+
+    /** 同系列届次列表：判定口径见 RaceSeries；每一年只留一卡（当前届优先，其次实测样本多者）。 */
+    private List<Edition> editions(Race current) {
+        var cur = new RaceSeries.Facts(current.id(), current.name(), current.shortName(),
+            current.seriesKey(), current.city(), current.district(), current.raceDate());
+        var rows = jdbc.queryForList(
+            "SELECT r.id,r.name,r.short_name,r.series_key,r.city,r.district,r.race_date,r.route_map_url,"
+            + "(SELECT COUNT(*) FROM race_route_sample s WHERE s.race_id=r.id AND s.status='APPROVED') AS sample_count,"
+            + "EXISTS(SELECT 1 FROM race_route_official o WHERE o.race_id=r.id AND o.image_url IS NOT NULL AND o.image_url<>'') AS has_official"
+            + " FROM race_event r");
+        Map<Integer, Edition> byYear = new TreeMap<>(Comparator.reverseOrder());
+        for (var r : rows) {
+            var f = new RaceSeries.Facts(num(r.get("id")), str(r.get("name")), str(r.get("short_name")),
+                str(r.get("series_key")), str(r.get("city")), str(r.get("district")), date(r.get("race_date")));
+            if (!RaceSeries.sameSeries(cur, f)) continue;
+            Integer year = RaceSeries.yearOf(f);
+            if (year == null) continue;
+            int samples = r.get("sample_count") == null ? 0 : ((Number) r.get("sample_count")).intValue();
+            boolean official = com.running.studio.common.DbValues.bool(r.get("has_official"))
+                || (str(r.get("route_map_url")) != null && !str(r.get("route_map_url")).isBlank());
+            String label = samples > 0 ? samples + " 份实测" : official ? "官方资料" : "仅赛历";
+            Edition e = new Edition(f.id(), year, f.name(), f.raceDate(), samples, official, label, f.id() == current.id());
+            Edition prev = byYear.get(year);
+            if (prev == null || e.current() || (!prev.current() && e.sampleCount() > prev.sampleCount()))
+                byYear.put(year, e);
+        }
+        return List.copyOf(byYear.values());
     }
 
     @Transactional
@@ -163,12 +195,12 @@ public class RaceService {
         jdbc.update("INSERT INTO race_event(name,short_name,edition,race_date,start_time,province,city,district,country_region,"
             + "start_point,finish_point,events,scale,level_wa,level_caa,status_override,registration_start,registration_end,"
             + "lottery_date,payment_deadline,entry_fee,official_website,registration_url,route_map_url,status_note,source_url,"
-            + "image_url,landmark,city_lat,city_lng,course_intro,elevation_gain,cutoff_time,source_verified_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)",
+            + "image_url,landmark,city_lat,city_lng,course_intro,elevation_gain,cutoff_time,series_key,source_verified_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)",
             in.name(), in.shortName(), in.edition(), sqlDate(in.raceDate()), in.startTime(), in.province(), in.city(),
             in.district(), in.countryRegion() == null ? "中国大陆" : in.countryRegion(), in.startPoint(), in.finishPoint(),
             in.events(), in.scale(), in.levelWa(), in.levelCaa(), in.statusOverride(), sqlDate(in.registrationStart()),
             sqlDate(in.registrationEnd()), sqlDate(in.lotteryDate()), sqlDate(in.paymentDeadline()), in.entryFee(),
-            in.officialWebsite(), in.registrationUrl(), in.routeMapUrl(), in.statusNote(), in.sourceUrl(), cleanImage(in.imageUrl()), cleanLandmark(in.landmark()), latOf(in.city()), lngOf(in.city()), cleanText(in.courseIntro(), 1000, "赛道介绍"), cleanText(in.elevationGain(), 50, "累计爬升"), cleanText(in.cutoffTime(), 50, "关门时间"));
+            in.officialWebsite(), in.registrationUrl(), in.routeMapUrl(), in.statusNote(), in.sourceUrl(), cleanImage(in.imageUrl()), cleanLandmark(in.landmark()), latOf(in.city()), lngOf(in.city()), cleanText(in.courseIntro(), 1000, "赛道介绍"), cleanText(in.elevationGain(), 50, "累计爬升"), cleanText(in.cutoffTime(), 50, "关门时间"), cleanText(in.seriesKey(), 100, "系列标识"));
         return jdbc.queryForObject("SELECT MAX(id) FROM race_event", Long.class);
     }
 
@@ -178,12 +210,12 @@ public class RaceService {
         int n = jdbc.update("UPDATE race_event SET name=?,short_name=?,edition=?,race_date=?,start_time=?,province=?,city=?,"
             + "district=?,country_region=?,start_point=?,finish_point=?,events=?,scale=?,level_wa=?,level_caa=?,status_override=?,"
             + "registration_start=?,registration_end=?,lottery_date=?,payment_deadline=?,entry_fee=?,official_website=?,"
-            + "registration_url=?,route_map_url=?,status_note=?,source_url=?,image_url=?,landmark=?,city_lat=COALESCE(?,city_lat),city_lng=COALESCE(?,city_lng),course_intro=?,elevation_gain=?,cutoff_time=?,source_verified_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+            + "registration_url=?,route_map_url=?,status_note=?,source_url=?,image_url=?,landmark=?,city_lat=COALESCE(?,city_lat),city_lng=COALESCE(?,city_lng),course_intro=?,elevation_gain=?,cutoff_time=?,series_key=?,source_verified_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",
             in.name(), in.shortName(), in.edition(), sqlDate(in.raceDate()), in.startTime(), in.province(), in.city(),
             in.district(), in.countryRegion() == null ? "中国大陆" : in.countryRegion(), in.startPoint(), in.finishPoint(),
             in.events(), in.scale(), in.levelWa(), in.levelCaa(), in.statusOverride(), sqlDate(in.registrationStart()),
             sqlDate(in.registrationEnd()), sqlDate(in.lotteryDate()), sqlDate(in.paymentDeadline()), in.entryFee(),
-            in.officialWebsite(), in.registrationUrl(), in.routeMapUrl(), in.statusNote(), in.sourceUrl(), cleanImage(in.imageUrl()), cleanLandmark(in.landmark()), latOf(in.city()), lngOf(in.city()), cleanText(in.courseIntro(), 1000, "赛道介绍"), cleanText(in.elevationGain(), 50, "累计爬升"), cleanText(in.cutoffTime(), 50, "关门时间"), id);
+            in.officialWebsite(), in.registrationUrl(), in.routeMapUrl(), in.statusNote(), in.sourceUrl(), cleanImage(in.imageUrl()), cleanLandmark(in.landmark()), latOf(in.city()), lngOf(in.city()), cleanText(in.courseIntro(), 1000, "赛道介绍"), cleanText(in.elevationGain(), 50, "累计爬升"), cleanText(in.cutoffTime(), 50, "关门时间"), cleanText(in.seriesKey(), 100, "系列标识"), id);
         if (n == 0) throw new ApiException(404, "赛事不存在");
     }
 

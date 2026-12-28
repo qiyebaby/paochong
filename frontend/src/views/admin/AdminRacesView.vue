@@ -17,6 +17,7 @@ const form = reactive<Record<string, string | number | undefined>>({});
 
 const fields: { key: string; label: string; type?: string }[] = [
   { key: 'name', label: '赛事全称 *' }, { key: 'shortName', label: '简称' }, { key: 'edition', label: '届次' },
+  { key: 'seriesKey', label: '系列标识（同赛事各年份填相同值，如 横琴马拉松，可空自动判定）' },
   { key: 'raceDate', label: '比赛日期', type: 'date' }, { key: 'startTime', label: '起跑时间（如 07:30）' },
   { key: 'province', label: '省份' }, { key: 'city', label: '城市' }, { key: 'district', label: '区县' },
   { key: 'landmark', label: '地标（AI生图用，如 东方明珠，可空）' },
