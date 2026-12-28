@@ -12,9 +12,11 @@ import org.springframework.web.bind.annotation.*;
 public class AdminRaceController {
     private final RaceService races;
     private final RaceSyncService sync;
-    public AdminRaceController(RaceService races, RaceSyncService sync) {
+    private final RaceRouteService routes;
+    public AdminRaceController(RaceService races, RaceSyncService sync, RaceRouteService routes) {
         this.races = races;
         this.sync = sync;
+        this.routes = routes;
     }
 
     private void require(Authentication auth) {
@@ -69,6 +71,77 @@ public class AdminRaceController {
             @RequestParam(defaultValue = "20") int limit) {
         require(auth);
         return ApiResponse.success(sync.recentLogs(limit));
+    }
+
+    // ---- 赛事轨迹维护（官方图 / 实测样本 / 分享审核）----
+    @GetMapping("/{id}/route")
+    public ApiResponse<RaceRouteService.AdminRouteView> route(Authentication auth, @PathVariable long id) {
+        require(auth);
+        return ApiResponse.success(routes.adminView(com.running.studio.security.CurrentUser.id(auth), id));
+    }
+
+    public record OfficialInput(String category, String imageUrl) {}
+
+    @PostMapping("/{id}/route/official")
+    public ApiResponse<Void> setOfficial(Authentication auth, @PathVariable long id, @RequestBody OfficialInput in) {
+        require(auth);
+        routes.adminSetOfficial(id, in == null ? null : in.category(), in == null ? null : in.imageUrl());
+        return ApiResponse.success(null);
+    }
+
+    @DeleteMapping("/{id}/route/official")
+    public ApiResponse<Void> deleteOfficial(Authentication auth, @PathVariable long id,
+            @RequestParam String category) {
+        require(auth);
+        routes.adminDeleteOfficial(id, category);
+        return ApiResponse.success(null);
+    }
+
+    @PostMapping(value = "/{id}/route/sample", consumes = "multipart/form-data")
+    public ApiResponse<Long> uploadSample(Authentication auth, @PathVariable long id,
+            @RequestParam String category,
+            @RequestParam("file") org.springframework.web.multipart.MultipartFile file) throws Exception {
+        require(auth);
+        return ApiResponse.success(routes.adminUploadSample(
+            com.running.studio.security.CurrentUser.id(auth), id, category,
+            file.getOriginalFilename(), file.getBytes()));
+    }
+
+    public record FromActivityInput(String category, Long activityId) {}
+
+    @PostMapping("/{id}/route/sample/from-activity")
+    public ApiResponse<Long> sampleFromActivity(Authentication auth, @PathVariable long id,
+            @RequestBody FromActivityInput in) {
+        require(auth);
+        if (in == null || in.activityId() == null) throw new ApiException(400, "请选择记录");
+        return ApiResponse.success(routes.adminSampleFromActivity(
+            com.running.studio.security.CurrentUser.id(auth), id, in.category(), in.activityId()));
+    }
+
+    @GetMapping("/route/reviews")
+    public ApiResponse<RaceRouteService.ReviewPage> reviews(Authentication auth,
+            @RequestParam(required = false) String status,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        require(auth);
+        return ApiResponse.success(routes.reviews(status, page, size));
+    }
+
+    public record ReviewInput(Boolean approve) {}
+
+    @PostMapping("/route/reviews/{sampleId}")
+    public ApiResponse<Void> review(Authentication auth, @PathVariable long sampleId, @RequestBody ReviewInput in) {
+        require(auth);
+        if (in == null || in.approve() == null) throw new ApiException(400, "请指定通过或拒绝");
+        routes.review(sampleId, in.approve());
+        return ApiResponse.success(null);
+    }
+
+    @DeleteMapping("/route/samples/{sampleId}")
+    public ApiResponse<Void> deleteSample(Authentication auth, @PathVariable long sampleId) {
+        require(auth);
+        routes.adminDeleteSample(sampleId);
+        return ApiResponse.success(null);
     }
 
     @DeleteMapping("/announcements/{id}")

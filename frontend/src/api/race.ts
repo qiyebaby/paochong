@@ -51,3 +51,48 @@ export function weekday(date?: string): string {
   if (!date) return '';
   return '周' + '日一二三四五六'[new Date(date + 'T00:00:00').getDay()];
 }
+
+export interface RaceRouteCandidate { activityId: number; startTime: string; distanceM?: number }
+export interface RaceRouteCategory {
+  category: string; distanceM: number; sampleCount: number;
+  points: [number, number][]; officialImageUrl?: string;
+  myCandidates: RaceRouteCandidate[];
+  myShare?: { id: number; activityId: number; status: string } | null;
+}
+export interface RaceRouteView { raceId: number; categories: RaceRouteCategory[] }
+export interface RaceRouteReview {
+  id: number; raceId: number; raceName: string; category: string; source: string;
+  userNickname?: string; pointCount: number; distanceM?: number; status: string;
+  createdAt?: string; points: [number, number][];
+}
+export interface RaceRouteAdmin {
+  categories: string[]; officialImages: Record<string, string>;
+  samples: { id: number; category: string; source: string; userNickname?: string;
+    pointCount: number; distanceM?: number; status: string; createdAt?: string }[];
+  myCandidates: RaceRouteCandidate[]; candidateCategories: Record<string, string>;
+}
+
+export const raceRouteApi = {
+  view: (raceId: number) => get<RaceRouteView>(`/races/${raceId}/route`),
+  share: (raceId: number, activityId: number) => send<number>('POST', `/races/${raceId}/route/share`, { activityId }),
+  withdraw: (raceId: number, sampleId: number) => send<void>('DELETE', `/races/${raceId}/route/share/${sampleId}`),
+  adminView: (raceId: number) => get<RaceRouteAdmin>(`/admin/races/${raceId}/route`),
+  adminSetOfficial: (raceId: number, category: string, imageUrl: string) =>
+    send<void>('POST', `/admin/races/${raceId}/route/official`, { category, imageUrl }),
+  adminDeleteOfficial: (raceId: number, category: string) =>
+    send<void>('DELETE', `/admin/races/${raceId}/route/official?category=${encodeURIComponent(category)}`),
+  adminUploadSample: (raceId: number, category: string, file: File) => {
+    const form = new FormData();
+    form.append('category', category);
+    form.append('file', file);
+    return send<number>('POST', `/admin/races/${raceId}/route/sample`, form, { timeout: 60000 });
+  },
+  adminSampleFromActivity: (raceId: number, category: string, activityId: number) =>
+    send<number>('POST', `/admin/races/${raceId}/route/sample/from-activity`, { category, activityId }),
+  adminReviews: (status: string, page: number, size: number) =>
+    get<{ items: RaceRouteReview[]; total: number; page: number; size: number }>(
+      `/admin/races/route/reviews?status=${status}&page=${page}&size=${size}`),
+  adminReview: (sampleId: number, approve: boolean) =>
+    send<void>('POST', `/admin/races/route/reviews/${sampleId}`, { approve }),
+  adminDeleteSample: (sampleId: number) => send<void>('DELETE', `/admin/races/route/samples/${sampleId}`),
+};
