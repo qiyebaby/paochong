@@ -8,6 +8,7 @@ import {
 import { errorMessage } from '../../api/client';
 import defaultRaceImage from '../../assets/images/race-default.svg';
 import RaceRouteMap from './RaceRouteMap.vue';
+import ActivitySeriesChart from '../activities/ActivitySeriesChart.vue';
 
 const props = defineProps<{ id: string }>();
 const race = ref<Race | null>(null);
@@ -153,29 +154,14 @@ const fmtCandidateTime = (t: string) => {
 // 分圈详情：只展示赛道聚合列（公里/累计距离/海拔/爬升/下降/坡度/配速建议），无分享者个人数据
 const splits = computed(() => currentRoute.value?.splits ?? []);
 const hasSplits = computed(() => !!currentRoute.value?.points.length && splits.value.length > 0);
+// 海拔剖面直接复用运动详情「海拔变化趋势」组件，只喂公开样本剖面点（累计距离+海拔）
+const elevationSeriesPoints = computed(() =>
+  (currentRoute.value?.elevationProfile ?? []).map(([km, alt]) =>
+    ({ distanceM: km * 1000, pace: null, heartRate: null, cadence: null, altitude: alt })));
 const fmtSplitNum = (v?: number | null, digits = 0) =>
   v == null ? '-' : v.toFixed(digits);
 const fmtGrade = (v?: number | null) => v == null ? '-' : (v > 0 ? '+' : '') + v.toFixed(1) + '%';
 const fmtAdvice = (v?: number | null) => v == null ? '-' : (v > 0 ? '+' : '') + v + 's';
-// 海拔剖面 SVG：x=累计km，y=海拔m（上下留边距，海拔范围太小时放大到至少 20m 跨度避免贴边）
-const profileChart = computed(() => {
-  const pts = currentRoute.value?.elevationProfile ?? [];
-  if (pts.length < 2) return null;
-  const W = 640, H = 300, padL = 44, padR = 12, padT = 14, padB = 28;
-  const maxKm = Math.max(...pts.map(p => p[0]), 1);
-  let minAlt = Math.min(...pts.map(p => p[1])), maxAlt = Math.max(...pts.map(p => p[1]));
-  if (maxAlt - minAlt < 20) { const mid = (maxAlt + minAlt) / 2; minAlt = mid - 10; maxAlt = mid + 10; }
-  const x = (km: number) => padL + (km / maxKm) * (W - padL - padR);
-  const y = (alt: number) => padT + (1 - (alt - minAlt) / (maxAlt - minAlt)) * (H - padT - padB);
-  const line = pts.map(p => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join(' ');
-  const area = `${padL},${H - padB} ${line} ${x(maxKm).toFixed(1)},${H - padB}`;
-  const kmTicks = [];
-  for (let km = 0; km <= maxKm; km += maxKm > 30 ? 10 : 5)
-    kmTicks.push({ km, x: x(km) });
-  return { W, H, padL, padB, line, area, kmTicks,
-    minAlt: Math.round(minAlt), maxAlt: Math.round(maxAlt),
-    yTop: y(maxAlt), yBottom: y(minAlt), baseY: H - padB };
-});
 onMounted(load);
 </script>
 
@@ -292,16 +278,8 @@ onMounted(load);
           </table>
         </div>
         <div class="profile-wrap">
-          <template v-if="profileChart">
-            <svg class="profile-svg" :viewBox="`0 0 ${profileChart.W} ${profileChart.H}`" role="img" aria-label="海拔剖面图">
-              <polygon :points="profileChart.area" class="profile-area" />
-              <polyline :points="profileChart.line" class="profile-line" />
-              <text :x="profileChart.padL - 6" :y="profileChart.yTop + 4" text-anchor="end" class="profile-axis">{{ profileChart.maxAlt }}m</text>
-              <text :x="profileChart.padL - 6" :y="profileChart.yBottom + 4" text-anchor="end" class="profile-axis">{{ profileChart.minAlt }}m</text>
-              <text v-for="t in profileChart.kmTicks" :key="t.km" :x="t.x" :y="profileChart.baseY + 18"
-                text-anchor="middle" class="profile-axis">{{ t.km }}km</text>
-            </svg>
-          </template>
+          <ActivitySeriesChart v-if="elevationSeriesPoints.length >= 2" :key="currentRoute?.category"
+            title="海拔变化趋势" metric="altitude" :points="elevationSeriesPoints" source="轨迹采样" />
           <div v-else class="profile-empty">该轨迹无海拔数据，暂无海拔剖面</div>
         </div>
       </div>
@@ -407,14 +385,9 @@ h2{margin:0;font-size:18px}
 .splits-table{width:100%;border-collapse:collapse;font-size:14px}
 .splits-table th{position:sticky;top:0;background:var(--soft,#f3f6f4);color:var(--muted,#5b6f62);font-weight:600;padding:9px 10px;text-align:center;white-space:nowrap}
 .splits-table td{padding:8px 10px;text-align:center;border-top:1px solid var(--border,#eef1ee);white-space:nowrap}
-.profile-wrap{display:flex;align-items:center;justify-content:center;border:1px solid var(--border,#eef1ee);border-radius:10px;padding:10px;min-height:240px}
-.profile-svg{width:100%!important;height:auto!important;max-height:520px}
-.profile-area{fill:rgba(46,125,79,.16)}
-.profile-line{fill:none;stroke:#2e7d4f;stroke-width:2;stroke-linejoin:round}
-:global([data-theme='dark'] .profile-line){stroke:#7bc79a}
-:global([data-theme='dark'] .profile-area){fill:rgba(123,199,154,.16)}
-.profile-axis{font-size:11px;fill:var(--muted,#84938a)}
-.profile-empty{color:var(--muted,#84938a);font-size:14px}
+.profile-wrap{display:flex;align-items:flex-start}
+.profile-wrap>:deep(.overview-chart){flex:1;width:100%}
+.profile-empty{flex:1;display:flex;align-items:center;justify-content:center;border:1px solid var(--border,#eef1ee);border-radius:10px;color:var(--muted,#84938a);font-size:14px;min-height:240px}
 .splits-note{margin:10px 0 0;color:var(--muted,#84938a);font-size:12px;line-height:1.5}
 .ann-group{display:flex;gap:12px;align-items:baseline;padding:9px 0;border-top:1px solid var(--border,#eef1ee);flex-wrap:wrap}
 .ann-group strong{min-width:76px}
