@@ -16,7 +16,7 @@ const routeCategories = ref<RaceRouteCategory[]>([]);
 const activeCategory = ref('');
 const routeMode = ref<'measured' | 'official'>('measured');
 const shareOpen = ref(false);
-const shareActivityId = ref<number | null>(null);
+const shareActivityId = ref<string | null>(null);
 const sharing = ref(false);
 const announcementCategories = ['定档公告', '报名开启', '竞赛规程', '领物须知', '交通管制', '路线图', '赛事报道'];
 const grouped = computed(() => announcementCategories.map(c => ({
@@ -64,7 +64,7 @@ const archiveItems = computed(() => {
     { icon: 'clock', label: '起跑时间', value: r.startTime ?? '待官方确认' },
     { icon: 'route', label: '项目', value: r.events ?? '待官方确认' },
     { icon: 'users', label: '规模', value: r.scale ? r.scale + ' 人' : '待官方确认' },
-    { icon: 'calendar', label: '报名时间', value: `${r.registrationStart ?? '待官方确认'}\n至 ${r.registrationEnd ?? '待官方确认'}` },
+    { icon: 'calendar', label: '报名时间', center: true, value: `${r.registrationStart ?? '待官方确认'}\n至\n${r.registrationEnd ?? '待官方确认'}` },
     { icon: 'ticket', label: '报名费', value: r.entryFee ?? '待官方确认' },
   ];
   if (r.lotteryDate) items.push({ icon: 'calendar', label: '抽签日期', value: r.lotteryDate });
@@ -95,7 +95,7 @@ async function toggleFavorite() {
   } catch (e) { message.error(errorMessage(e)); }
 }
 const shareCandidates = computed(() => {
-  const seen = new Set<number>();
+  const seen = new Set<string>();
   return routeCategories.value.flatMap(c => c.myCandidates).filter(c =>
     seen.has(c.activityId) ? false : (seen.add(c.activityId), true));
 });
@@ -224,7 +224,7 @@ onMounted(load);
         <p v-if="race.courseIntro" class="course-intro">{{ race.courseIntro }}</p>
         <p v-else class="course-intro muted">赛道介绍待官方确认</p>
         <div class="archive-list">
-          <div v-for="item in archiveItems" :key="item.label" class="kv-row">
+          <div v-for="item in archiveItems" :key="item.label" class="kv-row" :class="{ center: item.center }">
             <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons[item.icon]" /></svg></span>
             <span class="kv-label">{{ item.label }}</span>
             <strong class="kv-value">{{ item.value }}</strong>
@@ -234,7 +234,7 @@ onMounted(load);
           <span class="kv-label">组委会官网</span>
           <strong class="kv-value"><a :href="race.officialWebsite" target="_blank" rel="noopener">官方网站</a></strong>
         </div>
-          <div v-if="race.sourceUrl" class="kv-row">
+          <div v-if="race.sourceUrl" class="kv-row center">
           <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons.source" /></svg></span>
           <span class="kv-label">数据来源</span>
           <strong class="kv-value"><a :href="race.sourceUrl" target="_blank" rel="noopener">官方来源</a><span v-if="race.sourceVerifiedAt" class="verified">核实于 {{ race.sourceVerifiedAt.slice(0, 10) }}</span></strong>
@@ -302,6 +302,9 @@ h2{margin:0;font-size:18px}
 .kv-icon svg{width:16px!important;height:16px!important;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .kv-label{flex:0 0 68px;padding-top:1px;font-size:13.5px;color:var(--muted,#7d8f83);white-space:nowrap}
 .kv-value{flex:1;min-width:0;font-size:15px;font-weight:600;line-height:1.55;overflow-wrap:anywhere;white-space:pre-line}
+.kv-row.center{align-items:center}
+.kv-row.center .kv-label{padding-top:0}
+.kv-row.center .kv-value{text-align:center}
 .verified{display:block;font-weight:400;color:var(--muted,#84938a);font-size:12px;line-height:1.5}
 .course-intro{margin:12px 0 6px;font-size:14.5px;line-height:1.8;color:var(--text,#26352d)}
 .course-intro.muted{color:var(--muted,#84938a);font-size:13px}

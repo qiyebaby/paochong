@@ -23,8 +23,9 @@ public class RaceRouteService {
     private final ObjectMapper json;
     public RaceRouteService(JdbcTemplate jdbc, ObjectMapper json) { this.jdbc = jdbc; this.json = json; }
 
-    public record Candidate(long activityId, String startTime, Double distanceM, String category, boolean hasRoute) {}
-    public record MyShare(long id, long activityId, String status) {}
+    // activityId 用 String：活动 id 是雪花 ID（>2^53），JSON 数字到前端会丢精度导致提交归属校验找不到记录（与活动 DTO 一致）。
+    public record Candidate(String activityId, String startTime, Double distanceM, String category, boolean hasRoute) {}
+    public record MyShare(long id, String activityId, String status) {}
     public record CategoryRoute(String category, double distanceM, int sampleCount,
         List<List<Double>> points, String officialImageUrl,
         List<Candidate> myCandidates, MyShare myShare) {}
@@ -36,7 +37,7 @@ public class RaceRouteService {
     public record AdminSample(long id, String category, String source, String userNickname,
         long pointCount, Double distanceM, String status, String createdAt) {}
     public record AdminRouteView(List<String> categories, Map<String, String> officialImages,
-        List<AdminSample> samples, List<Candidate> myCandidates, Map<Long, String> candidateCategories) {}
+        List<AdminSample> samples, List<Candidate> myCandidates, Map<String, String> candidateCategories) {}
 
     private static final int MAX_POINTS = 2000;
 
@@ -134,12 +135,12 @@ public class RaceRouteService {
             "SELECT id,start_time,distance_m,race_category FROM running_activity WHERE user_id=? AND deleted=FALSE "
                 + "AND race_event_id=? ORDER BY start_time DESC", adminUserId, raceId);
         List<Candidate> candidates = new ArrayList<>();
-        Map<Long, String> candidateCategories = new LinkedHashMap<>();
+        Map<String, String> candidateCategories = new LinkedHashMap<>();
         for (var r : mine) {
             long id = num(r.get("id"));
             String cat = normalizeCategory(str(r.get("race_category")));
-            candidates.add(new Candidate(id, r.get("start_time").toString(), dbl(r.get("distance_m")), cat, true));
-            candidateCategories.put(id, cat);
+            candidates.add(new Candidate(String.valueOf(id), r.get("start_time").toString(), dbl(r.get("distance_m")), cat, true));
+            candidateCategories.put(String.valueOf(id), cat);
         }
         return new AdminRouteView(categories, officialImages(raceId), samples, candidates, candidateCategories);
     }
@@ -260,7 +261,7 @@ public class RaceRouteService {
             long pc = r.get("point_count") == null ? 0 : num(r.get("point_count"));
             boolean hasRoute = pc >= 10 || (r.get("payload_json") != null
                 && str(r.get("payload_json")).contains("latitude"));
-            return new Candidate(num(r.get("id")), r.get("start_time").toString(),
+            return new Candidate(String.valueOf(num(r.get("id"))), r.get("start_time").toString(),
                 dbl(r.get("distance_m")), cat, hasRoute);
         }).toList();
     }
@@ -331,7 +332,7 @@ public class RaceRouteService {
             userId, raceId, category);
         if (rows.isEmpty()) return null;
         var r = rows.get(0);
-        return new MyShare(num(r.get("id")), r.get("activity_id") == null ? 0 : num(r.get("activity_id")), str(r.get("status")));
+        return new MyShare(num(r.get("id")), r.get("activity_id") == null ? null : String.valueOf(num(r.get("activity_id"))), str(r.get("status")));
     }
 
     /** 从已保存轨迹快照取点（只取经纬度，心率等采样不进样本）。 */

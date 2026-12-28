@@ -53,3 +53,10 @@ main{max-width:none;margin:0;padding:14px 16px 12px}.topbar{padding:0 20px}foote
    有子内容时的嵌套遮罩（.ant-spin-nested-loading 内）不受影响。 */
 main .ant-spin.ant-spin-spinning:not(.ant-spin-nested-loading .ant-spin){display:flex;width:100%;min-height:calc(100dvh - 280px);align-items:center;justify-content:center}
 .ant-modal .ant-spin.ant-spin-spinning:not(.ant-spin-nested-loading .ant-spin){display:flex;width:100%;min-height:240px;align-items:center;justify-content:center}
+/* toast 图标：全局 svg{fill:none} 会吞掉 Ant message 的实心状态图标（成功/错误/警告/信息变白），全站恢复填充并按类型上色 */
+.ant-message .ant-message-notice-content .anticon svg{width:16px;height:16px;fill:currentColor;stroke:none}
+.ant-message .ant-message-success .anticon{color:#16a34a}
+.ant-message .ant-message-error .anticon{color:#dc2626}
+.ant-message .ant-message-warning .anticon{color:#d97706}
+.ant-message .ant-message-info .anticon{color:#2563eb}
+.ant-message .ant-message-loading .anticon{color:#2563eb}
