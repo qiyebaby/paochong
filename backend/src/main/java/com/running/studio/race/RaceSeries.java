@@ -71,20 +71,15 @@ final class RaceSeries {
         return List.copyOf(tokens);
     }
 
-    /** 核心名：简称优先；否则全称去年份/冠名后取城市（区县）起的子串。 */
-    static String coreName(Facts f) {
-        String base;
-        if (f.shortName() != null && !f.shortName().isBlank()) {
-            base = stripYearEdition(f.shortName());
-        } else {
-            base = stripYearEdition(f.name() == null ? "" : f.name());
-            int cut = -1;
-            for (String token : placeTokens(f)) {
-                int idx = base.lastIndexOf(token);
-                if (idx > cut) cut = idx;
-            }
-            if (cut > 0) base = base.substring(cut);
+    private static String coreOf(String raw, List<String> tokens) {
+        if (raw == null || raw.isBlank()) return "";
+        String base = stripYearEdition(raw);
+        int cut = -1;
+        for (String token : tokens) {
+            int idx = base.lastIndexOf(token);
+            if (idx > cut) cut = idx;
         }
+        if (cut > 0) base = base.substring(cut);
         int ji = base.indexOf('暨');
         if (ji > 0) base = base.substring(0, ji);
         base = base.replaceAll("[（(][^）)]*[）)]$", "").trim();
@@ -92,30 +87,50 @@ final class RaceSeries {
         return normalize(base);
     }
 
-    /** 可匹配键集合：手填系列标识 + 自动核心名。 */
-    static Set<String> matchKeys(Facts f) {
+    /** 核心名：全称与简称都去年份/冠名（取城市或区县最后出现处起），简称带冠名也不影响。 */
+    static String coreName(Facts f) {
+        String core = coreOf(f.name(), placeTokens(f));
+        return core.isBlank() ? coreOf(f.shortName(), placeTokens(f)) : core;
+    }
+
+    /** 可匹配键集合：手填系列标识 + 全称/简称核心名（用双方地名作冠名截断词）。 */
+    static Set<String> matchKeys(Facts f) { return matchKeys(f, placeTokens(f)); }
+    private static Set<String> matchKeys(Facts f, List<String> tokens) {
         Set<String> keys = new HashSet<>();
         if (f.seriesKey() != null && !f.seriesKey().isBlank())
             keys.add(normalize(stripYearEdition(f.seriesKey())));
-        String core = coreName(f);
-        if (!core.isBlank()) keys.add(core);
+        keys.add(coreOf(f.name(), tokens));
+        keys.add(coreOf(f.shortName(), tokens));
         keys.remove("");
         return keys;
     }
 
+    private static String districtBase(String d) {
+        if (d == null) return "";
+        return normalize(d.replaceAll("[（(].*?[）)]", "").replaceAll("(市|区|县|新区)$", "").trim());
+    }
+
     static boolean sameSeries(Facts a, Facts b) {
         if (a.id() == b.id()) return true;
-        Set<String> ka = matchKeys(a), kb = matchKeys(b);
+        List<String> tokens = new ArrayList<>(placeTokens(a));
+        placeTokens(b).forEach(t -> { if (!tokens.contains(t)) tokens.add(t); });
+        Set<String> ka = matchKeys(a, tokens), kb = matchKeys(b, tokens);
         ka.retainAll(kb);
         if (ka.isEmpty()) return false;
-        // 手填标识命中（任一方手填且键相同）直接算同系列，管理员意图优先
         boolean manualHit = (a.seriesKey() != null && !a.seriesKey().isBlank()
                 && ka.contains(normalize(stripYearEdition(a.seriesKey()))))
             || (b.seriesKey() != null && !b.seriesKey().isBlank()
                 && ka.contains(normalize(stripYearEdition(b.seriesKey()))));
         if (manualHit) return true;
+        // 城市口径：同城，或一方城市=另一方区县（如横琴填城市 vs 珠海/横琴区），
+        // 或区县相同，或核心名本身含对方城市/区县名。核心名已区分南山/宝安等同城不同赛事。
         String ca = cityBase(a.city()), cb = cityBase(b.city());
-        return ca.isBlank() || cb.isBlank() || ca.equals(cb);
+        String da = districtBase(a.district()), db = districtBase(b.district());
+        if (ca.isBlank() || cb.isBlank() || ca.equals(cb)) return true;
+        if (!da.isBlank() && (da.equals(db) || da.equals(cb))) return true;
+        if (!db.isBlank() && db.equals(ca)) return true;
+        return ka.stream().anyMatch(k -> (!ca.isBlank() && k.contains(ca)) || (!cb.isBlank() && k.contains(cb))
+            || (!da.isBlank() && k.contains(da)) || (!db.isBlank() && k.contains(db)));
     }
 
     /** 届次年份：比赛日期优先，其次名称中的年份。 */

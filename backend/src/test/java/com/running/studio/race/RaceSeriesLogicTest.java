@@ -36,6 +36,18 @@ class RaceSeriesLogicTest {
             f(2, "2025环湖马拉松", "苏州", null)));
     }
 
+    @Test void hengqinCityDistrictVariants() {
+        // 先加 2026（城市珠海/区横琴、简称横琴马拉松）后加 2025（城市填横琴、简称带冠名）应关联
+        var a = new RaceSeries.Facts(1, "2026横琴人寿横琴马拉松", "横琴马拉松", null, "珠海", "横琴", LocalDate.of(2026,12,27));
+        var b = new RaceSeries.Facts(2, "2025横琴人寿横琴马拉松", "横琴人寿横琴马拉松", null, "横琴", null, LocalDate.of(2025,12,28));
+        assertTrue(RaceSeries.sameSeries(a, b));
+        // 同城不同赛事不误并
+        assertFalse(RaceSeries.sameSeries(
+            f(3, "2026深圳马拉松", "深圳", null), f(4, "2026深圳宝安马拉松", "深圳", "宝安")));
+        assertFalse(RaceSeries.sameSeries(
+            f(5, "2026深圳南山半程马拉松", "深圳", "南山"), f(6, "2026深圳宝安半程马拉松", "深圳", "宝安")));
+    }
+
     @Test void manualSeriesKeyOverrides() {
         var a = new RaceSeries.Facts(1, "2026某冠名横琴马拉松", null, "横琴马拉松", "珠海", null, null);
         var b = new RaceSeries.Facts(2, "2025横琴马拉松", null, null, "珠海", "横琴", null);
