@@ -8,6 +8,7 @@ export interface Race {
   registrationStart?: string; registrationEnd?: string; lotteryDate?: string; paymentDeadline?: string;
   entryFee?: string; officialWebsite?: string; registrationUrl?: string; routeMapUrl?: string;
   statusNote?: string; sourceUrl?: string; imageUrl?: string; landmark?: string; sourceVerifiedAt?: string; favorite: boolean;
+  courseIntro?: string; elevationGain?: string; cutoffTime?: string;
 }
 export interface RaceAnnouncement {
   id: number; raceId: number; category: string; title: string; url?: string;

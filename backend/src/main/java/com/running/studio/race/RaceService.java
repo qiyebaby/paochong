@@ -22,7 +22,7 @@ public class RaceService {
         LocalDate registrationEnd, LocalDate lotteryDate, LocalDate paymentDeadline,
         String entryFee, String officialWebsite, String registrationUrl, String routeMapUrl,
         String statusNote, String sourceUrl, String imageUrl, String landmark, String sourceVerifiedAt, boolean favorite,
-        Double cityLat, Double cityLng) {}
+        Double cityLat, Double cityLng, String courseIntro, String elevationGain, String cutoffTime) {}
     public record Announcement(long id, long raceId, String category, String title, String url,
         String sourceName, LocalDate publishedAt, boolean official) {}
     public record Board(List<Race> races, List<String> provinces, long monthCount, long upcomingCount,
@@ -35,7 +35,7 @@ public class RaceService {
         String events, Integer scale, String levelWa, String levelCaa, String statusOverride,
         LocalDate registrationStart, LocalDate registrationEnd, LocalDate lotteryDate, LocalDate paymentDeadline,
         String entryFee, String officialWebsite, String registrationUrl, String routeMapUrl, String statusNote,
-        String sourceUrl, String imageUrl, String landmark) {}
+        String sourceUrl, String imageUrl, String landmark, String courseIntro, String elevationGain, String cutoffTime) {}
     public record AnnouncementInput(String category, String title, String url, String sourceName,
         LocalDate publishedAt, Boolean official) {}
 
@@ -64,7 +64,8 @@ public class RaceService {
             r.get("source_verified_at") == null ? null : r.get("source_verified_at").toString(),
             com.running.studio.common.DbValues.bool(r.get("favorite")),
             r.get("city_lat") == null ? null : ((Number) r.get("city_lat")).doubleValue(),
-            r.get("city_lng") == null ? null : ((Number) r.get("city_lng")).doubleValue());
+            r.get("city_lng") == null ? null : ((Number) r.get("city_lng")).doubleValue(),
+            str(r.get("course_intro")), str(r.get("elevation_gain")), str(r.get("cutoff_time")));
     }
     private static LocalDate date(Object v) { return v == null ? null : ((Date) v).toLocalDate(); }
     private static String str(Object v) {
@@ -159,12 +160,12 @@ public class RaceService {
         jdbc.update("INSERT INTO race_event(name,short_name,edition,race_date,start_time,province,city,district,country_region,"
             + "start_point,finish_point,events,scale,level_wa,level_caa,status_override,registration_start,registration_end,"
             + "lottery_date,payment_deadline,entry_fee,official_website,registration_url,route_map_url,status_note,source_url,"
-            + "image_url,landmark,city_lat,city_lng,source_verified_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)",
+            + "image_url,landmark,city_lat,city_lng,course_intro,elevation_gain,cutoff_time,source_verified_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)",
             in.name(), in.shortName(), in.edition(), sqlDate(in.raceDate()), in.startTime(), in.province(), in.city(),
             in.district(), in.countryRegion() == null ? "中国大陆" : in.countryRegion(), in.startPoint(), in.finishPoint(),
             in.events(), in.scale(), in.levelWa(), in.levelCaa(), in.statusOverride(), sqlDate(in.registrationStart()),
             sqlDate(in.registrationEnd()), sqlDate(in.lotteryDate()), sqlDate(in.paymentDeadline()), in.entryFee(),
-            in.officialWebsite(), in.registrationUrl(), in.routeMapUrl(), in.statusNote(), in.sourceUrl(), cleanImage(in.imageUrl()), cleanLandmark(in.landmark()), latOf(in.city()), lngOf(in.city()));
+            in.officialWebsite(), in.registrationUrl(), in.routeMapUrl(), in.statusNote(), in.sourceUrl(), cleanImage(in.imageUrl()), cleanLandmark(in.landmark()), latOf(in.city()), lngOf(in.city()), cleanText(in.courseIntro(), 1000, "赛道介绍"), cleanText(in.elevationGain(), 50, "累计爬升"), cleanText(in.cutoffTime(), 50, "关门时间"));
         return jdbc.queryForObject("SELECT MAX(id) FROM race_event", Long.class);
     }
 
@@ -174,12 +175,12 @@ public class RaceService {
         int n = jdbc.update("UPDATE race_event SET name=?,short_name=?,edition=?,race_date=?,start_time=?,province=?,city=?,"
             + "district=?,country_region=?,start_point=?,finish_point=?,events=?,scale=?,level_wa=?,level_caa=?,status_override=?,"
             + "registration_start=?,registration_end=?,lottery_date=?,payment_deadline=?,entry_fee=?,official_website=?,"
-            + "registration_url=?,route_map_url=?,status_note=?,source_url=?,image_url=?,landmark=?,city_lat=COALESCE(?,city_lat),city_lng=COALESCE(?,city_lng),source_verified_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+            + "registration_url=?,route_map_url=?,status_note=?,source_url=?,image_url=?,landmark=?,city_lat=COALESCE(?,city_lat),city_lng=COALESCE(?,city_lng),course_intro=?,elevation_gain=?,cutoff_time=?,source_verified_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?",
             in.name(), in.shortName(), in.edition(), sqlDate(in.raceDate()), in.startTime(), in.province(), in.city(),
             in.district(), in.countryRegion() == null ? "中国大陆" : in.countryRegion(), in.startPoint(), in.finishPoint(),
             in.events(), in.scale(), in.levelWa(), in.levelCaa(), in.statusOverride(), sqlDate(in.registrationStart()),
             sqlDate(in.registrationEnd()), sqlDate(in.lotteryDate()), sqlDate(in.paymentDeadline()), in.entryFee(),
-            in.officialWebsite(), in.registrationUrl(), in.routeMapUrl(), in.statusNote(), in.sourceUrl(), cleanImage(in.imageUrl()), cleanLandmark(in.landmark()), latOf(in.city()), lngOf(in.city()), id);
+            in.officialWebsite(), in.registrationUrl(), in.routeMapUrl(), in.statusNote(), in.sourceUrl(), cleanImage(in.imageUrl()), cleanLandmark(in.landmark()), latOf(in.city()), lngOf(in.city()), cleanText(in.courseIntro(), 1000, "赛道介绍"), cleanText(in.elevationGain(), 50, "累计爬升"), cleanText(in.cutoffTime(), 50, "关门时间"), id);
         if (n == 0) throw new ApiException(404, "赛事不存在");
     }
 
@@ -227,6 +228,12 @@ public class RaceService {
         return new AssignResult(assigned, skipped);
     }
 
+    private String cleanText(String v, int max, String label) {
+        if (v == null || v.isBlank()) return null;
+        String t = v.trim();
+        if (t.length() > max) throw new ApiException(400, label + "过长（最多" + max + "字）");
+        return t;
+    }
     private String cleanLandmark(String landmark) {
         if (landmark == null || landmark.isBlank()) return null;
         String v = landmark.trim();

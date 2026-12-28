@@ -27,23 +27,59 @@ const currentRoute = computed(() =>
   routeCategories.value.find(c => c.category === activeCategory.value) ?? routeCategories.value[0]);
 const categoryLabel = (c: string) => c === '全程' ? '全程马拉松' : c === '半程' ? '半程马拉松' : c;
 
+// 统一 16px 线性图标（viewBox 24），档案与基本信息共用，保证图标同尺寸、标签同宽对齐
+const icons: Record<string, string> = {
+  distance: 'M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5v13zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5',
+  route: 'M9 20l-5.5-2.5v-13L9 7l6-2.5L20.5 7v13L15 17.5 9 20zM9 7v13M15 4.5v13',
+  elevation: 'M3 20l6-11 4 6 3-4 5 9H3z',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
+  level: 'M12 3l2.5 5.3 5.8.8-4.2 4 1 5.8L12 16.2 6.9 18.9l1-5.8-4.2-4 5.8-.8L12 3z',
+  start: 'M5 21V4m0 1h11l-2.5 3.5L16 12H5',
+  finish: 'M5 21V4m0 1h12v7H5m7-7v7m-7-3.5h12',
+  calendar: 'M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM4 10h16M8 3v4M16 3v4',
+  users: 'M16 20v-1.5A3.5 3.5 0 0 0 12.5 15h-5A3.5 3.5 0 0 0 4 18.5V20M10 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM20 20v-1.5a3.5 3.5 0 0 0-2.5-3.4M15.5 4.2a3.5 3.5 0 0 1 0 6.6',
+  ticket: 'M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2.5 2.5 0 0 0 0 5v1a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-1a2.5 2.5 0 0 0 0-5V8zM13 6v2m0 3v2m0 3v2',
+  globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3.5 9h17M3.5 15h17M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z',
+  source: 'M6 3h9l4 4v14H6zM14 3v5h5M9 13h6M9 17h6',
+  upload: 'M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3',
+};
+const officialDistance = computed(() => {
+  const m = currentRoute.value?.distanceM;
+  if (!m) return '待官方确认';
+  const km = m / 1000;
+  return (Number.isInteger(km) ? String(km) : km.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')) + ' km';
+});
+const archiveItems = computed(() => {
+  const r = race.value;
+  if (!r) return [];
+  const level = [r.levelCaa ? r.levelCaa + '类' : '', r.levelWa ?? ''].filter(Boolean).join(' · ');
+  return [
+    { icon: 'route', label: '官方距离', value: officialDistance.value },
+    { icon: 'elevation', label: '累计爬升', value: r.elevationGain ?? '待官方确认' },
+    { icon: 'clock', label: '关门时间', value: r.cutoffTime ?? '待官方确认' },
+    { icon: 'level', label: '赛事级别', value: level || '待官方确认' },
+    { icon: 'start', label: '起点', value: r.startPoint ?? '待官方确认' },
+    { icon: 'finish', label: '终点', value: r.finishPoint ?? '待官方确认' },
+  ];
+});
 const infoItems = computed(() => {
   const r = race.value;
   if (!r) return [];
-  const items: { label: string; value: string }[] = [
-    { label: '比赛日期', value: r.raceDate ? `${r.raceDate} ${weekday(r.raceDate)}` : '待官方确认' },
-    { label: '起跑时间', value: r.startTime ?? '待官方确认' },
-    { label: '项目', value: r.events ?? '待官方确认' },
-    { label: '规模', value: r.scale ? r.scale + ' 人' : '待官方确认' },
-    { label: '起点', value: r.startPoint ?? '待官方确认' },
-    { label: '终点', value: r.finishPoint ?? '待官方确认' },
-    { label: '报名时间', value: `${r.registrationStart ?? '待官方确认'} 至 ${r.registrationEnd ?? '待官方确认'}` },
-    { label: '报名费', value: r.entryFee ?? '待官方确认' },
+  const items: { icon: string; label: string; value: string }[] = [
+    { icon: 'calendar', label: '比赛日期', value: r.raceDate ? `${r.raceDate} ${weekday(r.raceDate)}` : '待官方确认' },
+    { icon: 'clock', label: '起跑时间', value: r.startTime ?? '待官方确认' },
+    { icon: 'route', label: '项目', value: r.events ?? '待官方确认' },
+    { icon: 'users', label: '规模', value: r.scale ? r.scale + ' 人' : '待官方确认' },
+    { icon: 'start', label: '起点', value: r.startPoint ?? '待官方确认' },
+    { icon: 'finish', label: '终点', value: r.finishPoint ?? '待官方确认' },
+    { icon: 'calendar', label: '报名时间', value: `${r.registrationStart ?? '待官方确认'} 至 ${r.registrationEnd ?? '待官方确认'}` },
+    { icon: 'ticket', label: '报名费', value: r.entryFee ?? '待官方确认' },
   ];
-  if (r.lotteryDate) items.push({ label: '抽签日期', value: r.lotteryDate });
-  if (r.paymentDeadline) items.push({ label: '缴费截止', value: r.paymentDeadline });
+  if (r.lotteryDate) items.push({ icon: 'calendar', label: '抽签日期', value: r.lotteryDate });
+  if (r.paymentDeadline) items.push({ icon: 'clock', label: '缴费截止', value: r.paymentDeadline });
   return items;
 });
+const hasAnnouncements = computed(() => announcements.value.length > 0);
 
 async function load() {
   try {
@@ -67,7 +103,13 @@ async function toggleFavorite() {
   } catch (e) { message.error(errorMessage(e)); }
 }
 function openShare() {
-  shareActivityId.value = currentRoute.value?.myCandidates[0]?.activityId ?? null;
+  if (!currentRoute.value?.myCandidates.length) {
+    message.info('暂无可分享的记录：先把你的参赛记录标注到本赛事' +
+      (currentRoute.value ? '「' + categoryLabel(currentRoute.value.category) + '」组别' : '') +
+      '（运动记录详情里可标注），且记录需带 GPS 轨迹，再回来上传。');
+    return;
+  }
+  shareActivityId.value = currentRoute.value.myCandidates[0].activityId;
   shareOpen.value = true;
 }
 async function confirmShare() {
@@ -113,17 +155,6 @@ onMounted(load);
           <span v-if="race.startTime"> · {{ race.startTime }} 起跑</span>
           · {{ [race.province, race.city, race.district].filter(Boolean).join('·') || '地点待官方确认' }}</p>
         <p v-if="race.statusNote" class="warn">{{ race.statusNote }}</p>
-        <div class="info-grid">
-          <div v-for="item in infoItems" :key="item.label" class="info-item">
-            <span>{{ item.label }}</span><strong>{{ item.value }}</strong>
-          </div>
-          <div v-if="race.officialWebsite" class="info-item">
-            <span>组委会官网</span>
-            <strong><a :href="race.officialWebsite" target="_blank" rel="noopener">官方网站</a></strong>
-          </div>
-        </div>
-        <p class="source" v-if="race.sourceUrl">数据来源：<a :href="race.sourceUrl" target="_blank" rel="noopener">官方来源</a>
-          <span v-if="race.sourceVerifiedAt"> · 核实于 {{ race.sourceVerifiedAt.slice(0, 10) }}</span></p>
       </div>
       <div class="actions">
         <button type="button" class="fav-btn" :class="{ active: race.favorite }" :title="race.favorite ? '取消收藏' : '收藏'" :aria-label="race.favorite ? '取消收藏' : '收藏'" @click="toggleFavorite"><svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5L2.6 9.4l6.5-.9z" :fill="race.favorite ? '#f5a623' : 'none'" stroke="#f5a623" stroke-width="1.6" stroke-linejoin="round"/></svg></button>
@@ -159,31 +190,65 @@ onMounted(load);
             :src="currentRoute.officialImageUrl" alt="官方路线图" />
           <div v-else class="route-empty">官方路线图暂未公布</div>
 
-          <div class="share-row">
-            <template v-if="currentRoute.myShare">
-              <span class="share-state">{{ currentRoute.myShare.status === 'PENDING' ? '你的轨迹已提交，待审核' : '你的轨迹已公开在本页' }}</span>
-              <a-button size="small" @click="withdrawShare">撤回分享</a-button>
-            </template>
-            <a-button v-else-if="currentRoute.myCandidates.length" size="small" type="primary" @click="openShare">
-              上传我的轨迹
-            </a-button>
-            <span v-else class="share-hint">参赛记录标注到本赛事后，可在此分享轨迹</span>
-          </div>
         </template>
         <div v-else class="route-empty">本赛事组别待官方确认，暂无轨迹</div>
       </section>
 
-      <section class="panel">
-        <h2>官方公告</h2>
-        <div v-for="g in grouped" :key="g.category" class="ann-group">
-          <strong>{{ g.category }}</strong>
-          <span v-if="!g.items.length" class="none">暂未公布</span>
-          <a v-for="a in g.items" :key="a.id" :href="a.url" target="_blank" rel="noopener" class="ann-link">
-            {{ a.title }}<small v-if="a.sourceName">（{{ a.sourceName }}）</small>
-          </a>
+      <section class="panel profile-panel">
+        <h2>赛道档案</h2>
+        <p v-if="race.courseIntro" class="course-intro">{{ race.courseIntro }}</p>
+        <p v-else class="course-intro muted">赛道介绍待官方确认</p>
+        <div class="archive-list">
+          <div v-for="item in archiveItems" :key="item.label" class="kv-row">
+            <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons[item.icon]" /></svg></span>
+            <span class="kv-label">{{ item.label }}</span>
+            <strong class="kv-value">{{ item.value }}</strong>
+          </div>
+        </div>
+        <div class="profile-upload">
+          <template v-if="currentRoute?.myShare">
+            <span class="share-state">{{ currentRoute.myShare.status === 'PENDING' ? '你的轨迹已提交，待审核' : '你的轨迹已公开在本页' }}</span>
+            <button type="button" class="upload-btn ghost" @click="withdrawShare">撤回分享</button>
+          </template>
+          <button v-else type="button" class="upload-btn" @click="openShare">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons.upload" /></svg>
+            上传我的轨迹
+          </button>
         </div>
       </section>
     </div>
+
+    <section class="panel">
+      <h2>基本信息</h2>
+      <div class="info-grid">
+        <div v-for="item in infoItems" :key="item.label" class="kv-row">
+          <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons[item.icon]" /></svg></span>
+          <span class="kv-label">{{ item.label }}</span>
+          <strong class="kv-value">{{ item.value }}</strong>
+        </div>
+        <div v-if="race.officialWebsite" class="kv-row">
+          <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons.globe" /></svg></span>
+          <span class="kv-label">组委会官网</span>
+          <strong class="kv-value"><a :href="race.officialWebsite" target="_blank" rel="noopener">官方网站</a></strong>
+        </div>
+        <div v-if="race.sourceUrl" class="kv-row">
+          <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons.source" /></svg></span>
+          <span class="kv-label">数据来源</span>
+          <strong class="kv-value"><a :href="race.sourceUrl" target="_blank" rel="noopener">官方来源</a><span v-if="race.sourceVerifiedAt" class="verified"> · 核实于 {{ race.sourceVerifiedAt.slice(0, 10) }}</span></strong>
+        </div>
+      </div>
+    </section>
+
+    <section v-if="hasAnnouncements" class="panel">
+      <h2>官方公告</h2>
+      <div v-for="g in grouped" :key="g.category" class="ann-group">
+        <strong>{{ g.category }}</strong>
+        <span v-if="!g.items.length" class="none">暂未公布</span>
+        <a v-for="a in g.items" :key="a.id" :href="a.url" target="_blank" rel="noopener" class="ann-link">
+          {{ a.title }}<small v-if="a.sourceName">（{{ a.sourceName }}）</small>
+        </a>
+      </div>
+    </section>
 
     <a-modal v-model:open="shareOpen" title="分享我的参赛轨迹" :width="520" :footer="null">
       <p class="share-tip">
@@ -208,25 +273,31 @@ onMounted(load);
 
 <style scoped>
 .race-detail{display:flex;flex-direction:column;gap:14px}
-.panel{width:100%;background:var(--surface,#fff);border:1px solid var(--border,#e5e7eb);border-radius:14px;padding:16px 20px}
-.hero{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;background:linear-gradient(120deg,#e9f5ed,#f6f9f7);color:#26352d}
+.panel{width:100%;background:var(--surface,#fff);border:1px solid var(--border,#e5e7eb);border-radius:14px;padding:14px 18px}
+.hero{display:flex;justify-content:space-between;gap:14px;align-items:center;padding:10px 18px;background:linear-gradient(120deg,#e9f5ed,#f6f9f7);color:#26352d}
 :global([data-theme='dark'] .hero){background:linear-gradient(120deg,#123324,#0f1f17);color:#e6f2ea}
-.hero h1{margin:0 0 6px;font-size:22px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.hero h1{margin:0 0 3px;font-size:20px;line-height:1.3;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .hero p{margin:0;color:#5b6f62}
 :global([data-theme='dark'] .hero p){color:#a9c4b2}
 .warn{color:#d97706!important;margin-top:6px!important}
 .actions{display:flex;gap:8px;flex-shrink:0;flex-wrap:wrap;align-items:center}
 h2{margin:0;font-size:17px}
-.source{color:var(--muted,#84938a);font-size:12px;margin:10px 0 0}
-.hero-thumb{width:200px;aspect-ratio:16/9;object-fit:cover;border-radius:12px;flex-shrink:0}
+.hero-thumb{width:144px;aspect-ratio:16/9;object-fit:cover;border-radius:12px;flex-shrink:0}
 .hero-main{flex:1;min-width:0}
-.fav-btn{display:inline-flex;align-items:center;justify-content:center;width:46px;height:46px;border:0;border-radius:50%;background:transparent;cursor:pointer;padding:0}
+.fav-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border:0;border-radius:50%;background:transparent;cursor:pointer;padding:0}
 .fav-btn:hover{background:rgba(245,166,35,.14)}
-.info-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 18px;margin-top:12px}
-.info-item{display:flex;flex-direction:column;gap:1px;min-width:0}
-.info-item span{font-size:12px;color:#7d8f83}
-:global([data-theme='dark'] .info-item span){color:#8fae9a}
-.info-item strong{font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.info-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:2px 28px;margin-top:8px}
+.archive-list{margin-top:6px}
+.kv-row{display:flex;align-items:center;gap:8px;min-height:36px;padding:5px 0;border-bottom:1px solid var(--border,#eef1ee);min-width:0}
+.archive-list .kv-row:last-child{border-bottom:0}
+.kv-icon{flex:0 0 20px;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;color:#2e7d4f}
+:global([data-theme='dark'] .kv-icon){color:#7bc79a}
+.kv-icon svg{width:16px!important;height:16px!important;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.kv-label{flex:0 0 68px;font-size:13px;color:var(--muted,#7d8f83);white-space:nowrap}
+.kv-value{flex:1;min-width:0;font-size:14px;font-weight:600;line-height:1.45;overflow-wrap:anywhere}
+.verified{font-weight:400;color:var(--muted,#84938a);font-size:12px}
+.course-intro{margin:8px 0 4px;font-size:14px;line-height:1.7;color:var(--text,#26352d)}
+.course-intro.muted{color:var(--muted,#84938a);font-size:13px}
 .detail-columns{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
 @media(max-width:1100px){.detail-columns{grid-template-columns:1fr}}
 .route-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
@@ -236,12 +307,16 @@ h2{margin:0;font-size:17px}
 .category-tabs{display:flex;gap:22px;margin-top:12px;border-bottom:1px solid var(--border,#e5e7eb)}
 .category-tabs button{border:0;background:none;cursor:pointer;padding:8px 2px;font-size:15px;color:var(--muted,#5b6f62);border-bottom:2px solid transparent;margin-bottom:-1px}
 .category-tabs button.on{color:var(--text,#26352d);font-weight:700;border-bottom-color:#6d4fc2}
-.route-note{margin:12px 0;padding:9px 12px;border-left:3px solid #6d4fc2;background:rgba(109,79,194,.07);border-radius:0 8px 8px 0;color:var(--muted,#5b6f62);font-size:13px;line-height:1.6}
+.route-note{margin:10px 0;padding:6px 10px;border-left:3px solid #6d4fc2;background:rgba(109,79,194,.07);border-radius:0 8px 8px 0;color:var(--muted,#5b6f62);font-size:12px;line-height:1.5}
 .route-empty{height:420px;display:flex;align-items:center;justify-content:center;color:var(--muted,#84938a);background:var(--soft,#f3f6f4);border-radius:10px;font-size:14px;padding:20px;text-align:center}
 .official-img{width:100%;max-height:560px;object-fit:contain;background:var(--soft,#f3f6f4);border-radius:10px}
-.share-row{display:flex;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap}
+.profile-upload{display:flex;align-items:center;gap:10px;margin-top:14px;padding-top:14px;border-top:1px solid var(--border,#eef1ee)}
+.upload-btn{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 16px;border:1px solid #2e7d4f;border-radius:8px;background:#2e7d4f;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+.upload-btn:hover{background:#276b43}
+.upload-btn svg{width:16px!important;height:16px!important;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.upload-btn.ghost{background:transparent;color:var(--muted,#5b6f62);border-color:var(--border,#d8ded9);font-weight:500}
+.upload-btn.ghost:hover{color:#c0392b;border-color:#c0392b;background:transparent}
 .share-state{color:#16a34a;font-size:13px}
-.share-hint{color:var(--muted,#84938a);font-size:12px}
 .share-tip{color:var(--muted,#5b6f62);font-size:13px;line-height:1.7;margin:0 0 12px}
 .candidate{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--border,#e5e7eb);border-radius:10px;margin-bottom:8px;cursor:pointer}
 .candidate-dist{margin-left:auto;color:var(--muted,#84938a)}
