@@ -54,11 +54,17 @@ export function weekday(date?: string): string {
 }
 
 export interface RaceRouteCandidate { activityId: string; startTime: string; distanceM?: number; category?: string; hasRoute?: boolean }
+export interface RaceRouteSplit {
+  km: number; cumulativeKm: number;
+  altitudeM?: number | null; ascentM?: number | null; descentM?: number | null;
+  gradePercent?: number | null; paceAdviceSeconds?: number | null;
+}
 export interface RaceRouteCategory {
   category: string; distanceM: number; sampleCount: number;
   points: [number, number][]; officialImageUrl?: string;
   myCandidates: RaceRouteCandidate[];
   myShare?: { id: number; activityId: string; status: string } | null;
+  splits?: RaceRouteSplit[]; elevationProfile?: [number, number][]; hasElevation?: boolean;
 }
 export interface RaceRouteView { raceId: number; categories: RaceRouteCategory[] }
 export interface RaceRouteReview {

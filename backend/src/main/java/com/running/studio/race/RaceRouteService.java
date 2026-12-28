@@ -14,21 +14,30 @@ import org.springframework.transaction.annotation.Transactional;
  * 实测样本两来源：管理端上传 GPX/FIT/TCX 或选自己已标注记录（直接公开）；
  * 用户分享自己已标注该赛事+组别的记录（待审核，通过才公开，可撤回）。
  * 展示策略：每组别选一条主样本（管理端样本优先，其次最早通过的用户样本）+ 显示已公开样本数。
- * 隐私：points_json 只存 [lat,lng] 轨迹点快照，不含心率/时间/配速；
+ * 隐私：points_json 只存 [lat,lng] 或 [lat,lng,海拔m] 轨迹点快照，不含心率/时间/配速；
+ * 分圈详情只下发每公里聚合（距离/海拔/爬升/下降/坡度/配速建议），不含分享者任何个人数据；
  * 未审核/已拒绝/已撤回样本的轨迹点不下发普通用户端。
  */
 @Service
 public class RaceRouteService {
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
-    public RaceRouteService(JdbcTemplate jdbc, ObjectMapper json) { this.jdbc = jdbc; this.json = json; }
+    private final com.running.studio.config.StudioProperties properties;
+    public RaceRouteService(JdbcTemplate jdbc, ObjectMapper json,
+            com.running.studio.config.StudioProperties properties) {
+        this.jdbc = jdbc; this.json = json; this.properties = properties;
+    }
 
     // activityId 用 String：活动 id 是雪花 ID（>2^53），JSON 数字到前端会丢精度导致提交归属校验找不到记录（与活动 DTO 一致）。
     public record Candidate(String activityId, String startTime, Double distanceM, String category, boolean hasRoute) {}
     public record MyShare(long id, String activityId, String status) {}
+    /** 分圈一行：只含赛道聚合数据（公里/累计距离/海拔/爬升/下降/坡度/配速建议秒），无分享者个人数据。 */
+    public record Split(int km, double cumulativeKm, Double altitudeM, Double ascentM,
+        Double descentM, Double gradePercent, Integer paceAdviceSeconds) {}
     public record CategoryRoute(String category, double distanceM, int sampleCount,
         List<List<Double>> points, String officialImageUrl,
-        List<Candidate> myCandidates, MyShare myShare) {}
+        List<Candidate> myCandidates, MyShare myShare,
+        List<Split> splits, List<List<Double>> elevationProfile, boolean hasElevation) {}
     public record RouteView(long raceId, List<CategoryRoute> categories) {}
     public record ReviewItem(long id, long raceId, String raceName, String category, String source,
         String userNickname, long pointCount, Double distanceM, String status, String createdAt,
@@ -51,13 +60,18 @@ public class RaceRouteService {
         List<CategoryRoute> result = new ArrayList<>();
         for (RaceMatchService.Category category : categories) {
             var approved = jdbc.queryForList(
-                "SELECT points_json FROM race_route_sample WHERE race_id=? AND category=? AND status='APPROVED' "
+                "SELECT id,user_id,activity_id,points_json FROM race_route_sample WHERE race_id=? AND category=? AND status='APPROVED' "
                     + "ORDER BY (source='ADMIN') DESC, created_at ASC, id ASC", raceId, category.label());
-            List<List<Double>> points = approved.isEmpty() ? List.of()
-                : parsePoints(str(approved.get(0).get("points_json")));
+            List<List<Double>> raw = approved.isEmpty() ? List.of()
+                : withElevationBackfill(approved.get(0));
+            // 地图只下发 [lat,lng]；海拔只进分圈聚合与剖面，不随轨迹点下发
+            List<List<Double>> points = raw.stream().map(pt -> List.of(pt.get(0), pt.get(1))).toList();
+            List<Split> splits = raw.isEmpty() ? List.of() : computeSplits(raw);
+            List<List<Double>> profile = raw.isEmpty() ? List.of() : elevationProfile(raw);
             result.add(new CategoryRoute(category.label(), category.distanceM(), approved.size(), points,
                 official.getOrDefault(category.label(), fallbackOfficial),
-                mine.stream().filter(c -> category.label().equals(c.category())).toList(), myShare(userId, raceId, category.label())));
+                mine.stream().filter(c -> category.label().equals(c.category())).toList(), myShare(userId, raceId, category.label()),
+                splits, profile, !profile.isEmpty()));
         }
         return new RouteView(raceId, result);
     }
@@ -174,8 +188,17 @@ public class RaceRouteService {
         } catch (ApiException e) { throw e; }
         catch (Exception e) { throw new ApiException(400, "轨迹文件解析失败，请确认是有效的 GPX/FIT/TCX 文件"); }
         List<List<Double>> points = new ArrayList<>();
-        for (var segment : route.segments())
-            for (var p : segment) points.add(List.of(p.latitude(), p.longitude()));
+        // 采样带海拔（GPX ele / TCX AltitudeMeters / FIT altitude），优先用采样组点存入海拔；
+        // 无采样或采样无经纬度时回退轨迹段（只有经纬度，分圈海拔列显「-」不编造）。
+        for (var smp : route.samples())
+            if (smp.latitude() != null && smp.longitude() != null)
+                points.add(smp.altitudeM() == null ? List.of(smp.latitude(), smp.longitude())
+                    : List.of(smp.latitude(), smp.longitude(), smp.altitudeM()));
+        if (points.size() < 10) {
+            points.clear();
+            for (var segment : route.segments())
+                for (var p : segment) points.add(List.of(p.latitude(), p.longitude()));
+        }
         return insertSample(raceId, category, "ADMIN", adminUserId, null, points, "APPROVED");
     }
 
@@ -335,8 +358,11 @@ public class RaceRouteService {
         return new MyShare(num(r.get("id")), r.get("activity_id") == null ? null : String.valueOf(num(r.get("activity_id"))), str(r.get("status")));
     }
 
-    /** 从已保存轨迹快照取点（只取经纬度，心率等采样不进样本）。 */
+    /** 从已保存轨迹快照取点（经纬度+海拔，心率/配速/时间等采样不进样本）。 */
     private List<List<Double>> activityPoints(long userId, long activityId) {
+        // 采样缓存（samples.json）带海拔，优先用它组点；无采样文件回退轨迹快照 segments（只有经纬度）。
+        List<List<Double>> fromSamples = samplePoints(userId, activityId);
+        if (fromSamples.size() >= 10) return fromSamples;
         var rows = jdbc.queryForList(
             "SELECT payload_json FROM running_activity_route WHERE user_id=? AND activity_id=?",
             userId, activityId);
@@ -346,17 +372,164 @@ public class RaceRouteService {
             var root = json.readTree(str(rows.get(0).get("payload_json")));
             List<List<Double>> points = new ArrayList<>();
             for (var segment : root.path("segments"))
-                for (var p : segment) {
-                    double lat = p.has("latitude") ? p.path("latitude").asDouble(Double.NaN)
-                        : p.path("lat").asDouble(Double.NaN);
-                    double lng = p.has("longitude") ? p.path("longitude").asDouble(Double.NaN)
-                        : p.path("lng").asDouble(Double.NaN);
-                    if (Double.isFinite(lat) && Double.isFinite(lng)) points.add(List.of(lat, lng));
+                for (var pt : segment) {
+                    double lat = pt.has("latitude") ? pt.path("latitude").asDouble(Double.NaN)
+                        : pt.path("lat").asDouble(Double.NaN);
+                    double lng = pt.has("longitude") ? pt.path("longitude").asDouble(Double.NaN)
+                        : pt.path("lng").asDouble(Double.NaN);
+                    if (!Double.isFinite(lat) || !Double.isFinite(lng)) continue;
+                    Double alt = pt.hasNonNull("altitudeM") ? pt.path("altitudeM").asDouble()
+                        : pt.hasNonNull("altitude") ? pt.path("altitude").asDouble() : null;
+                    points.add(alt == null ? List.of(lat, lng) : List.of(lat, lng, alt));
                 }
             return points;
         } catch (ApiException e) { throw e; }
         catch (Exception e) { throw new ApiException(500, "轨迹读取失败"); }
     }
+
+    /** 读活动采样缓存组 [lat,lng,海拔] 点（只取经纬度与海拔，其余采样字段不读不存）。 */
+    private List<List<Double>> samplePoints(long userId, long activityId) {
+        try {
+            java.nio.file.Path file = properties.dataDirectory().toAbsolutePath().normalize()
+                .resolve("activity-routes").resolve(String.valueOf(userId))
+                .resolve(activityId + ".samples.json");
+            if (!java.nio.file.Files.isRegularFile(file)
+                    || java.nio.file.Files.size(file) > 4 * 1024 * 1024) return List.of();
+            var root = json.readTree(java.nio.file.Files.readAllBytes(file));
+            List<List<Double>> points = new ArrayList<>();
+            for (var smp : root.path("samples")) {
+                if (!smp.hasNonNull("latitude") || !smp.hasNonNull("longitude")) continue;
+                double lat = smp.path("latitude").asDouble(), lng = smp.path("longitude").asDouble();
+                points.add(smp.hasNonNull("altitudeM")
+                    ? List.of(lat, lng, smp.path("altitudeM").asDouble())
+                    : List.of(lat, lng));
+            }
+            return points;
+        } catch (Exception e) { return List.of(); }
+    }
+
+    /**
+     * 存量样本海拔回填：旧样本 points_json 只有 [lat,lng]；若关联源记录且采样缓存带海拔，
+     * 读时按源记录重组带海拔点并写回样本（只补海拔，不改轨迹/归属），之后直接用存量。
+     * 无源记录（管理端上传）或源采样无海拔时原样返回，分圈海拔列显「-」。
+     */
+    private List<List<Double>> withElevationBackfill(Map<String, Object> sample) {
+        List<List<Double>> points = parsePoints(str(sample.get("points_json")));
+        boolean hasAlt = points.stream().anyMatch(pt -> pt.size() > 2);
+        if (hasAlt || sample.get("activity_id") == null || sample.get("user_id") == null) return points;
+        try {
+            List<List<Double>> fresh = cleanPoints(activityPoints(
+                num(sample.get("user_id")), num(sample.get("activity_id"))));
+            if (fresh.size() < 10 || fresh.stream().noneMatch(pt -> pt.size() > 2)) return points;
+            jdbc.update("UPDATE race_route_sample SET points_json=?,point_count=?,distance_m=? WHERE id=?",
+                json.writeValueAsString(fresh), fresh.size(),
+                Math.round(trackDistanceM(fresh) * 10) / 10.0, num(sample.get("id")));
+            return fresh;
+        } catch (Exception e) { return points; }
+    }
+
+    // ---------- 分圈详情（只下发聚合，无分享者个人数据） ----------
+    /**
+     * 每公里分圈：距离按轨迹点累计（haversine），海拔取公里边界插值，
+     * 爬升/下降为该公里内海拔正/负差累计（1m 滞回滤噪，与导入解析一致），
+     * 坡度 = 净高差 / 该段距离；配速建议按 Minetti 能耗模型、以平地 5'00"/km 为基准换算增减秒。
+     * 末段不足 1km 且 >50m 时单独一行（累计距离为实际值）；无海拔时相关列为 null（前端显「-」）。
+     */
+    static List<Split> computeSplits(List<List<Double>> points) {
+        int n = points.size();
+        if (n < 2) return List.of();
+        double[] cum = new double[n];
+        for (int i = 1; i < n; i++)
+            cum[i] = cum[i - 1] + haversineM(points.get(i - 1).get(0), points.get(i - 1).get(1),
+                points.get(i).get(0), points.get(i).get(1));
+        double total = cum[n - 1];
+        if (total < 100) return List.of();
+        List<Double> bounds = new ArrayList<>();
+        for (double b = 1000; b < total - 50; b += 1000) bounds.add(b);
+        bounds.add(total);
+        List<Split> splits = new ArrayList<>();
+        double prevBound = 0;
+        for (int k = 0; k < bounds.size(); k++) {
+            double bound = bounds.get(k);
+            Double altStart = altitudeAt(points, cum, prevBound);
+            Double altEnd = altitudeAt(points, cum, bound);
+            Double ascent = null, descent = null, grade = null;
+            Integer advice = null;
+            if (altStart != null && altEnd != null) {
+                double[] upDown = ascentDescent(points, cum, prevBound, bound, altStart, altEnd);
+                ascent = round1(upDown[0]); descent = round1(upDown[1]);
+                grade = round1((altEnd - altStart) / (bound - prevBound) * 100);
+                advice = paceAdviceSeconds((altEnd - altStart) / (bound - prevBound));
+            }
+            splits.add(new Split(k + 1, round2(bound / 1000),
+                altEnd == null ? null : round1(altEnd), ascent, descent, grade, advice));
+            prevBound = bound;
+        }
+        return splits;
+    }
+
+    /** 海拔剖面：[累计km, 海拔m] 抽稀到 ≤400 点；无海拔返回空（前端给无海拔提示）。 */
+    static List<List<Double>> elevationProfile(List<List<Double>> points) {
+        int n = points.size();
+        List<List<Double>> profile = new ArrayList<>();
+        double cum = 0;
+        for (int i = 0; i < n; i++) {
+            if (i > 0) cum += haversineM(points.get(i - 1).get(0), points.get(i - 1).get(1),
+                points.get(i).get(0), points.get(i).get(1));
+            if (points.get(i).size() > 2)
+                profile.add(List.of(round2(cum / 1000), round1(points.get(i).get(2))));
+        }
+        if (profile.size() < 2) return List.of();
+        if (profile.size() <= 400) return profile;
+        List<List<Double>> sampled = new ArrayList<>(400);
+        for (int i = 0; i < 400; i++)
+            sampled.add(profile.get((int) Math.round((double) i * (profile.size() - 1) / 399)));
+        return sampled;
+    }
+
+    private static Double altitudeAt(List<List<Double>> points, double[] cum, double distM) {
+        int n = points.size();
+        if (distM <= 0) return points.get(0).size() > 2 ? points.get(0).get(2) : null;
+        for (int i = 1; i < n; i++) {
+            if (cum[i] < distM) continue;
+            List<Double> a = points.get(i - 1), b = points.get(i);
+            if (a.size() <= 2 || b.size() <= 2) return null;
+            double span = cum[i] - cum[i - 1];
+            double t = span <= 0 ? 0 : (distM - cum[i - 1]) / span;
+            return a.get(2) + (b.get(2) - a.get(2)) * t;
+        }
+        return points.get(n - 1).size() > 2 ? points.get(n - 1).get(2) : null;
+    }
+
+    /** 段内爬升/下降：1m 滞回，只在海拔相对参考点移动 ≥1m 时累计，滤 GPS 海拔抖动。 */
+    private static double[] ascentDescent(List<List<Double>> points, double[] cum,
+            double fromM, double toM, double altStart, double altEnd) {
+        double up = 0, down = 0, reference = altStart;
+        for (int i = 0; i < points.size(); i++) {
+            if (cum[i] <= fromM || cum[i] >= toM || points.get(i).size() <= 2) continue;
+            double alt = points.get(i).get(2), diff = alt - reference;
+            if (diff >= 1) { up += diff; reference = alt; }
+            else if (diff <= -1) { down += -diff; reference = alt; }
+        }
+        double tail = altEnd - reference;
+        if (tail >= 1) up += tail; else if (tail <= -1) down += -tail;
+        return new double[] {up, down};
+    }
+
+    /**
+     * 配速建议：Minetti 能耗模型 Cr(坡度) 与平地 Cr(0)=3.6 的比值，
+     * 以平地配速 5'00"/km（300 秒）为基准换算每公里增减秒数（上坡为正=放慢，下坡为负=可提速）。
+     * 例：+1% 坡约 +16s，-1% 坡约 -16s，+0.2% 约 +3s。
+     */
+    static int paceAdviceSeconds(double gradeFraction) {
+        double i = Math.max(-0.45, Math.min(0.45, gradeFraction));
+        double cost = 155.4 * Math.pow(i, 5) - 30.4 * Math.pow(i, 4) - 43.3 * Math.pow(i, 3)
+            + 46.3 * i * i + 19.5 * i + 3.6;
+        return (int) Math.round(300 * (cost / 3.6 - 1));
+    }
+
+    private static double round1(double v) { return Math.round(v * 10) / 10.0; }
+    private static double round2(double v) { return Math.round(v * 100) / 100.0; }
 
     private long insertSample(long raceId, String category, String source, Long userId, Long activityId,
             List<List<Double>> rawPoints, String status) {
@@ -387,7 +560,9 @@ public class RaceRouteService {
                 if (step < 1) continue;              // 原地抖动
                 if (step > 2000) continue;           // GPS 跳点
             }
-            valid.add(List.of(round6(lat), round6(lng)));
+            valid.add(p.size() > 2 && p.get(2) != null && Double.isFinite(p.get(2))
+                ? List.of(round6(lat), round6(lng), round1(p.get(2)))
+                : List.of(round6(lat), round6(lng)));
         }
         if (valid.size() <= MAX_POINTS) return valid;
         List<List<Double>> sampled = new ArrayList<>(MAX_POINTS);
@@ -414,7 +589,10 @@ public class RaceRouteService {
         if (pointsJson == null || pointsJson.isBlank()) return List.of();
         try {
             List<List<Double>> points = new ArrayList<>();
-            for (var p : json.readTree(pointsJson)) points.add(List.of(p.get(0).asDouble(), p.get(1).asDouble()));
+            for (var p : json.readTree(pointsJson))
+                points.add(p.size() > 2 && !p.get(2).isNull()
+                    ? List.of(p.get(0).asDouble(), p.get(1).asDouble(), p.get(2).asDouble())
+                    : List.of(p.get(0).asDouble(), p.get(1).asDouble()));
             return points;
         } catch (Exception e) { return List.of(); }
     }
