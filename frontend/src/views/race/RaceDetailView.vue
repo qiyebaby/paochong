@@ -53,25 +53,17 @@ const archiveItems = computed(() => {
   const r = race.value;
   if (!r) return [];
   const level = [r.levelCaa ? r.levelCaa + '类' : '', r.levelWa ?? ''].filter(Boolean).join(' · ');
-  return [
+  const items = [
     { icon: 'route', label: '官方距离', value: officialDistance.value },
     { icon: 'elevation', label: '累计爬升', value: r.elevationGain ?? '待官方确认' },
     { icon: 'clock', label: '关门时间', value: r.cutoffTime ?? '待官方确认' },
     { icon: 'level', label: '赛事级别', value: level || '待官方确认' },
     { icon: 'start', label: '起点', value: r.startPoint ?? '待官方确认' },
     { icon: 'finish', label: '终点', value: r.finishPoint ?? '待官方确认' },
-  ];
-});
-const infoItems = computed(() => {
-  const r = race.value;
-  if (!r) return [];
-  const items: { icon: string; label: string; value: string }[] = [
     { icon: 'calendar', label: '比赛日期', value: r.raceDate ? `${r.raceDate} ${weekday(r.raceDate)}` : '待官方确认' },
     { icon: 'clock', label: '起跑时间', value: r.startTime ?? '待官方确认' },
     { icon: 'route', label: '项目', value: r.events ?? '待官方确认' },
     { icon: 'users', label: '规模', value: r.scale ? r.scale + ' 人' : '待官方确认' },
-    { icon: 'start', label: '起点', value: r.startPoint ?? '待官方确认' },
-    { icon: 'finish', label: '终点', value: r.finishPoint ?? '待官方确认' },
     { icon: 'calendar', label: '报名时间', value: `${r.registrationStart ?? '待官方确认'} 至 ${r.registrationEnd ?? '待官方确认'}` },
     { icon: 'ticket', label: '报名费', value: r.entryFee ?? '待官方确认' },
   ];
@@ -204,6 +196,16 @@ onMounted(load);
             <span class="kv-label">{{ item.label }}</span>
             <strong class="kv-value">{{ item.value }}</strong>
           </div>
+          <div v-if="race.officialWebsite" class="kv-row">
+          <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons.globe" /></svg></span>
+          <span class="kv-label">组委会官网</span>
+          <strong class="kv-value"><a :href="race.officialWebsite" target="_blank" rel="noopener">官方网站</a></strong>
+        </div>
+          <div v-if="race.sourceUrl" class="kv-row">
+          <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons.source" /></svg></span>
+          <span class="kv-label">数据来源</span>
+          <strong class="kv-value"><a :href="race.sourceUrl" target="_blank" rel="noopener">官方来源</a><span v-if="race.sourceVerifiedAt" class="verified"> · 核实于 {{ race.sourceVerifiedAt.slice(0, 10) }}</span></strong>
+        </div>
         </div>
         <div class="profile-upload">
           <template v-if="currentRoute?.myShare">
@@ -217,27 +219,6 @@ onMounted(load);
         </div>
       </section>
     </div>
-
-    <section class="panel">
-      <h2>基本信息</h2>
-      <div class="info-grid">
-        <div v-for="item in infoItems" :key="item.label" class="kv-row">
-          <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons[item.icon]" /></svg></span>
-          <span class="kv-label">{{ item.label }}</span>
-          <strong class="kv-value">{{ item.value }}</strong>
-        </div>
-        <div v-if="race.officialWebsite" class="kv-row">
-          <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons.globe" /></svg></span>
-          <span class="kv-label">组委会官网</span>
-          <strong class="kv-value"><a :href="race.officialWebsite" target="_blank" rel="noopener">官方网站</a></strong>
-        </div>
-        <div v-if="race.sourceUrl" class="kv-row">
-          <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons.source" /></svg></span>
-          <span class="kv-label">数据来源</span>
-          <strong class="kv-value"><a :href="race.sourceUrl" target="_blank" rel="noopener">官方来源</a><span v-if="race.sourceVerifiedAt" class="verified"> · 核实于 {{ race.sourceVerifiedAt.slice(0, 10) }}</span></strong>
-        </div>
-      </div>
-    </section>
 
     <section v-if="hasAnnouncements" class="panel">
       <h2>官方公告</h2>
@@ -286,10 +267,10 @@ h2{margin:0;font-size:17px}
 .hero-main{flex:1;min-width:0}
 .fav-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border:0;border-radius:50%;background:transparent;cursor:pointer;padding:0}
 .fav-btn:hover{background:rgba(245,166,35,.14)}
-.info-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:2px 28px;margin-top:8px}
-.archive-list{margin-top:6px}
+.archive-list{margin-top:6px;display:grid;grid-template-columns:1fr 1fr;gap:0 22px}
+@media(max-width:640px){.archive-list{grid-template-columns:1fr}}
 .kv-row{display:flex;align-items:center;gap:8px;min-height:36px;padding:5px 0;border-bottom:1px solid var(--border,#eef1ee);min-width:0}
-.archive-list .kv-row:last-child{border-bottom:0}
+
 .kv-icon{flex:0 0 20px;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;color:#2e7d4f}
 :global([data-theme='dark'] .kv-icon){color:#7bc79a}
 .kv-icon svg{width:16px!important;height:16px!important;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
