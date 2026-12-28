@@ -26,12 +26,18 @@ import org.springframework.stereotype.Service;
 public class RaceSearchService {
     private static final Logger log = LoggerFactory.getLogger(RaceSearchService.class);
 
-    public record SearchInput(String name, String city, String province, Integer year) {}
+    /** anchorDate：检索检查已有赛事的比赛日期锚点（只取同日期候选）；knownRaceDates：同系列已有记录日期（同年多场消歧优先接近/同月份）。 */
+    public record SearchInput(String name, String city, String province, Integer year,
+                              String anchorDate, List<String> knownRaceDates) {
+        public SearchInput(String name, String city, String province, Integer year) {
+            this(name, city, province, year, null, null);
+        }
+    }
     public record Source(String title, String url, String host, boolean official) {}
     /** 单个搜索引擎的诊断状态：成功/无相关结果/无结果/超时/连接失败/被拦截/验证码拦截/HTTP 错误。 */
     public record EngineStatus(String engine, String state, String detail) {}
     public record SearchResult(Map<String, String> fields, List<Source> sources, List<Source> candidates,
-                               String message, String verifiedAt, List<EngineStatus> engines) {}
+                               String message, String verifiedAt, List<EngineStatus> engines, String note) {}
     record FetchResult(String body, int status, String error) {}
 
     /** HTTP 传输抽象：生产走 HttpClient，测试注入 mock 页面。 */
@@ -104,27 +110,68 @@ public class RaceSearchService {
         List<Source> ranked = candidates.values().stream()
             .sorted(Comparator.comparingInt((Source s) -> score(s, name, city)).reversed())
             .limit(MAX_PAGES).toList();
-        Map<String, String> fields = new LinkedHashMap<>();
-        Map<String, Integer> fieldWeight = new HashMap<>();
-        List<Source> used = new ArrayList<>();
+        // 同年多场消歧：先逐页解析并按比赛日期分组，字段不得跨场次混选。
+        // 2025 横琴一年两场（3月上一届延期、12月当年届），旧逻辑按权重混选会把3月日期/规模与12月报名拼在一起。
+        record PageFields(Source source, int weight, Map<String, String> fields) {}
+        List<PageFields> pages = new ArrayList<>();
         int fetched = 0, relevantPages = 0;
         for (Source s : ranked) {
             String html = fetchWithRetry(s.url());
             if (html == null || html.isBlank()) continue;
             fetched++;
             String text = htmlToText(html);
-            if (!relevant(text + " " + s.title(), name, city, year)) continue;
+            if (!relevant(text + " " + s.title(), name, city, year, s)) continue;
             relevantPages++;
             Map<String, String> parsed = parseFields(s.title() + " " + text, year, core, city, province);
             if (parsed.isEmpty()) continue;
-            // 按来源权重投票合并：官方规程页字段覆盖聚合站串值，低相关/聚合页只补空缺
-            int w = sourceWeight(s);
-            parsed.forEach((k, v) -> {
-                if (w > fieldWeight.getOrDefault(k, -1)) { fields.put(k, v); fieldWeight.put(k, w); }
-            });
-            used.add(s);
+            pages.add(new PageFields(s, sourceWeight(s), parsed));
             // 不设字段数上限提前停：起跑/关门等常在后续规程页，截断会丢字段
         }
+        LocalDate anchor = parseIso(in.anchorDate());
+        List<LocalDate> known = in.knownRaceDates() == null ? List.of()
+            : in.knownRaceDates().stream().map(RaceSearchService::parseIso).filter(Objects::nonNull).toList();
+        TreeSet<LocalDate> distinctDates = new TreeSet<>();
+        pages.forEach(pg -> { LocalDate d = parseIso(pg.fields().get("raceDate")); if (d != null) distinctDates.add(d); });
+        LocalDate targetDate = chooseTargetDate(distinctDates, anchor, known);
+        String note = "";
+        if (distinctDates.size() > 1 && targetDate != null)
+            note = "检测到同年多场（" + distinctDates.stream().map(LocalDate::toString)
+                .collect(java.util.stream.Collectors.joining("、")) + "），已选取 " + targetDate
+                + (anchor != null ? "（与已有比赛日期一致）" : "（优先同系列已有记录接近/同月份，无则取最晚当年届）")
+                + " 的数据，未混入其他场次";
+        Map<String, String> fields = new LinkedHashMap<>();
+        Map<String, Integer> fieldWeight = new HashMap<>();
+        List<Source> used = new ArrayList<>();
+        // 无日期页（官网规程页常已更新为下一届、年份不符解析不出日期）只补空缺，
+        // 且多场消歧时不补报名/规模等场次敏感字段，避免串场；关门/报名费/级别等规程字段可补。
+        Set<String> sessionSensitive = Set.of("raceDate", "startTime", "scale",
+            "registrationStart", "registrationEnd", "lotteryDate", "paymentDeadline", "edition");
+        for (boolean datedPass : new boolean[]{false, true}) {
+            for (PageFields pg : pages) {
+                LocalDate d = parseIso(pg.fields().get("raceDate"));
+                boolean dated = d != null;
+                if (dated != datedPass) continue;
+                if (dated && targetDate != null && !d.equals(targetDate)) continue;
+                boolean contributed = false;
+                for (var e : pg.fields().entrySet()) {
+                    if (!dated && distinctDates.size() > 1 && sessionSensitive.contains(e.getKey())) continue;
+                    int w = dated ? pg.weight() : Math.min(pg.weight(), 40);
+                    // 全称取最长官方全称（含「保险」等冠名全称），不按来源权重选短名
+                    if (e.getKey().equals("name")) {
+                        String cur = fields.get("name");
+                        if (cur == null || e.getValue().length() > cur.length()) {
+                            fields.put("name", e.getValue()); fieldWeight.put("name", w); contributed = true;
+                        }
+                        continue;
+                    }
+                    if (w > fieldWeight.getOrDefault(e.getKey(), -1)) {
+                        fields.put(e.getKey(), e.getValue()); fieldWeight.put(e.getKey(), w); contributed = true;
+                    }
+                }
+                if (contributed && !used.contains(pg.source())) used.add(pg.source());
+            }
+        }
+        if (targetDate != null) fields.put("raceDate", targetDate.toString());
         // 核实来源只认官方/政府/田协/组委会官网，非官方不作 sourceUrl
         used.stream().filter(RaceSearchService::isVerifiedSource).findFirst().ifPresent(s -> {
             fields.put("sourceUrl", s.url());
@@ -134,7 +181,8 @@ public class RaceSearchService {
             .sorted(Comparator.comparingInt((Source s) -> score(s, name, city)).reversed()).limit(10).toList();
         String message;
         if (!used.isEmpty())
-            message = "已从 " + used.size() + " 个来源解析出 " + fields.size() + " 个字段并直接填入（全称已更新为官方全称、项目只含全马/半马等正式组别、规模只算正式组别），核对后保存";
+            message = "已从 " + used.size() + " 个来源解析出 " + fields.size() + " 个字段并直接填入（全称已更新为官方全称、项目只含全马/半马等正式组别、规模只算正式组别），核对后保存"
+                + (note.isBlank() ? "" : "。" + note);
         else if (candidates.isEmpty())
             message = "未检索到相关记录：搜索引擎未返回与「" + core + " " + year + "」相关的结果。各引擎状态："
                 + engines.stream().map(e -> e.engine() + " " + e.state()
@@ -147,7 +195,28 @@ public class RaceSearchService {
             message = "找到 " + candidates.size() + " 个候选链接并抓取 " + fetched + " 页，但内容与该赛事/年份不匹配，可点下方候选链接手动核对";
         else
             message = "找到相关页面 " + relevantPages + " 页，但未能解析出可核实字段，可点下方候选链接手动打开核对后填写（查不到的字段保持待官方确认）";
-        return new SearchResult(fields, used, candList, message, LocalDate.now().toString(), engines);
+        return new SearchResult(fields, used, candList, message, LocalDate.now().toString(), engines, note);
+    }
+
+    /**
+     * 同年多场选场：锚点日期（检索检查已有赛事）只取同日期；
+     * 否则优先与同系列已有记录同日期/同月份/日期接近，无已有记录取最晚日期（当年届优先于年初延期届）。
+     */
+    static LocalDate chooseTargetDate(TreeSet<LocalDate> distinct, LocalDate anchor, List<LocalDate> known) {
+        if (distinct.isEmpty()) return anchor;
+        if (anchor != null) return distinct.contains(anchor) ? anchor : anchor;
+        if (distinct.size() == 1) return distinct.first();
+        LocalDate best = null; long bestScore = Long.MIN_VALUE;
+        for (LocalDate d : distinct) {
+            long score = d.toEpochDay() / 100; // 基础分：日期越晚略优先
+            for (LocalDate k : known) {
+                if (k.equals(d)) score += 100000;
+                else if (k.getMonthValue() == d.getMonthValue()) score += 10000;
+                else score -= Math.abs(k.getMonthValue() - d.getMonthValue()) * 100L;
+            }
+            if (score > bestScore) { bestScore = score; best = d; }
+        }
+        return best;
     }
 
     /**
@@ -409,8 +478,12 @@ public class RaceSearchService {
         return name.replaceAll("20\\d\\d", "").replaceAll("第\\d+届", "").trim();
     }
 
-    private static boolean relevant(String text, String name, String city, int year) {
-        if (!text.contains(String.valueOf(year))) return false;
+    private static boolean relevant(String text, String name, String city, int year, Source s) {
+        // 组委会官网规程页常已更新为下一届（年份不符），旧逻辑整页丢弃导致关门/报名费查不到；
+        // 规程页放行作无日期页只补规程字段，场次敏感字段在多场消歧时不采用。
+        boolean rulePage = s != null && isVerifiedSource(s)
+            && (s.title().contains("规程") || s.url().contains("/race-") || s.url().contains("race_"));
+        if (!text.contains(String.valueOf(year)) && !rulePage) return false;
         String core = coreName(name);
         if (!core.isBlank() && countOccurrences(text, core) >= 1 && text.contains("马拉松")) return true;
         String place = placeToken(core);
@@ -539,7 +612,13 @@ public class RaceSearchService {
      */
     static Map<String, String> parseFields(String text, int year, String core, String city, String province) {
         Map<String, String> f = new LinkedHashMap<>();
-        String t = text.replaceAll("\\s+", " ");
+        // 归一化：全角数字转半角、去掉汉字间与数字间空格（官网规程页常见「横琴人寿 保险」「2 1.0975 公里 3 小时」形态）
+        String t = text.replaceAll("\\s+", " ")
+            .replaceAll("(?<=[\\u4e00-\\u9fa5]) (?=[\\u4e00-\\u9fa5])", "")
+            .replaceAll("(?<=\\d) (?=\\d)", "");
+        StringBuilder norm = new StringBuilder(t.length());
+        for (char c : t.toCharArray()) norm.append(c >= '０' && c <= '９' ? (char) ('0' + c - '０') : c == '．' ? '.' : c);
+        t = norm.toString();
         // 官方全称：年份 + 含核心名尾部的马拉松全称，取最长合理候选（如 2025横琴人寿横琴马拉松）
         String fullName = extractFullName(t, year, core);
         if (fullName != null) {
@@ -596,7 +675,7 @@ public class RaceSearchService {
         if (reg == null) reg = dateRange(t, year, "报名[^。；]{0,16}?(?:启动|开始|开启)");
         if (reg != null) { f.put("registrationStart", reg[0]); f.put("registrationEnd", reg[1]); }
         // 抽签/缴费：抽签缴费区间起=抽签日、止=缴费截止；单独抽签结果公布日、缴费截止日
-        String[] lotteryPay = dateRange(t, year, "(?:抽签缴费|中签缴费|缴费)(?:时间)?");
+        String[] lotteryPay = dateRange(t, year, "(?:抽签缴费|中签缴费|抽签结果及缴费|查询抽签结果及缴费)(?:时间)?");
         if (lotteryPay != null) { f.put("lotteryDate", lotteryPay[0]); f.put("paymentDeadline", lotteryPay[1]); }
         if (!f.containsKey("lotteryDate")) {
             Matcher lot = Pattern.compile("抽签(?:结果)?[^。；]{0,20}?(?:(20\\d\\d)年)?(\\d{1,2})月(\\d{1,2})日[^。；]{0,12}?(?:公布|揭晓)").matcher(t);
@@ -694,6 +773,12 @@ public class RaceSearchService {
             LocalDate d = parseIso(f.get(key));
             if (d != null && regStart != null && d.isBefore(regStart)) f.remove(key);
         }
+        // 抽签/缴费与报名起止完全相同视为误提取（把报名区间误采为抽签缴费），整组丢弃
+        if (Objects.equals(f.get("lotteryDate"), f.get("registrationStart"))
+                && Objects.equals(f.get("paymentDeadline"), f.get("registrationEnd"))
+                && f.get("lotteryDate") != null) {
+            f.remove("lotteryDate"); f.remove("paymentDeadline");
+        }
         // 报名区间只剩一端时整组丢弃，避免半截日期入库
         if (f.containsKey("registrationStart") != f.containsKey("registrationEnd")) {
             f.remove("registrationStart"); f.remove("registrationEnd");
@@ -782,6 +867,22 @@ public class RaceSearchService {
                 String v = dur(segFirst.group(1), segFirst.group(2));
                 if (events.contains("半程马拉松") && !events.contains("全程马拉松")) return "半马" + v;
                 return "全马" + v;
+            }
+        }
+        // 规程表变体：「42.195公里关门时间6小时」「马拉松限时6小时，半程马拉松限时3小时」「完赛时限6小时」
+        if (full == null) {
+            Matcher m = Pattern.compile("(?:42\\.195\\s*公里|全程马拉松|(?<!半程)马拉松)[^。；]{0,12}?(?:关门|限时|时限)[^。；]{0,8}?(\\d+)\\s*小时(?:\\s*(\\d+)\\s*分)?").matcher(t);
+            if (m.find()) full = dur(m.group(1), m.group(2));
+        }
+        if (half == null) {
+            Matcher m = Pattern.compile("(?:21\\.0975\\s*公里|半程马拉松)[^。；]{0,12}?(?:关门|限时|时限)[^。；]{0,8}?(\\d+)\\s*小时(?:\\s*(\\d+)\\s*分)?").matcher(t);
+            if (m.find()) half = dur(m.group(1), m.group(2));
+        }
+        if (full == null && half == null) {
+            Matcher m = Pattern.compile("(?:完赛时限|比赛限时|限时)[^。；]{0,8}?(\\d+)\\s*小时(?:\\s*(\\d+)\\s*分)?").matcher(t);
+            if (m.find()) {
+                String v = dur(m.group(1), m.group(2));
+                if (events.contains("半程马拉松") && !events.contains("全程马拉松")) half = v; else full = v;
             }
         }
         // 单值关门时长
