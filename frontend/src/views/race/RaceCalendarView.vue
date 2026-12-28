@@ -124,6 +124,7 @@ onMounted(load);
               <h3>{{ race.name }}
                 <a-tag v-if="race.levelCaa" color="green">田协{{ race.levelCaa }}类</a-tag>
                 <a-tag v-if="race.levelWa" color="gold">{{ race.levelWa }}</a-tag>
+                <span v-if="race.hasRoute" class="route-badge" title="已有轨迹"><svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M4 19c4-1 3-6 7-7s4-5 9-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="3 2.4"/><circle cx="4" cy="19" r="2" fill="currentColor"/><circle cx="20" cy="6" r="2" fill="currentColor"/></svg>轨迹</span>
               </h3>
               <p>
                 <span v-if="race.raceDate">{{ race.raceDate }} {{ weekday(race.raceDate) }}</span>
@@ -192,6 +193,9 @@ onMounted(load);
 @media(max-width:900px){.race-layout{grid-template-columns:1fr}.race-hero{flex-direction:column;align-items:flex-start}}
 .race-thumb{width:148px;aspect-ratio:16/9;object-fit:cover;border-radius:10px;flex-shrink:0;background:#e9f5ed}
 .race-main{flex:1;min-width:0}
+.route-badge{display:inline-flex;align-items:center;gap:3px;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600;line-height:18px;color:#197a4e;background:#e3f4ea;border:1px solid #bfe6d2}
+.route-badge svg{width:13px!important;height:13px!important}
+:global([data-theme='dark'] .route-badge){color:#7fd6a8;background:#123324;border-color:#1f4d33}
 .pagination-row{display:flex;justify-content:flex-end;padding-top:12px}
 .fav-btn{display:inline-flex;align-items:center;justify-content:center;width:46px;height:46px;border:0;border-radius:50%;background:transparent;cursor:pointer;padding:0}
 .fav-btn:hover{background:rgba(245,166,35,.14)}
