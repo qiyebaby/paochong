@@ -93,6 +93,31 @@ function guessYear(): number {
   const fromName = String(form.name ?? '').match(/20\d\d/);
   return Number(searchYear.value ?? fromDate?.[0] ?? fromName?.[0] ?? new Date().getFullYear());
 }
+// 四条检索路径（新增/复制/编辑弹窗、单场检索检查、批量检索）共用同一后端检索服务与同一赋值校验
+const PROVINCES = ['河北','山西','辽宁','吉林','黑龙江','江苏','浙江','安徽','福建','江西','山东','河南','湖北','湖南','广东','海南','四川','贵州','云南','陕西','甘肃','青海','台湾','内蒙古','广西','西藏','宁夏','新疆','北京','天津','上海','重庆','香港','澳门'];
+function validSearchValue(key: string, value: string): boolean {
+  if (key === 'province') return PROVINCES.includes(value.replace(/(省|自治区|市)$/, ''));
+  if (key === 'city' || key === 'district') return /^[\u4e00-\u9fa5]{2,6}$/.test(value);
+  return true;
+}
+function applySearchFields(target: Record<string, unknown>, entries: [string, string][],
+    protectPlace: boolean): { filled: string[]; overwritten: string[]; skipped: string[] } {
+  const filled: string[] = []; const overwritten: string[] = []; const skipped: string[] = [];
+  entries.forEach(([key, value]) => {
+    const cur = target[key];
+    const hasCur = cur !== undefined && cur !== null && cur !== '';
+    // 垃圾值校验丢弃；检索检查更新已有赛事时，省份/城市/区县已有正确值不被覆盖
+    if (!validSearchValue(key, value)
+        || (protectPlace && hasCur && ['province', 'city', 'district'].includes(key) && String(cur) !== value)) {
+      skipped.push(fieldLabel(key)); return;
+    }
+    if (hasCur && String(cur) !== value) overwritten.push(fieldLabel(key));
+    target[key] = fields.find(f => f.key === key)?.type === 'number' ? Number(value) : value;
+    filled.push(fieldLabel(key));
+  });
+  if (!target.seriesKey && target.shortName) target.seriesKey = target.shortName;
+  return { filled, overwritten, skipped };
+}
 async function runSearch() {
   if (searching.value) return;
   if (!String(form.name ?? '').trim()) { message.warning('请先填写赛事名称再检索'); return; }
@@ -106,17 +131,11 @@ async function runSearch() {
     searchResult.value = result;
     const entries = Object.entries(result.fields);
     if (!entries.length) { message.warning(result.message, 6); return; }
-    // 查到的字段直接设置到表单对应字段；已有手填值被覆盖的单独提示
-    const filled: string[] = []; const overwritten: string[] = [];
-    entries.forEach(([key, value]) => {
-      const cur = form[key];
-      if (cur !== undefined && cur !== '' && String(cur) !== value) overwritten.push(fieldLabel(key));
-      form[key] = fields.find(f => f.key === key)?.type === 'number' ? Number(value) : value;
-      filled.push(fieldLabel(key));
-    });
-    if (!form.seriesKey && form.shortName) form.seriesKey = form.shortName;
+    // 查到的字段直接设置到表单对应字段；已有手填值被覆盖的单独提示（与检索检查共用赋值校验）
+    const { filled, overwritten, skipped } = applySearchFields(form as Record<string, unknown>, entries, false);
     message.success(`已补全 ${filled.length} 个字段：${filled.join('、')}`
       + (overwritten.length ? `；其中覆盖已有填写：${overwritten.join('、')}` : '')
+      + (skipped.length ? `；校验未通过已丢弃：${skipped.join('、')}` : '')
       + '。核对后点「保存」入库', 6);
   } catch (e) { message.error(errorMessage(e), 6); }
   finally { searching.value = false; }
@@ -144,15 +163,12 @@ async function recheckRace(race: Race): Promise<string> {
   const rec = race as unknown as Record<string, unknown>;
   fields.forEach(f => { const v = rec[f.key]; data[f.key] = v === '' || v === undefined ? null : v; });
   data.imageUrl = race.imageUrl || null;
-  const overwritten: string[] = [];
-  entries.forEach(([key, value]) => {
-    if (data[key] !== null && data[key] !== undefined && String(data[key]) !== value) overwritten.push(fieldLabel(key));
-    data[key] = fields.find(f => f.key === key)?.type === 'number' ? Number(value) : value;
-  });
-  if (!data.seriesKey && data.shortName) data.seriesKey = data.shortName;
+  // 与新增检索同一赋值校验；已有省份/城市/区县正确值不被检索垃圾值覆盖
+  const { filled, overwritten, skipped } = applySearchFields(data, entries, true);
   await raceApi.adminUpdate(race.id, data);
-  return `已补全 ${entries.length} 个字段（${entries.map(([k]) => fieldLabel(k)).join('、')}）`
+  return `已补全 ${filled.length} 个字段（${filled.join('、')}）`
     + (overwritten.length ? `，覆盖已有：${overwritten.join('、')}` : '')
+    + (skipped.length ? `，校验丢弃：${skipped.join('、')}` : '')
     + (result.sources.length ? `，来源 ${result.sources.map(x => x.host).join('、')}` : '');
 }
 async function recheckOne(race: Race) {
@@ -648,7 +664,7 @@ onMounted(() => { load(); loadSyncLogs(); loadReviews(); });
       :body-style="{ maxHeight: 'calc(100vh - 220px)', overflowY: 'auto', paddingRight: '4px' }">
       <div class="search-panel">
         <div class="search-row">
-          <span class="search-tip">填好名称、城市、省份、年份后，可联网检索官方记录，查到字段直接填入表单（保存仍需点保存）</span>
+          <span class="search-tip">只填赛事名称和年份即可联网检索官方记录，省份/城市等字段自动带出填入表单（保存仍需点保存）</span>
           <a-input v-model:value="searchYear" type="number" placeholder="年份" style="width:96px" />
           <a-button :loading="searching" @click="runSearch">检索补全</a-button>
         </div>

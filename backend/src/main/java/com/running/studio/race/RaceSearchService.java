@@ -59,7 +59,8 @@ public class RaceSearchService {
 
     private static final int MAX_PAGES = 8;
     private static final List<String> AGGREGATORS = List.of(
-        "zuicool", "iranshao", "paobu", "marathonchina", "chinamarathon", "runningby", "bbs", "zhihu", "baidu.com", "sogou.com", "so.com", "wikipedia");
+        "zuicool", "iranshao", "paobu", "marathonchina", "chinamarathon", "runningby", "bbs", "zhihu", "baidu.com", "sogou.com", "so.com", "wikipedia",
+        "changshi", "bendibao", "sohu.com", "163.com", "qq.com", "sina", "toutiao", "baijiahao", "ifeng.com", "kuaibao");
     private static final List<String> OFFICIAL_HINTS = List.of(
         ".gov.cn", "athletics.org.cn", "chinamarathon.org", ".org.cn", "marathon", "sports");
 
@@ -72,8 +73,10 @@ public class RaceSearchService {
         String city = in.city() == null ? "" : in.city().trim();
         String province = in.province() == null ? "" : in.province().trim();
         String core = coreName(name);
+        // 规程页优先：报名费/关门/级别多在组委会官网竞赛规程页，查询变体直指官网规程
         List<String> queries = List.of(
-            year + " " + core + " 官方 报名 竞赛规程",
+            year + " " + core + " 官方 竞赛规程 报名费 关门时间",
+            year + " " + core + " 组委会官网 规程",
             year + " " + core,
             (city.isBlank() ? province : city) + " " + core + " " + year + " 组委会 报名",
             year + " " + core + " site:gov.cn",
@@ -87,7 +90,11 @@ public class RaceSearchService {
             for (String q : queries) {
                 for (Source s : searchEngines(pool, q, core, city, year, engineStatus, hardFailed))
                     candidates.putIfAbsent(s.url(), s);
-                if (candidates.size() >= 8 || (candidates.size() >= 3 && candidates.values().stream().anyMatch(Source::official))) break;
+                // 不因候选够数就提前停：须已有官方/规程候选，否则报名费/关门等规程字段查不到（2025横琴实测）
+                boolean hasOfficialRule = candidates.values().stream().anyMatch(s -> s.official()
+                    && (s.title().contains("规程") || s.title().contains("报名") || s.host().contains("marathon")));
+                if (candidates.size() >= 8 && hasOfficialRule) break;
+                if (candidates.size() >= 16) break;
             }
         } finally { pool.shutdownNow(); }
         List<EngineStatus> engines = ENGINES.stream()
@@ -98,6 +105,7 @@ public class RaceSearchService {
             .sorted(Comparator.comparingInt((Source s) -> score(s, name, city)).reversed())
             .limit(MAX_PAGES).toList();
         Map<String, String> fields = new LinkedHashMap<>();
+        Map<String, Integer> fieldWeight = new HashMap<>();
         List<Source> used = new ArrayList<>();
         int fetched = 0, relevantPages = 0;
         for (Source s : ranked) {
@@ -109,14 +117,19 @@ public class RaceSearchService {
             relevantPages++;
             Map<String, String> parsed = parseFields(s.title() + " " + text, year, core, city, province);
             if (parsed.isEmpty()) continue;
-            parsed.forEach(fields::putIfAbsent);
+            // 按来源权重投票合并：官方规程页字段覆盖聚合站串值，低相关/聚合页只补空缺
+            int w = sourceWeight(s);
+            parsed.forEach((k, v) -> {
+                if (w > fieldWeight.getOrDefault(k, -1)) { fields.put(k, v); fieldWeight.put(k, w); }
+            });
             used.add(s);
             // 不设字段数上限提前停：起跑/关门等常在后续规程页，截断会丢字段
         }
-        if (!used.isEmpty()) {
-            fields.putIfAbsent("sourceUrl", used.get(0).url());
-            if (used.get(0).official()) fields.putIfAbsent("officialWebsite", originOf(used.get(0).url()));
-        }
+        // 核实来源只认官方/政府/田协/组委会官网，非官方不作 sourceUrl
+        used.stream().filter(RaceSearchService::isVerifiedSource).findFirst().ifPresent(s -> {
+            fields.put("sourceUrl", s.url());
+            fields.putIfAbsent("officialWebsite", originOf(s.url()));
+        });
         List<Source> candList = candidates.values().stream()
             .sorted(Comparator.comparingInt((Source s) -> score(s, name, city)).reversed()).limit(10).toList();
         String message;
@@ -276,11 +289,19 @@ public class RaceSearchService {
 
     static boolean titleRelevant(Source s, String core, String city, int year) {
         String title = s.title() == null ? "" : s.title();
-        String tail = core.length() > 4 ? core.substring(core.length() - 4) : core;
-        if (!tail.isBlank() && title.contains(tail)) return true;
         if (!core.isBlank() && title.contains(core)) return true;
+        String place = placeToken(core);
+        // 标题须含赛事地名+马拉松；仅年份+马拉松（无关城市新闻）一律不相关
+        if (!place.isBlank() && title.contains(place) && title.contains("马拉松")) return true;
         return title.contains(String.valueOf(year)) && title.contains("马拉松")
-            && (city.isBlank() || title.contains(city) || s.url().contains("gov.cn"));
+            && !city.isBlank() && title.contains(city);
+    }
+
+    /** 赛事地名：核心名去掉马拉松/半程/全程/国际等通用词（如 横琴马拉松→横琴，南山半程马拉松→南山）。 */
+    static String placeToken(String core) {
+        if (core == null) return "";
+        return core.replace("半程马拉松", "").replace("全程马拉松", "").replace("马拉松", "")
+            .replace("半程", "").replace("全程", "").replace("国际", "").trim();
     }
 
     static List<Source> parseBing(String html) {
@@ -356,11 +377,32 @@ public class RaceSearchService {
         if (s.host().contains("athletics.org.cn")) v += 45;
         if (s.host().contains("marathon.org.cn")) v += 45;
         if (s.official()) v += 25;
+        if (s.host().contains("marathon") && AGGREGATORS.stream().noneMatch(s.url()::contains)) v += 20;
+        if (s.title().contains("竞赛规程") || s.title().contains("规程")) v += 30;
+        if (s.title().contains("报名")) v += 10;
+        if (s.url().contains("/race-") || s.url().contains("race_")) v += 10;
         if (AGGREGATORS.stream().anyMatch(s.url()::contains)) v -= 40;
         if (!city.isBlank() && s.title().contains(city)) v += 5;
         String core = coreName(name);
         if (!core.isBlank() && s.title().contains(core)) v += 10;
         return v;
+    }
+
+    /** 核实来源：政府/田协/组委会官网（marathon 域名且非聚合站）。 */
+    static boolean isVerifiedSource(Source s) {
+        if (s.host().endsWith(".gov.cn") || s.host().contains("athletics.org.cn")
+                || s.host().contains("marathon.org.cn")) return true;
+        return s.host().contains("marathon") && AGGREGATORS.stream().noneMatch(s.url()::contains);
+    }
+
+    /** 字段合并权重：政府/田协 > 组委会官网规程 > 官方 > 普通 > 聚合站。 */
+    static int sourceWeight(Source s) {
+        if (AGGREGATORS.stream().anyMatch(s.url()::contains)) return 5;
+        if (s.host().endsWith(".gov.cn") || s.host().contains("athletics.org.cn")
+                || s.host().contains("marathon.org.cn")) return 100;
+        if (s.host().contains("marathon")) return s.title().contains("规程") ? 95 : 85;
+        if (s.official()) return 60;
+        return 20;
     }
 
     static String coreName(String name) {
@@ -370,9 +412,118 @@ public class RaceSearchService {
     private static boolean relevant(String text, String name, String city, int year) {
         if (!text.contains(String.valueOf(year))) return false;
         String core = coreName(name);
-        // 核心名较长时取尾部赛事名片段匹配（冠名可变）
-        String tail = core.length() > 4 ? core.substring(core.length() - 4) : core;
-        return (!tail.isBlank() && text.contains(tail)) || (!city.isBlank() && text.contains(city) && text.contains("马拉松"));
+        if (!core.isBlank() && countOccurrences(text, core) >= 1 && text.contains("马拉松")) return true;
+        String place = placeToken(core);
+        // 地名须多次出现且与马拉松共现：无关城市新闻侧栏偶提一次赛事名不算相关，字段一律不采用
+        if (!place.isBlank() && countOccurrences(text, place) >= 3 && text.contains("马拉松")) return true;
+        return !city.isBlank() && countOccurrences(text, city) >= 3 && text.contains("马拉松")
+            && (place.isBlank() || text.contains(place));
+    }
+
+    private static int countOccurrences(String text, String needle) {
+        if (needle == null || needle.isBlank()) return 0;
+        int n = 0, i = 0;
+        while ((i = text.indexOf(needle, i)) >= 0) { n++; i += needle.length(); }
+        return n;
+    }
+
+    // ---- 省份/城市校验：只接受标准省市名，垃圾碎片（如「馈丨海南/严查海口」）丢弃 ----
+    private static final Set<String> PROVINCES = Set.of(
+        "河北", "山西", "辽宁", "吉林", "黑龙江", "江苏", "浙江", "安徽", "福建", "江西", "山东", "河南",
+        "湖北", "湖南", "广东", "海南", "四川", "贵州", "云南", "陕西", "甘肃", "青海", "台湾",
+        "内蒙古", "广西", "西藏", "宁夏", "新疆", "北京", "天津", "上海", "重庆", "香港", "澳门");
+    /** 常见赛事城市→省份（城市校验与省份补全；全量城市另由 CityCoordinates 表校验）。 */
+    private static final Map<String, String> CITY_PROVINCE = Map.ofEntries(
+        Map.entry("广州", "广东"), Map.entry("深圳", "广东"), Map.entry("珠海", "广东"), Map.entry("佛山", "广东"),
+        Map.entry("东莞", "广东"), Map.entry("中山", "广东"), Map.entry("惠州", "广东"), Map.entry("汕头", "广东"),
+        Map.entry("湛江", "广东"), Map.entry("梅州", "广东"), Map.entry("河源", "广东"), Map.entry("清远", "广东"),
+        Map.entry("茂名", "广东"), Map.entry("肇庆", "广东"), Map.entry("江门", "广东"), Map.entry("阳江", "广东"),
+        Map.entry("韶关", "广东"), Map.entry("汕尾", "广东"), Map.entry("揭阳", "广东"), Map.entry("潮州", "广东"),
+        Map.entry("云浮", "广东"), Map.entry("海口", "海南"), Map.entry("三亚", "海南"), Map.entry("儋州", "海南"),
+        Map.entry("北京", "北京"), Map.entry("天津", "天津"), Map.entry("上海", "上海"), Map.entry("重庆", "重庆"),
+        Map.entry("石家庄", "河北"), Map.entry("唐山", "河北"), Map.entry("秦皇岛", "河北"), Map.entry("保定", "河北"),
+        Map.entry("太原", "山西"), Map.entry("大同", "山西"), Map.entry("沈阳", "辽宁"), Map.entry("大连", "辽宁"),
+        Map.entry("长春", "吉林"), Map.entry("吉林", "吉林"), Map.entry("哈尔滨", "黑龙江"),
+        Map.entry("南京", "江苏"), Map.entry("苏州", "江苏"), Map.entry("无锡", "江苏"), Map.entry("常州", "江苏"),
+        Map.entry("南通", "江苏"), Map.entry("徐州", "江苏"), Map.entry("扬州", "江苏"), Map.entry("盐城", "江苏"),
+        Map.entry("杭州", "浙江"), Map.entry("宁波", "浙江"), Map.entry("温州", "浙江"), Map.entry("嘉兴", "浙江"),
+        Map.entry("绍兴", "浙江"), Map.entry("金华", "浙江"), Map.entry("台州", "浙江"), Map.entry("丽水", "浙江"),
+        Map.entry("合肥", "安徽"), Map.entry("芜湖", "安徽"), Map.entry("福州", "福建"), Map.entry("厦门", "福建"),
+        Map.entry("泉州", "福建"), Map.entry("漳州", "福建"), Map.entry("南昌", "江西"), Map.entry("九江", "江西"),
+        Map.entry("赣州", "江西"), Map.entry("济南", "山东"), Map.entry("青岛", "山东"), Map.entry("烟台", "山东"),
+        Map.entry("威海", "山东"), Map.entry("临沂", "山东"), Map.entry("郑州", "河南"), Map.entry("洛阳", "河南"),
+        Map.entry("开封", "河南"), Map.entry("武汉", "湖北"), Map.entry("宜昌", "湖北"), Map.entry("襄阳", "湖北"),
+        Map.entry("长沙", "湖南"), Map.entry("株洲", "湖南"), Map.entry("湘潭", "湖南"), Map.entry("岳阳", "湖南"),
+        Map.entry("南宁", "广西"), Map.entry("桂林", "广西"), Map.entry("柳州", "广西"), Map.entry("玉林", "广西"),
+        Map.entry("成都", "四川"), Map.entry("绵阳", "四川"), Map.entry("乐山", "四川"), Map.entry("雅安", "四川"),
+        Map.entry("贵阳", "贵州"), Map.entry("遵义", "贵州"), Map.entry("昆明", "云南"), Map.entry("大理", "云南"),
+        Map.entry("曲靖", "云南"), Map.entry("拉萨", "西藏"), Map.entry("西安", "陕西"), Map.entry("咸阳", "陕西"),
+        Map.entry("兰州", "甘肃"), Map.entry("西宁", "青海"), Map.entry("银川", "宁夏"), Map.entry("乌鲁木齐", "新疆"),
+        Map.entry("呼和浩特", "内蒙古"), Map.entry("包头", "内蒙古"), Map.entry("鄂尔多斯", "内蒙古"));
+    /** 区县级赛事地名→[省份,城市,区县]：横琴→广东/珠海/横琴区，南山→广东/深圳/南山区。 */
+    private static final Map<String, String[]> PLACE_ALIAS = Map.ofEntries(
+        Map.entry("横琴", new String[]{"广东", "珠海", "横琴区"}),
+        Map.entry("南山", new String[]{"广东", "深圳", "南山区"}),
+        Map.entry("宝安", new String[]{"广东", "深圳", "宝安区"}),
+        Map.entry("龙岗", new String[]{"广东", "深圳", "龙岗区"}),
+        Map.entry("福田", new String[]{"广东", "深圳", "福田区"}),
+        Map.entry("龙华", new String[]{"广东", "深圳", "龙华区"}),
+        Map.entry("坪山", new String[]{"广东", "深圳", "坪山区"}),
+        Map.entry("光明", new String[]{"广东", "深圳", "光明区"}),
+        Map.entry("顺德", new String[]{"广东", "佛山", "顺德区"}),
+        Map.entry("南海", new String[]{"广东", "佛山", "南海区"}),
+        Map.entry("番禺", new String[]{"广东", "广州", "番禺区"}),
+        Map.entry("增城", new String[]{"广东", "广州", "增城区"}),
+        Map.entry("花都", new String[]{"广东", "广州", "花都区"}),
+        Map.entry("黄埔", new String[]{"广东", "广州", "黄埔区"}),
+        Map.entry("虎门", new String[]{"广东", "东莞", "虎门镇"}),
+        Map.entry("都江堰", new String[]{"四川", "成都", "都江堰市"}),
+        Map.entry("仁寿", new String[]{"四川", "眉山", "仁寿县"}),
+        Map.entry("杨凌", new String[]{"陕西", "咸阳", "杨凌区"}),
+        Map.entry("通州", new String[]{"北京", "北京", "通州区"}),
+        Map.entry("延庆", new String[]{"北京", "北京", "延庆区"}),
+        Map.entry("怀柔", new String[]{"北京", "北京", "怀柔区"}),
+        Map.entry("崇明", new String[]{"上海", "上海", "崇明区"}),
+        Map.entry("浦东", new String[]{"上海", "上海", "浦东新区"}),
+        Map.entry("奉贤", new String[]{"上海", "上海", "奉贤区"}),
+        Map.entry("青浦", new String[]{"上海", "上海", "青浦区"}),
+        Map.entry("松江", new String[]{"上海", "上海", "松江区"}));
+
+    static boolean validProvince(String p) {
+        if (p == null) return false;
+        return PROVINCES.contains(p.trim().replaceAll("(省|自治区|市)$", ""));
+    }
+    static boolean knownCity(String c) {
+        if (c == null) return false;
+        String v = c.trim().replaceAll("市$", "");
+        return CITY_PROVINCE.containsKey(v) || CityCoordinates.of(v) != null;
+    }
+    /** 从赛事名地名推省市（权威优先）：区县别名 > 城市名。查不到返回 null。 */
+    static String[] placeFromName(String core, String fullName) {
+        String hay = (core == null ? "" : core) + " " + (fullName == null ? "" : fullName);
+        String best = null;
+        for (String alias : PLACE_ALIAS.keySet())
+            if (hay.contains(alias) && (best == null || alias.length() > best.length())) best = alias;
+        if (best != null) return PLACE_ALIAS.get(best);
+        for (var e : CITY_PROVINCE.entrySet())
+            if (hay.contains(e.getKey())) return new String[]{e.getValue(), e.getKey(), null};
+        return null;
+    }
+    /** 页面「广东省珠海市（横琴区）」提取，逐个候选校验标准省市名，比赛地点语境优先。 */
+    static String[] extractProvinceCity(String t) {
+        Matcher pc = Pattern.compile("([\\u4e00-\\u9fa5]{2,4}?)(?:省|自治区)([\\u4e00-\\u9fa5]{2,4}?)市(?:([\\u4e00-\\u9fa5]{2,5}?)(?:区|县))?").matcher(t);
+        String[] firstValid = null;
+        while (pc.find()) {
+            String prov = pc.group(1), city = pc.group(2);
+            if (!validProvince(prov) || !knownCity(city)) continue;
+            String district = pc.group(3) == null ? null : pc.group(3) + (t.substring(pc.end(3), pc.end(3) + 1));
+            String[] cand = {prov, city, district};
+            String ctx = t.substring(Math.max(0, pc.start() - 30), pc.start());
+            if (ctx.contains("比赛地点") || ctx.contains("举办") || ctx.contains("位于") || ctx.contains("地点"))
+                return cand;
+            if (firstValid == null) firstValid = cand;
+        }
+        return firstValid;
     }
 
     /** 从官方页面正文解析可核实字段；解析不到的字段不返回，绝不编造。 */
@@ -396,15 +547,20 @@ public class RaceSearchService {
             String shortName = core == null ? "" : core.trim();
             if (!shortName.isBlank() && !fullName.equals(shortName)) f.put("shortName", shortName);
         }
-        // 省份/城市/区县：页面「广东省珠海市」「广东省深圳市南山区」优先，缺则用检索填写值
-        Matcher pc = Pattern.compile("([\\u4e00-\\u9fa5]{2,4}?)(?:省|自治区)([\\u4e00-\\u9fa5]{2,4}?)市(?:([\\u4e00-\\u9fa5]{2,4}?)区)?").matcher(t);
-        if (pc.find()) {
-            f.put("province", pc.group(1));
-            f.put("city", pc.group(2));
-            if (pc.group(3) != null) f.put("district", pc.group(3) + "区");
-        } else {
-            if (province != null && !province.isBlank()) f.put("province", province.replace("省", ""));
-            if (city != null && !city.isBlank()) f.put("city", city.replace("市", ""));
+        // 省份/城市/区县校验优先级：赛事名地名（横琴→广东/珠海/横琴区）> 已有正确填写（检索检查不覆盖）
+        // > 页面「广东省珠海市」标准省市名提取；垃圾碎片与无关城市一律丢弃，只填名称年份也能自动带出省市
+        String[] place = placeFromName(core, fullName);
+        if (place == null && city != null && knownCity(city)) {
+            String c = city.trim().replaceAll("市$", "");
+            String p = province != null && validProvince(province)
+                ? province.trim().replaceAll("(省|自治区|市)$", "") : CITY_PROVINCE.get(c);
+            place = new String[]{p, c, null};
+        }
+        if (place == null) place = extractProvinceCity(t);
+        if (place != null) {
+            if (place[0] != null) f.put("province", place[0]);
+            if (place[1] != null) f.put("city", place[1]);
+            if (place[2] != null) f.put("district", place[2]);
         }
         // 比赛日期：优先带比赛语境的日期
         Matcher raceDate = Pattern.compile("(?:比赛时间|开赛时间|比赛日期|将于|定于)[^。；]{0,30}?(20\\d\\d)年(\\d{1,2})月(\\d{1,2})日").matcher(t);
@@ -433,7 +589,7 @@ public class RaceSearchService {
         if (t.contains("10公里") || t.contains("十公里")) events.add("10公里");
         if (!events.isEmpty()) f.put("events", String.join("、", events));
         // 规模：正式组别人数相加优先；只有总规模时减去欢乐跑等非正式组别人数
-        Integer scale = parseScale(t);
+        Integer scale = parseScale(t, events);
         if (scale != null) f.put("scale", String.valueOf(scale));
         // 报名（预报名）区间
         String[] reg = dateRange(t, year, "(?:预报名|报名)(?:时间)?");
@@ -468,27 +624,84 @@ public class RaceSearchService {
         if (regUrl.find()) f.put("registrationUrl", regUrl.group(1));
         Matcher routeMap = Pattern.compile("(?:路线图|赛道图)[^。；]{0,20}?(https?://[^\\s，。；）)]+\\.(?:jpg|jpeg|png|webp))").matcher(t);
         if (routeMap.find()) f.put("routeMapUrl", routeMap.group(1));
-        Matcher level = Pattern.compile("(?:田协|中国田径协会)[^。；]{0,20}?([ABC])类").matcher(t);
+        Matcher level = Pattern.compile("(?:田协|中国田径协会)[^。；]{0,24}?([ABC])类").matcher(t);
         if (level.find()) f.put("levelCaa", level.group(1));
         else {
-            Matcher a = Pattern.compile("([ABC])类(?:标牌)?赛事").matcher(t);
+            Matcher a = Pattern.compile("([ABC])类(?:标牌|认证)?赛事").matcher(t);
             if (a.find()) f.put("levelCaa", a.group(1));
         }
         Matcher wa = Pattern.compile("(?:世界田联|世界田径|WA)[^。；]{0,16}?(金标|精英标|标牌)").matcher(t);
         if (wa.find()) f.put("levelWa", wa.group(1));
+        else {
+            Matcher wa2 = Pattern.compile("(金标|精英标)赛事").matcher(t);
+            if (wa2.find()) f.put("levelWa", wa2.group(1));
+        }
         // 关门时间
         String cutoff = parseCutoff(t, events);
         if (cutoff != null) f.put("cutoffTime", cutoff);
         Matcher gain = Pattern.compile("(?:累计爬升|总爬升)[^。；]{0,12}?(\\d+(?:\\s*-\\s*\\d+)?\\s*(?:m|米))").matcher(t);
         if (gain.find()) f.put("elevationGain", gain.group(1).replaceAll("\\s+", " "));
         // 赛道介绍：比赛路线/赛道描述句（截断防整页塞入）
-        Matcher intro = Pattern.compile("(?:比赛路线|赛道介绍|路线描述)[:：]\\s*([^。]{10,280})。").matcher(t);
-        if (intro.find()) f.put("courseIntro", intro.group(1).trim());
+        Matcher intro = Pattern.compile("(?:比赛路线|赛道介绍|路线描述)[:：]\\s*([^。]{10,600})。").matcher(t);
+        if (intro.find()) {
+            String v = intro.group(1).trim();
+            f.put("courseIntro", v.length() > 280 ? v.substring(0, 280) : v);
+        }
         Matcher edition = Pattern.compile("第(\\d+)届").matcher(t);
         if (edition.find()) f.put("edition", "第" + edition.group(1) + "届");
+        else {
+            Matcher cn = Pattern.compile("第([一二三四五六七八九十]{1,3})届").matcher(t);
+            if (cn.find()) f.put("edition", "第" + cn.group(1) + "届");
+        }
+        // 省市仍缺时从起点地址补（如「珠海市横琴金融岛中央公园」→广东/珠海/横琴区）
+        if (!f.containsKey("city") && points[0] != null) {
+            String[] sp = placeFromName(points[0], null);
+            if (sp == null) {
+                Matcher cm = Pattern.compile("^([\\u4e00-\\u9fa5]{2,4}?)市").matcher(points[0]);
+                if (cm.find() && knownCity(cm.group(1)))
+                    sp = new String[]{CITY_PROVINCE.get(cm.group(1)), cm.group(1), null};
+            }
+            if (sp != null) {
+                if (sp[0] != null) f.putIfAbsent("province", sp[0]);
+                if (sp[1] != null) f.putIfAbsent("city", sp[1]);
+                if (sp[2] != null) f.putIfAbsent("district", sp[2]);
+            }
+        }
+        validateDates(f, year);
         return f;
     }
 
+
+    /**
+     * 日期交叉校验：报名/抽签/缴费须在比赛日期之前、年份与赛事年份一致（年初赛事报名可在上一年），
+     * 区间起止有序、抽签/缴费不早于报名开始；异常串值整组丢弃，留待其他来源页补全。
+     */
+    static void validateDates(Map<String, String> f, int year) {
+        LocalDate race = parseIso(f.get("raceDate"));
+        for (String[] pair : new String[][]{{"registrationStart", "registrationEnd"}}) {
+            LocalDate a = parseIso(f.get(pair[0])), b = parseIso(f.get(pair[1]));
+            if (a != null && b != null && a.isAfter(b)) { f.remove(pair[0]); f.remove(pair[1]); }
+        }
+        for (String key : List.of("registrationStart", "registrationEnd", "lotteryDate", "paymentDeadline")) {
+            LocalDate d = parseIso(f.get(key));
+            if (d == null) continue;
+            boolean badYear = d.getYear() != year && d.getYear() != year - 1;
+            boolean afterRace = race != null && !d.isBefore(race);
+            if (badYear || afterRace) f.remove(key);
+        }
+        LocalDate regStart = parseIso(f.get("registrationStart"));
+        for (String key : List.of("lotteryDate", "paymentDeadline")) {
+            LocalDate d = parseIso(f.get(key));
+            if (d != null && regStart != null && d.isBefore(regStart)) f.remove(key);
+        }
+        // 报名区间只剩一端时整组丢弃，避免半截日期入库
+        if (f.containsKey("registrationStart") != f.containsKey("registrationEnd")) {
+            f.remove("registrationStart"); f.remove("registrationEnd");
+        }
+    }
+    private static LocalDate parseIso(String v) {
+        try { return v == null ? null : LocalDate.parse(v); } catch (Exception e) { return null; }
+    }
 
     /** 起跑时间：发令/第一枪/比赛时间带日期/上午7:30/7时30分发令 等写法。 */
     private static String parseStartTime(String t) {
@@ -535,9 +748,16 @@ public class RaceSearchService {
             + "|半程马拉松关门[^。；]{0,16}?(\\d+)\\s*小时(?:\\s*(\\d+)\\s*分)?").matcher(t);
         if (halfM.find()) half = dur(halfM.group(1) != null ? halfM.group(1) : halfM.group(3),
                                      halfM.group(1) != null ? halfM.group(2) : halfM.group(4));
+        // 规程关门表终点行：「42.195公里 6小时」「21.0975公里 3小时」（组别名不在同一行）
+        if (t.contains("关门")) {
+            Matcher kmFull = Pattern.compile("42\\.195\\s*公里\\s*[:：]?\\s*(\\d+)\\s*小时(?:\\s*(\\d+)\\s*分)?").matcher(t);
+            if (kmFull.find()) full = dur(kmFull.group(1), kmFull.group(2));
+            Matcher kmHalf = Pattern.compile("21\\.0975\\s*公里\\s*[:：]?\\s*(\\d+)\\s*小时(?:\\s*(\\d+)\\s*分)?").matcher(t);
+            if (kmHalf.find() && half == null) half = dur(kmHalf.group(1), kmHalf.group(2));
+        }
         Matcher fullM = Pattern.compile("(?:全程马拉松|(?<!半程)马拉松)\\s*(?:42\\.195\\s*公里)?\\s*[:：]?\\s*(\\d+)\\s*小时(?:\\s*(\\d+)\\s*分)?"
             + "|全程马拉松关门[^。；]{0,16}?(\\d+)\\s*小时(?:\\s*(\\d+)\\s*分)?").matcher(t);
-        if (fullM.find()) {
+        if (full == null && fullM.find()) {
             String ctx = t.substring(Math.max(0, fullM.start() - 30), Math.min(t.length(), fullM.end() + 10));
             if (ctx.contains("关门") || ctx.contains("42.195"))
                 full = dur(fullM.group(1) != null ? fullM.group(1) : fullM.group(3),
@@ -624,18 +844,28 @@ public class RaceSearchService {
         return null;
     }
 
-    /** 规模只算正式组别：分项人数相加 > 总规模减欢乐跑 > 总规模。 */
-    private static Integer parseScale(String t) {
-        int sum = 0; boolean any = false;
+    /**
+     * 规模只算正式组别：分项人数相加 > 总规模减欢乐跑 > 总规模。
+     * 分项不全（如全马+半马赛事页面只写半马12000人）不返回部分和，改走总规模口径或留空待规程页。
+     */
+    static Integer parseScale(String t, List<String> events) {
+        Map<String, Integer> parts = new LinkedHashMap<>();
         for (String label : List.of("全程马拉松", "半程马拉松", "10公里")) {
             Matcher m = Pattern.compile(Pattern.quote(label) + "(?:项目|组别)?(?:[（(][^）)]{0,16}[）)])?\\s*[:：]?\\s*([\\d,]{3,7})\\s*(?:人|名)").matcher(t);
-            if (m.find()) { sum += Integer.parseInt(m.group(1).replace(",", "")); any = true; }
+            if (m.find()) parts.put(label, Integer.parseInt(m.group(1).replace(",", "")));
         }
-        if (!t.contains("全程马拉松") || sum < 20000) { // 「马拉松项目4000人」无全程字样时补全马人数
-            Matcher m = Pattern.compile("(?<!半程)(?<!全程)马拉松项目\\s*([\\d,]{3,7})\\s*(?:人|名)").matcher(t);
-            if (m.find() && !t.contains("全程马拉松项目")) { sum += Integer.parseInt(m.group(1).replace(",", "")); any = true; }
+        if (!parts.containsKey("全程马拉松")) { // 「马拉松项目4000人」「全马4000人」无全程字样时补全马人数
+            Matcher m = Pattern.compile("(?:(?<!半程)(?<!全程)马拉松项目|全马(?:项目)?)\\s*[:：]?\\s*([\\d,]{3,7})\\s*(?:人|名)").matcher(t);
+            if (m.find()) parts.put("全程马拉松", Integer.parseInt(m.group(1).replace(",", "")));
         }
-        if (any && sum > 0) return sum;
+        if (!parts.containsKey("半程马拉松")) {
+            Matcher m = Pattern.compile("半马(?:项目)?\\s*[:：]?\\s*([\\d,]{3,7})\\s*(?:人|名)").matcher(t);
+            if (m.find()) parts.put("半程马拉松", Integer.parseInt(m.group(1).replace(",", "")));
+        }
+        int sum = parts.values().stream().mapToInt(Integer::intValue).sum();
+        boolean complete = !events.isEmpty() && parts.keySet().containsAll(
+            events.stream().filter(e -> !e.equals("10公里")).toList());
+        if (complete && sum > 0) return sum;
         Integer total = null;
         Matcher scale = Pattern.compile("(?:规模|参赛人数|名额)[^。；]{0,20}?([\\d,]{3,7})\\s*(?:人|名)").matcher(t);
         if (scale.find()) total = Integer.parseInt(scale.group(1).replace(",", ""));
@@ -649,6 +879,9 @@ public class RaceSearchService {
             int funN = Integer.parseInt(fun.group(1).replace(",", ""));
             if (funN > 0 && funN < total) return total - funN;
         }
+        // 双组别赛事分项不全且总规模含欢乐跑人数不明：不猜，留空待规程页补全
+        if (events.size() >= 2 && !parts.isEmpty() && !complete
+                && (t.contains("欢乐跑") || t.contains("健康跑") || t.contains("亲子跑"))) return null;
         return total;
     }
 
@@ -663,7 +896,13 @@ public class RaceSearchService {
 
     private static String parseFee(String t) {
         Matcher m = Pattern.compile("报名费用?[:：]?\\s*([^。；]{0,80}?\\d{2,4}\\s*元(?:/人)?(?:[^。；]{0,40}?\\d{2,4}\\s*元(?:/人)?)*)").matcher(t);
-        if (!m.find()) return null;
+        if (!m.find()) {
+            // 规程表格写法：「马拉松项目 人民币200元 半程马拉松 人民币200元」
+            Matcher table = Pattern.compile("(?:全程马拉松|马拉松项目|半程马拉松|全马|半马)[^。；]{0,12}?人民币\\s*(\\d{2,4})\\s*元").matcher(t);
+            java.util.LinkedHashSet<String> fees = new java.util.LinkedHashSet<>();
+            while (table.find()) fees.add(table.group(1) + "元/人");
+            return fees.isEmpty() ? null : String.join("、", fees);
+        }
         String raw = m.group(1).trim();
         // 剔除欢乐跑/健康跑/亲子跑费用段
         raw = raw.replaceAll("[、,，]?\\s*(?:欢乐跑|健康跑|亲子跑)[^、,，]*?\\d{2,4}\\s*元(?:/人)?", "");

@@ -238,4 +238,79 @@ class RaceSearchLogicTest {
         assertEquals(6, result.engines().size());
         assertTrue(result.engines().stream().allMatch(e -> e.state().equals("验证码拦截")));
     }
+
+    /** 2025-12-28 本地实测垃圾值回归：省份「馈丨海南」城市「严查海口」丢弃，横琴→广东/珠海/横琴区。 */
+    @Test void garbageProvinceCityDiscarded() {
+        String text = "2025横琴人寿保险横琴马拉松 比赛时间：2025年12月28日 上午7:30。"
+            + "反馈丨海南省严查海口市相关新闻。横琴马拉松全程马拉松 半程马拉松。"
+            + "起点：珠海市横琴金融岛中央公园，终点：珠海市横琴金融岛中央公园。";
+        var f = RaceSearchService.parseFields(text, 2025, "横琴马拉松", "", "");
+        assertEquals("广东", f.get("province"));
+        assertEquals("珠海", f.get("city"));
+        assertEquals("横琴区", f.get("district"));
+    }
+
+    /** 规模分项不全不误报：只有半马12000+总规模20000含欢乐跑4000 → 16000；无总规模留空。 */
+    @Test void partialScaleNotReported() {
+        var a = RaceSearchService.parseFields(
+            "2025横琴马拉松 全程马拉松 半程马拉松项目12000人，赛事规模20000人，欢乐跑4000人。",
+            2025, "横琴马拉松", "", "");
+        assertEquals("16000", a.get("scale"));
+        var b = RaceSearchService.parseFields(
+            "2025横琴马拉松 全程马拉松 半程马拉松项目12000人。", 2025, "横琴马拉松", "", "");
+        assertFalse(b.containsKey("scale"), "分项不全不应把12000当总规模");
+    }
+
+    /** 日期串值校验：报名在比赛之后、抽签早于报名开始 → 丢弃。 */
+    @Test void crossedDatesDiscarded() {
+        var f = RaceSearchService.parseFields(
+            "2025横琴马拉松 比赛时间：2025年12月28日。报名时间2026年1月5日至1月10日。"
+            + "全程马拉松 半程马拉松。", 2025, "横琴马拉松", "", "");
+        assertFalse(f.containsKey("registrationStart"));
+        var g = RaceSearchService.parseFields(
+            "2025横琴马拉松 比赛时间：2025年12月28日。报名时间2025年9月26日至10月8日。"
+            + "抽签结果9月1日公布。全程马拉松 半程马拉松。", 2025, "横琴马拉松", "", "");
+        assertEquals("2025-09-26", g.get("registrationStart"));
+        assertFalse(g.containsKey("lotteryDate"), "抽签早于报名开始为串值应丢弃");
+    }
+
+    /** 规程关门表终点行 + 报名费表格写法 + 中文届次。 */
+    @Test void rulePageCutoffFeeEdition() {
+        String text = "2025横琴人寿横琴马拉松竞赛规程 第六届 全程马拉松 半程马拉松。"
+            + "关门时间表：5公里 55分 10公里 1小时30分 半程马拉松 21.0975公里 3小时 "
+            + "25公里 3小时35分 40公里 5小时45分 42.195公里 6小时。"
+            + "报名费：马拉松项目 人民币200元 半程马拉松 人民币200元。";
+        var f = RaceSearchService.parseFields(text, 2025, "横琴马拉松", "", "");
+        assertEquals("全马6小时、半马3小时", f.get("cutoffTime"));
+        assertTrue(f.get("entryFee").contains("200"), f.get("entryFee"));
+        assertEquals("第六届", f.get("edition"));
+    }
+
+    /** 无关城市页字段不采用、来源链接只认官方：聚合站串日期被官网规程页覆盖。 */
+    @Test void aggregatorFieldsOverriddenByOfficial() {
+        RaceSearchService.Transport mock = url -> {
+            if (url.contains("baidu.com/s"))
+                return "<div class=\"result c-container\" mu=\"https://www.360changshi.com/news1\">"
+                    + "<h3 class=\"t\"><a href=\"http://www.baidu.com/link?url=a\">2025横琴马拉松报名</a></h3></div>"
+                    + "<div class=\"result c-container\" mu=\"https://www.hengqinmarathon.com/race-255.html\">"
+                    + "<h3 class=\"t\"><a href=\"http://www.baidu.com/link?url=b\">2025横琴马拉松竞赛规程</a></h3></div>";
+            if (url.contains("360changshi"))
+                return "<html><body>2025横琴马拉松 横琴马拉松 比赛时间：2025年12月28日。"
+                    + "报名时间2025年10月29日至11月7日。海南省海口市新闻。全程马拉松 半程马拉松项目12000人。</body></html>";
+            if (url.contains("hengqinmarathon"))
+                return "<html><body>2025横琴人寿横琴马拉松竞赛规程 比赛时间：2025年12月28日 上午7:30。"
+                    + "报名时间2025年9月26日至10月8日。马拉松项目4000人，半程马拉松项目12000人，欢乐跑4000人。"
+                    + "关门时间：21.0975公里 3小时 42.195公里 6小时。报名费：马拉松项目 人民币200元。</body></html>";
+            return "<html>无结果</html>";
+        };
+        var result = new RaceSearchService(mock).search(
+            new RaceSearchService.SearchInput("横琴马拉松", "", "", 2025));
+        assertEquals("广东", result.fields().get("province"));
+        assertEquals("珠海", result.fields().get("city"));
+        assertEquals("16000", result.fields().get("scale"));
+        assertEquals("2025-09-26", result.fields().get("registrationStart"), "官网规程报名日期应覆盖聚合站串值");
+        assertEquals("全马6小时、半马3小时", result.fields().get("cutoffTime"));
+        assertTrue(result.fields().get("sourceUrl").contains("hengqinmarathon.com"),
+            "核实来源应为组委会官网而非聚合站：" + result.fields().get("sourceUrl"));
+    }
 }
