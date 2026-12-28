@@ -118,7 +118,9 @@ public class SharedActivityDetailService {
                 sharing.detail() && base.samplesAvailable(),
                 base.createdAt(), base.updatedAt(),
                 base.trainingCode(), base.trainingKind(), base.trainingLabel(), base.trainingLabelEn(),
-                sharing.gps() ? base.routeStatus() : "NOT_SHARED");
+                sharing.gps() ? base.routeStatus() : "NOT_SHARED",
+                // 赛事标注是公开信息，共享详情同样显示徽章（无编辑入口由前端 sharedMode 控制）
+                base.raceEventId(), base.raceName(), base.raceShortName(), base.raceCategory(), base.raceMatchType());
 
         JsonNode providerDetail = null;
         ActivityRouteService.Samples samples = null;

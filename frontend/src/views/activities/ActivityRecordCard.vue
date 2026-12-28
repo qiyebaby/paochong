@@ -7,6 +7,7 @@ import SourceBrand from '../../components/SourceBrand.vue';
 import ActivityRoutePreview from './ActivityRoutePreview.vue';
 import ActivitySportIcon from './ActivitySportIcon.vue';
 import ActivityTrainingLabel from './ActivityTrainingLabel.vue';
+import ActivityRaceBadge from './ActivityRaceBadge.vue';
 import type { Activity } from '../../types/activity';
 import { distance, duration, pace, sport } from './format';
 
@@ -34,7 +35,7 @@ function number(value: number | null | undefined) { return value == null || !Num
                 <StudioIcon name="clock" /><time
                     :datetime="record.startTime">{{ date.time }}</time><ActivitySportIcon :sport-type="record.sportType" /><span
                     class="run-type">{{ sport(record.sportType) }}</span>
-            </span></button>
+            </span><ActivityRaceBadge v-if="record.raceEventId != null" :activity="record" /></button>
         <button type="button" class="run-primary run-distance" :aria-label="'查看详情：运动距离 ' + distance(record.distanceM) + '公里'" @click="emit('detail')">
             <div class="cell-content run-distance-content"><div class="run-distance-metric">
                 <div class="run-value"><strong>{{ distance(record.distanceM) }}</strong><small>km</small></div>
