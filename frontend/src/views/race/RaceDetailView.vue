@@ -162,6 +162,29 @@ const fmtSplitNum = (v?: number | null, digits = 0) =>
   v == null ? '-' : v.toFixed(digits);
 const fmtGrade = (v?: number | null) => v == null ? '-' : (v > 0 ? '+' : '') + v.toFixed(1) + '%';
 const fmtAdvice = (v?: number | null) => v == null ? '-' : (v > 0 ? '+' : '') + v + 's';
+// 跑友实测汇总：后端按已公开样本聚合（多份取平均），距离偏差相对官方距离
+const measuredSummary = computed(() => currentRoute.value?.measuredSummary ?? null);
+const summaryItems = computed(() => {
+  const m = measuredSummary.value;
+  if (!m) return [];
+  const officialKm = (currentRoute.value?.distanceM ?? 0) / 1000;
+  const dev = m.avgDistanceKm != null && officialKm > 0 ? m.avgDistanceKm - officialKm : null;
+  const devText = dev == null ? '-'
+    : `${dev > 0 ? '+' : ''}${dev.toFixed(2)} km (${dev > 0 ? '+' : ''}${(dev / officialKm * 100).toFixed(2)}%)`;
+  const num = (v?: number | null, unit = '', digits = 0) =>
+    v == null ? '-' : v.toFixed(digits) + unit;
+  return [
+    { label: '实测样本', value: `${m.sampleCount} 份实测` },
+    { label: '实测平均距离', value: num(m.avgDistanceKm, ' km', 2) },
+    { label: '距离偏差', value: devText },
+    { label: '累计爬升', value: num(m.avgAscentM, ' m') },
+    { label: '累计下降', value: num(m.avgDescentM, ' m') },
+    { label: '最高海拔', value: num(m.avgMaxAltitudeM, ' m', 1) },
+    { label: '最低海拔', value: num(m.avgMinAltitudeM, ' m', 1) },
+    { label: '平均坡度', value: num(m.avgGradePercent, '%', 2) },
+    { label: '最大坡度', value: num(m.maxGradePercent, '%', 1) },
+  ];
+});
 onMounted(load);
 </script>
 
@@ -277,10 +300,21 @@ onMounted(load);
             </tbody>
           </table>
         </div>
-        <div class="profile-wrap">
-          <ActivitySeriesChart v-if="elevationSeriesPoints.length >= 2" :key="currentRoute?.category"
-            title="海拔变化趋势" metric="altitude" :points="elevationSeriesPoints" source="轨迹采样" />
-          <div v-else class="profile-empty">该轨迹无海拔数据，暂无海拔剖面</div>
+        <div class="profile-column">
+          <div class="profile-wrap">
+            <ActivitySeriesChart v-if="elevationSeriesPoints.length >= 2" :key="currentRoute?.category"
+              title="海拔变化趋势" metric="altitude" :points="elevationSeriesPoints" source="轨迹采样" />
+            <div v-else class="profile-empty">该轨迹无海拔数据，暂无海拔剖面</div>
+          </div>
+          <section v-if="measuredSummary" class="measured-summary">
+            <h3>跑友实测汇总</h3>
+            <div class="summary-grid">
+              <div v-for="item in summaryItems" :key="item.label" class="summary-item">
+                <span>{{ item.label }}</span><strong>{{ item.value }}</strong>
+              </div>
+            </div>
+            <p class="summary-note">基于已公开实测样本聚合，多份取平均；平均坡度=累计爬升/实测距离，最大坡度为分圈坡度绝对值最大者。</p>
+          </section>
         </div>
       </div>
       <p class="splits-note">分圈由已公开实测轨迹计算（不含分享者个人数据）；配速建议按坡度以平地 5'00"/km 为基准估算增减秒数，仅供参考。</p>
@@ -383,11 +417,20 @@ h2{margin:0;font-size:18px}
 @media(max-width:1100px){.splits-columns{grid-template-columns:1fr}}
 .splits-table-wrap{overflow:auto;max-height:520px;border:1px solid var(--border,#eef1ee);border-radius:10px}
 .splits-table{width:100%;border-collapse:collapse;font-size:14px}
-.splits-table th{position:sticky;top:0;background:var(--soft,#f3f6f4);color:var(--muted,#5b6f62);font-weight:600;padding:9px 10px;text-align:center;white-space:nowrap}
-.splits-table td{padding:8px 10px;text-align:center;border-top:1px solid var(--border,#eef1ee);white-space:nowrap}
+.splits-table th{position:sticky;top:0;background:var(--soft,#f3f6f4);color:var(--muted,#5b6f62);font-weight:600;padding:11px 10px;text-align:center;white-space:nowrap}
+.splits-table td{padding:11px 10px;text-align:center;border-top:1px solid var(--border,#eef1ee);white-space:nowrap}
 .profile-wrap{display:flex;align-items:flex-start}
 .profile-wrap>:deep(.overview-chart){flex:1;width:100%}
 .profile-empty{flex:1;display:flex;align-items:center;justify-content:center;border:1px solid var(--border,#eef1ee);border-radius:10px;color:var(--muted,#84938a);font-size:14px;min-height:240px}
+.profile-column{display:flex;flex-direction:column;gap:14px;min-width:0}
+.measured-summary{background:var(--surface,#fff);border:1px solid var(--border,#e5e7eb);border-radius:12px;padding:16px 18px}
+.measured-summary h3{margin:0 0 12px;font-size:15px;font-weight:650}
+.summary-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px 18px}
+@media(max-width:640px){.summary-grid{grid-template-columns:repeat(2,1fr)}}
+.summary-item{display:flex;flex-direction:column;gap:3px;min-width:0}
+.summary-item span{font-size:12px;color:var(--muted,#84938a)}
+.summary-item strong{font-size:16px;font-weight:650;white-space:nowrap}
+.summary-note{margin:12px 0 0;font-size:12px;line-height:1.5;color:var(--muted,#84938a)}
 .splits-note{margin:10px 0 0;color:var(--muted,#84938a);font-size:12px;line-height:1.5}
 .ann-group{display:flex;gap:12px;align-items:baseline;padding:9px 0;border-top:1px solid var(--border,#eef1ee);flex-wrap:wrap}
 .ann-group strong{min-width:76px}

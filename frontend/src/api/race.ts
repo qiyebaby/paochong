@@ -59,12 +59,18 @@ export interface RaceRouteSplit {
   altitudeM?: number | null; ascentM?: number | null; descentM?: number | null;
   gradePercent?: number | null; paceAdviceSeconds?: number | null;
 }
+export interface RaceMeasuredSummary {
+  sampleCount: number; avgDistanceKm?: number | null; avgAscentM?: number | null;
+  avgDescentM?: number | null; avgMaxAltitudeM?: number | null; avgMinAltitudeM?: number | null;
+  avgGradePercent?: number | null; maxGradePercent?: number | null;
+}
 export interface RaceRouteCategory {
   category: string; distanceM: number; sampleCount: number;
   points: [number, number][]; officialImageUrl?: string;
   myCandidates: RaceRouteCandidate[];
   myShare?: { id: number; activityId: string; status: string } | null;
   splits?: RaceRouteSplit[]; elevationProfile?: [number, number][]; hasElevation?: boolean;
+  measuredSummary?: RaceMeasuredSummary | null;
 }
 export interface RaceRouteView { raceId: number; categories: RaceRouteCategory[] }
 export interface RaceRouteReview {
