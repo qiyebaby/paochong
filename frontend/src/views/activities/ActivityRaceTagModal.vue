@@ -12,30 +12,23 @@ const emit = defineEmits<{ (event: 'update:open', value: boolean): void; (event:
 const options = ref<RaceOption[]>([]);
 const searching = ref(false);
 const raceId = ref<number>();
-const category = ref<string>();
 const saving = ref(false);
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 let searchSeq = 0;
 
 const selectedRace = computed(() => options.value.find(item => item.id === raceId.value));
-const categoryOptions = computed(() =>
-    (selectedRace.value?.categories ?? []).map(item => ({ value: item.label, label: item.label })));
+const derivedCategory = computed(() => selectedRace.value?.derivedCategory ?? undefined);
 const raceSelectOptions = computed(() => options.value.map(item => ({
     value: item.id,
     label: (item.raceDate ?? '日期待定') + ' · ' + raceDisplayName(item.name, item.shortName)
         + (item.city ? '（' + item.city + '）' : ''),
 })));
 
-function activityDate(): string | undefined {
-    if (!props.activity?.startTime) return undefined;
-    return new Date(props.activity.startTime).toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' });
-}
-
 async function search(keyword: string) {
     const seq = ++searchSeq;
     searching.value = true;
     try {
-        const rows = await activityApi.raceOptions(keyword, activityDate());
+        const rows = await activityApi.raceOptions(keyword, props.activity?.id);
         if (seq === searchSeq) options.value = rows;
     } catch (cause) {
         if (seq === searchSeq) message.error(errorMessage(cause));
@@ -52,32 +45,14 @@ function onSearch(keyword: string) {
 watch(() => props.open, open => {
     if (!open) return;
     raceId.value = props.activity?.raceEventId ?? undefined;
-    category.value = props.activity?.raceCategory ?? undefined;
-    void search('').then(() => {
-        // 当前已标注的赛事不在首批结果里时，补一条选项保证回显
-        if (raceId.value != null && !options.value.some(item => item.id === raceId.value)
-            && props.activity?.raceName) {
-            options.value = [{
-                id: raceId.value, name: props.activity.raceName,
-                shortName: props.activity.raceShortName, raceDate: activityDate(),
-                categories: category.value ? [{ label: category.value, distanceM: 0 }] : [],
-            }, ...options.value];
-        }
-    });
-});
-
-watch(raceId, () => {
-    const categories = selectedRace.value?.categories ?? [];
-    if (!categories.length) return; // 选项还没加载完，别把已标注的组别清掉
-    if (!categories.some(item => item.label === category.value))
-        category.value = categories.length === 1 ? categories[0]!.label : undefined;
+    void search('');
 });
 
 async function save() {
-    if (!props.activity || raceId.value == null || !category.value) return;
+    if (!props.activity || raceId.value == null) return;
     saving.value = true;
     try {
-        await activityApi.raceTag(props.activity.id, raceId.value, category.value);
+        await activityApi.raceTag(props.activity.id, raceId.value);
         message.success('已标注赛事');
         emit('update:open', false);
         emit('saved');
@@ -106,21 +81,19 @@ async function dismiss() {
 <template>
     <Modal :open="open" title="赛事标注" :footer="null" @cancel="emit('update:open', false)">
         <p class="race-tag-hint">
-            同步时系统会按日期、距离和轨迹起点自动识别赛事；识别错了或没识别到，可以在这里手动标注。
+            只能标注活动当天、轨迹所在城市的赛事；组别按记录距离自动计算，不能自选。
         </p>
         <label class="race-tag-field"><span>赛事</span>
             <Select v-model:value="raceId" show-search :filter-option="false" :loading="searching"
-                placeholder="搜索赛事名称或城市" :options="raceSelectOptions" @search="onSearch" />
+                placeholder="选择同城同日赛事" :options="raceSelectOptions" @search="onSearch" />
         </label>
-        <label class="race-tag-field"><span>组别</span>
-            <Select v-model:value="category" placeholder="选择组别" :options="categoryOptions"
-                :disabled="raceId == null" />
-        </label>
+        <p v-if="derivedCategory" class="race-tag-hint">按距离自动计算组别：<strong>{{ derivedCategory }}</strong></p>
+        <p v-else-if="!options.length && !searching" class="race-tag-hint">没有符合条件的赛事（需活动当天、同城且距离达到组别标准）。</p>
         <div class="race-tag-actions">
             <Button v-if="activity?.raceEventId != null" danger :loading="saving" @click="dismiss">取消标注</Button>
             <span class="race-tag-spacer" />
             <Button @click="emit('update:open', false)">关闭</Button>
-            <Button type="primary" :loading="saving" :disabled="raceId == null || !category" @click="save">保存标注</Button>
+            <Button type="primary" :loading="saving" :disabled="raceId == null || !derivedCategory" @click="save">保存标注</Button>
         </div>
     </Modal>
 </template>

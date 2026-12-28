@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onActivated, onMounted, ref } from 'vue';
-import { Alert, Button, Drawer, Input, InputNumber, Modal, Pagination, Select, Switch, Table } from 'ant-design-vue';
+import { onActivated, onMounted, ref , watch} from 'vue';
+import { Alert, Button, Drawer, Input, InputNumber, Modal, Pagination, Select, Switch, Table , message as toast} from 'ant-design-vue';
 import { adminClubApi, type AdminClub, type AdminClubDetail } from '../../api/admin';
 import { clubTypeLabels, joinTypeLabels, roleLabels } from '../../api/club';
 import { errorMessage } from '../../api/client';
@@ -151,6 +151,7 @@ async function submitDissolve() {
 
 onMounted(load);
 onActivated(() => { if (records.value.length) void load(); });
+watch(message,v=>{if(v){toast.success(v);message.value='';}});
 </script>
 
 <template>
@@ -162,7 +163,7 @@ onActivated(() => { if (records.value.length) void load(); });
     <span class="tag blue">{{ total }} 个跑团</span>
   </div>
   <Alert v-if="error" type="error" show-icon :message="error" class="page-alert" />
-  <Alert v-if="message" type="success" show-icon :message="message" closable class="page-alert" @close="message = ''" />
+  
   <form class="panel admin-query" @submit.prevent="query">
     <Input v-model:value="keyword" placeholder="搜索名称、编码、地区或团长" allow-clear />
     <Select v-model:value="status" placeholder="全部状态" allow-clear

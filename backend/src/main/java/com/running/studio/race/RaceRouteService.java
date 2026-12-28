@@ -23,7 +23,7 @@ public class RaceRouteService {
     private final ObjectMapper json;
     public RaceRouteService(JdbcTemplate jdbc, ObjectMapper json) { this.jdbc = jdbc; this.json = json; }
 
-    public record Candidate(long activityId, String startTime, Double distanceM, String category) {}
+    public record Candidate(long activityId, String startTime, Double distanceM, String category, boolean hasRoute) {}
     public record MyShare(long id, long activityId, String status) {}
     public record CategoryRoute(String category, double distanceM, int sampleCount,
         List<List<Double>> points, String officialImageUrl,
@@ -64,13 +64,41 @@ public class RaceRouteService {
     /** 用户分享自己已标注该赛事的记录轨迹：提交待审核；同一记录已有待审核/已公开分享时拒绝重复。 */
     @Transactional
     public long share(long userId, long raceId, long activityId) {
-        raceRow(raceId);
+        Map<String, Object> race = raceRow(raceId);
         var rows = jdbc.queryForList(
-            "SELECT race_category FROM running_activity WHERE id=? AND user_id=? AND deleted=FALSE AND race_event_id=?",
-            activityId, userId, raceId);
-        if (rows.isEmpty()) throw new ApiException(400, "只能分享自己已标注到本赛事的运动记录");
-        String category = normalizeCategory(str(rows.get(0).get("race_category")));
-        if (category == null || category.isBlank()) throw new ApiException(400, "该记录未标注组别，无法分享轨迹");
+            "SELECT race_event_id,race_category,race_match_type,deleted,start_time,distance_m "
+                + "FROM running_activity WHERE id=? AND user_id=?",
+            activityId, userId);
+        if (rows.isEmpty()) throw new ApiException(400, "这条运动记录不存在或不属于你，无法分享");
+        Map<String, Object> row = rows.get(0);
+        if (com.running.studio.common.DbValues.bool(row.get("deleted")))
+            throw new ApiException(400, "这条运动记录已删除，无法分享轨迹");
+        Long taggedRace = row.get("race_event_id") == null ? null : num(row.get("race_event_id"));
+        String category = normalizeCategory(str(row.get("race_category")));
+        if (taggedRace == null || taggedRace != raceId) {
+            // 标注可能被自动识别清除、或指向同名重复赛事行：按日期+距离+轨迹起点对本赛事复核，
+            // 命中则补标到本赛事再分享（手动标注到其他赛事的不覆盖，给具体提示）。
+            String matched = rematchCategory(userId, activityId, race, row);
+            if (matched == null) {
+                if (taggedRace != null) {
+                    var other = jdbc.queryForList("SELECT name FROM race_event WHERE id=?", taggedRace);
+                    String name = other.isEmpty() ? "" : str(other.get(0).get("name"));
+                    throw new ApiException(400, "这条记录已标注到其他赛事"
+                        + (name == null || name.isBlank() ? "" : "《" + name + "》")
+                        + "，请先在运动记录详情里改标到本赛事再分享");
+                }
+                throw new ApiException(400, "这条记录尚未标注到本赛事：请先在运动记录详情里标注本赛事"
+                    + "（或点运动记录页「识别赛事」自动识别）再分享");
+            }
+            jdbc.update("UPDATE running_activity SET race_event_id=?,race_category=?,race_match_type='AUTO',"
+                    + "race_match_dismissed=FALSE,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?",
+                raceId, matched, activityId, userId);
+            category = matched;
+        }
+        if (category == null || category.isBlank())
+            category = deriveCategory(race, dbl(row.get("distance_m")));
+        if (category == null || category.isBlank())
+            throw new ApiException(400, "无法判断这条记录的参赛组别，请先在运动记录详情里标注组别再分享");
         Integer dup = jdbc.queryForObject(
             "SELECT COUNT(*) FROM race_route_sample WHERE user_id=? AND activity_id=? AND status IN ('PENDING','APPROVED')",
             Integer.class, userId, activityId);
@@ -110,7 +138,7 @@ public class RaceRouteService {
         for (var r : mine) {
             long id = num(r.get("id"));
             String cat = normalizeCategory(str(r.get("race_category")));
-            candidates.add(new Candidate(id, r.get("start_time").toString(), dbl(r.get("distance_m")), cat));
+            candidates.add(new Candidate(id, r.get("start_time").toString(), dbl(r.get("distance_m")), cat, true));
             candidateCategories.put(id, cat);
         }
         return new AdminRouteView(categories, officialImages(raceId), samples, candidates, candidateCategories);
@@ -197,7 +225,7 @@ public class RaceRouteService {
 
     // ---------- 内部 ----------
     private Map<String, Object> raceRow(long raceId) {
-        var rows = jdbc.queryForList("SELECT events,route_map_url FROM race_event WHERE id=?", raceId);
+        var rows = jdbc.queryForList("SELECT name,race_date,city,city_lat,city_lng,events,route_map_url FROM race_event WHERE id=?", raceId);
         if (rows.isEmpty()) throw new ApiException(404, "赛事不存在");
         return rows.get(0);
     }
@@ -218,13 +246,68 @@ public class RaceRouteService {
 
     /** 本人已标注本赛事（自动/手动均可）且有可用轨迹的全部候选，组别归一后分发到各 TAB。 */
     private List<Candidate> myCandidates(long userId, long raceId) {
+        Map<String, Object> race = raceRow(raceId);
+        // 不按轨迹状态枚举过滤：有轨迹点就能分享，状态只是同步进度标记；
+        // 无轨迹的已标注记录也列出并标 hasRoute=false，前端明确提示而不是假装未标注。
         return jdbc.queryForList(
-            "SELECT a.id,a.start_time,a.distance_m,a.race_category FROM running_activity a "
-                + "JOIN running_activity_route rt ON rt.activity_id=a.id AND rt.user_id=a.user_id AND rt.status='AVAILABLE' "
+            "SELECT a.id,a.start_time,a.distance_m,a.race_category,rt.point_count,rt.payload_json "
+                + "FROM running_activity a "
+                + "LEFT JOIN running_activity_route rt ON rt.activity_id=a.id AND rt.user_id=a.user_id "
                 + "WHERE a.user_id=? AND a.deleted=FALSE AND a.race_event_id=? ORDER BY a.start_time DESC",
-            userId, raceId).stream().map(r -> new Candidate(num(r.get("id")),
-            r.get("start_time").toString(), dbl(r.get("distance_m")),
-            normalizeCategory(str(r.get("race_category"))))).toList();
+            userId, raceId).stream().map(r -> {
+            String cat = normalizeCategory(str(r.get("race_category")));
+            if (cat == null) cat = deriveCategory(race, dbl(r.get("distance_m")));
+            long pc = r.get("point_count") == null ? 0 : num(r.get("point_count"));
+            boolean hasRoute = pc >= 10 || (r.get("payload_json") != null
+                && str(r.get("payload_json")).contains("latitude"));
+            return new Candidate(num(r.get("id")), r.get("start_time").toString(),
+                dbl(r.get("distance_m")), cat, hasRoute);
+        }).toList();
+    }
+
+    /** 组别为空时按距离命中赛事组别推导（容差与自动识别一致）。 */
+    private String deriveCategory(Map<String, Object> race, Double distanceM) {
+        if (distanceM == null) return null;
+        String best = null; double bestRatio = Double.MAX_VALUE;
+        for (RaceMatchService.Category c : RaceMatchService.categories(str(race.get("events")))) {
+            if (!RaceMatchService.distanceMatches(distanceM, c.distanceM())) continue;
+            double ratio = Math.abs(distanceM - c.distanceM()) / c.distanceM();
+            if (ratio < bestRatio) { bestRatio = ratio; best = c.label(); }
+        }
+        return best;
+    }
+
+    /** 按自动识别三条件（日期/距离/起点距城市中心≤50km）复核活动是否属于本赛事，命中返回组别。 */
+    private String rematchCategory(long userId, long activityId, Map<String, Object> race,
+            Map<String, Object> row) {
+        if ("MANUAL".equals(str(row.get("race_match_type"))) && row.get("race_event_id") != null)
+            return null; // 手动标注到其他赛事不覆盖
+        Object raceDate = race.get("race_date");
+        Object startTime = row.get("start_time");
+        Double distanceM = dbl(row.get("distance_m"));
+        if (raceDate == null || startTime == null || distanceM == null) return null;
+        java.time.LocalDate date = startTime instanceof java.sql.Timestamp ts
+            ? ts.toLocalDateTime().toInstant(java.time.ZoneOffset.UTC)
+                .atZone(RaceMatchService.ZONE).toLocalDate()
+            : java.time.LocalDateTime.parse(String.valueOf(startTime).replace(' ', 'T'))
+                .toInstant(java.time.ZoneOffset.UTC).atZone(RaceMatchService.ZONE).toLocalDate();
+        java.time.LocalDate expected = raceDate instanceof java.sql.Date d ? d.toLocalDate()
+            : java.time.LocalDate.parse(String.valueOf(raceDate).substring(0, 10));
+        if (!date.equals(expected)) return null;
+        String category = deriveCategory(race, distanceM);
+        if (category == null) return null;
+        List<List<Double>> points;
+        try { points = activityPoints(userId, activityId); }
+        catch (ApiException e) { return null; }
+        if (points.isEmpty()) return null;
+        Double lat = dbl(race.get("city_lat")), lng = dbl(race.get("city_lng"));
+        if (lat == null || lng == null) {
+            CityCoordinates.LatLng center = CityCoordinates.of(str(race.get("city")));
+            if (center == null) return null;
+            lat = center.lat(); lng = center.lng();
+        }
+        double km = RaceMatchService.haversineKm(points.get(0).get(0), points.get(0).get(1), lat, lng);
+        return km <= RaceMatchService.CITY_RADIUS_KM ? category : null;
     }
 
     /** 组别别名归一：标注存量可能是「半程马拉松/半马/全马/10K」等写法，TAB 组别是全程/半程/N公里。 */
@@ -254,15 +337,21 @@ public class RaceRouteService {
     /** 从已保存轨迹快照取点（只取经纬度，心率等采样不进样本）。 */
     private List<List<Double>> activityPoints(long userId, long activityId) {
         var rows = jdbc.queryForList(
-            "SELECT payload_json FROM running_activity_route WHERE user_id=? AND activity_id=? AND status='AVAILABLE'",
+            "SELECT payload_json FROM running_activity_route WHERE user_id=? AND activity_id=?",
             userId, activityId);
-        if (rows.isEmpty()) throw new ApiException(400, "该记录没有可用的 GPS 轨迹，无法分享");
+        if (rows.isEmpty() || rows.get(0).get("payload_json") == null)
+            throw new ApiException(400, "该记录无 GPS 轨迹点，无法分享（轨迹未同步完成时请先打开记录详情等轨迹加载后再试）");
         try {
             var root = json.readTree(str(rows.get(0).get("payload_json")));
             List<List<Double>> points = new ArrayList<>();
             for (var segment : root.path("segments"))
-                for (var p : segment)
-                    points.add(List.of(p.path("latitude").asDouble(), p.path("longitude").asDouble()));
+                for (var p : segment) {
+                    double lat = p.has("latitude") ? p.path("latitude").asDouble(Double.NaN)
+                        : p.path("lat").asDouble(Double.NaN);
+                    double lng = p.has("longitude") ? p.path("longitude").asDouble(Double.NaN)
+                        : p.path("lng").asDouble(Double.NaN);
+                    if (Double.isFinite(lat) && Double.isFinite(lng)) points.add(List.of(lat, lng));
+                }
             return points;
         } catch (ApiException e) { throw e; }
         catch (Exception e) { throw new ApiException(500, "轨迹读取失败"); }

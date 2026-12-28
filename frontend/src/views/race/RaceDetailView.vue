@@ -102,11 +102,16 @@ const shareCandidates = computed(() => {
 function openShare() {
   const all = shareCandidates.value;
   if (!all.length) {
-    message.info('暂无可分享的记录：先把你的参赛记录标注到本赛事（运动记录详情里可标注，自动识别的也可以），且记录需带 GPS 轨迹，再回来上传。');
+    message.info('暂无已标注到本赛事的记录：先把参赛记录标注到本赛事（运动记录详情里可标注，自动识别的也可以），再回来上传。');
+    return;
+  }
+  if (!all.some(c => c.hasRoute !== false)) {
+    message.info('已标注到本赛事的记录还没有 GPS 轨迹点：先打开该记录详情等轨迹同步完成，再回来上传。');
     return;
   }
   // 当前 TAB 组别没有候选、其他组别有时，自动切到记录所在组别，不再误报未标注
-  const preferred = currentRoute.value?.myCandidates[0] ?? all[0];
+  const preferred = currentRoute.value?.myCandidates.find(c => c.hasRoute !== false)
+    ?? all.find(c => c.hasRoute !== false) ?? all[0];
   if (preferred.category && preferred.category !== currentRoute.value?.category)
     activeCategory.value = preferred.category;
   shareActivityId.value = preferred.activityId;
@@ -138,6 +143,13 @@ function withdrawShare() {
   });
 }
 const fmtKm = (m?: number) => m == null ? '-' : (m / 1000).toFixed(2) + ' km';
+// 候选记录 startTime 为 UTC 存储的无时区时间，显示转 Asia/Shanghai（原直接截取会慢 8 小时）
+const fmtCandidateTime = (t: string) => {
+  const d = new Date(t.replace(' ', 'T').replace(/Z$/, '') + 'Z');
+  if (Number.isNaN(d.getTime())) return t.replace('T', ' ').slice(0, 16);
+  return d.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false,
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).replace(/\//g, '-');
+};
 onMounted(load);
 </script>
 
@@ -249,10 +261,10 @@ onMounted(load);
         心率、配速、时间等其他数据不会公开。你可以随时在本页撤回。
       </p>
       <label v-for="c in shareCandidates" :key="c.activityId" class="candidate">
-        <input type="radio" name="share-activity" :value="c.activityId" v-model="shareActivityId" />
-        <span>{{ c.startTime.replace('T', ' ').slice(0, 16) }}</span>
+        <input type="radio" name="share-activity" :value="c.activityId" v-model="shareActivityId" :disabled="c.hasRoute === false" />
+        <span>{{ fmtCandidateTime(c.startTime) }}</span>
         <span v-if="c.category" class="candidate-cat">{{ categoryLabel(c.category) }}</span>
-        <span class="candidate-dist">{{ fmtKm(c.distanceM) }}</span>
+        <span class="candidate-dist">{{ fmtKm(c.distanceM) }}{{ c.hasRoute === false ? ' · 无GPS轨迹' : '' }}</span>
       </label>
       <div class="share-actions">
         <a-button @click="shareOpen = false">取消</a-button>

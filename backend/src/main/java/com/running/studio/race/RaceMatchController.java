@@ -28,11 +28,22 @@ public class RaceMatchController {
         return ApiResponse.success(service.rescan(CurrentUser.id(auth)));
     }
 
-    /** 手动标注赛事下拉搜索；nearDate 传活动日期时按日期接近度排序。 */
+    /** 手动标注资格：全满足（距离达标/日期对应/GPS 存在/当日同城有赛事）才 eligible。 */
+    @GetMapping("/{id}/race-tag-eligibility")
+    public ApiResponse<RaceMatchService.TagEligibility> eligibility(
+            Authentication auth, @PathVariable @Positive Long id) {
+        return ApiResponse.success(service.tagEligibility(CurrentUser.id(auth), id));
+    }
+
+    /** 手动标注赛事列表：传 activityId 时只显示同城同日距离达标赛事。 */
     @GetMapping("/race-options")
     public ApiResponse<List<RaceMatchService.RaceOption>> options(
+            Authentication auth,
             @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Long activityId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate nearDate) {
+        if (activityId != null)
+            return ApiResponse.success(service.optionsForActivity(CurrentUser.id(auth), activityId, keyword));
         return ApiResponse.success(service.options(keyword, nearDate));
     }
 

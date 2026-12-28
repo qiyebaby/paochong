@@ -53,7 +53,7 @@ export function weekday(date?: string): string {
   return '周' + '日一二三四五六'[new Date(date + 'T00:00:00').getDay()];
 }
 
-export interface RaceRouteCandidate { activityId: number; startTime: string; distanceM?: number; category?: string }
+export interface RaceRouteCandidate { activityId: number; startTime: string; distanceM?: number; category?: string; hasRoute?: boolean }
 export interface RaceRouteCategory {
   category: string; distanceM: number; sampleCount: number;
   points: [number, number][]; officialImageUrl?: string;
