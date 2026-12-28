@@ -146,6 +146,7 @@ onMounted(load);
         <p>{{ race.raceDate ? race.raceDate + ' ' + weekday(race.raceDate) : '日期待官方确认' }}
           <span v-if="race.startTime"> · {{ race.startTime }} 起跑</span>
           · {{ [race.province, race.city, race.district].filter(Boolean).join('·') || '地点待官方确认' }}</p>
+        <p v-if="race.intro" class="hero-intro">{{ race.intro }}</p>
         <p v-if="race.statusNote" class="warn">{{ race.statusNote }}</p>
       </div>
       <div class="actions">
@@ -255,31 +256,34 @@ onMounted(load);
 <style scoped>
 .race-detail{display:flex;flex-direction:column;gap:14px}
 .panel{width:100%;background:var(--surface,#fff);border:1px solid var(--border,#e5e7eb);border-radius:14px;padding:14px 18px}
-.hero{display:flex;justify-content:space-between;gap:14px;align-items:center;padding:10px 18px;background:linear-gradient(120deg,#e9f5ed,#f6f9f7);color:#26352d}
+.hero{display:flex;justify-content:space-between;gap:22px;align-items:center;padding:18px 22px;background:linear-gradient(120deg,#e9f5ed,#f6f9f7);color:#26352d}
 :global([data-theme='dark'] .hero){background:linear-gradient(120deg,#123324,#0f1f17);color:#e6f2ea}
-.hero h1{margin:0 0 3px;font-size:20px;line-height:1.3;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-.hero p{margin:0;color:#5b6f62}
+.hero h1{margin:0 0 8px;font-size:26px;line-height:1.3;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.hero p{margin:0;color:#5b6f62;font-size:15px;line-height:1.6}
+.hero-intro{margin-top:10px!important;font-size:14.5px;line-height:1.75;color:#43564a!important;max-width:860px}
+:global([data-theme='dark'] .hero-intro){color:#c2d8c9!important}
 :global([data-theme='dark'] .hero p){color:#a9c4b2}
 .warn{color:#d97706!important;margin-top:6px!important}
 .actions{display:flex;gap:8px;flex-shrink:0;flex-wrap:wrap;align-items:center}
-h2{margin:0;font-size:17px}
-.hero-thumb{width:144px;aspect-ratio:16/9;object-fit:cover;border-radius:12px;flex-shrink:0}
+h2{margin:0;font-size:18px}
+.hero-thumb{width:248px;aspect-ratio:16/9;object-fit:cover;border-radius:12px;flex-shrink:0}
 .hero-main{flex:1;min-width:0}
 .fav-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border:0;border-radius:50%;background:transparent;cursor:pointer;padding:0}
 .fav-btn:hover{background:rgba(245,166,35,.14)}
-.archive-list{margin-top:6px;display:grid;grid-template-columns:1fr 1fr;gap:0 22px}
+.archive-list{margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:4px 28px;flex:1;align-content:space-evenly}
 @media(max-width:640px){.archive-list{grid-template-columns:1fr}}
-.kv-row{display:flex;align-items:center;gap:8px;min-height:36px;padding:5px 0;border-bottom:1px solid var(--border,#eef1ee);min-width:0}
+.kv-row{display:flex;align-items:center;gap:9px;min-height:46px;padding:8px 0;border-bottom:1px solid var(--border,#eef1ee);min-width:0}
 
 .kv-icon{flex:0 0 20px;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;color:#2e7d4f}
 :global([data-theme='dark'] .kv-icon){color:#7bc79a}
 .kv-icon svg{width:16px!important;height:16px!important;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.kv-label{flex:0 0 68px;font-size:13px;color:var(--muted,#7d8f83);white-space:nowrap}
-.kv-value{flex:1;min-width:0;font-size:14px;font-weight:600;line-height:1.45;overflow-wrap:anywhere}
+.kv-label{flex:0 0 72px;font-size:13.5px;color:var(--muted,#7d8f83);white-space:nowrap}
+.kv-value{flex:1;min-width:0;font-size:15px;font-weight:600;line-height:1.45;overflow-wrap:anywhere}
 .verified{font-weight:400;color:var(--muted,#84938a);font-size:12px}
-.course-intro{margin:8px 0 4px;font-size:14px;line-height:1.7;color:var(--text,#26352d)}
+.course-intro{margin:12px 0 6px;font-size:14.5px;line-height:1.8;color:var(--text,#26352d)}
 .course-intro.muted{color:var(--muted,#84938a);font-size:13px}
-.detail-columns{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
+.detail-columns{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:stretch}
+.route-panel,.profile-panel{display:flex;flex-direction:column;height:100%}
 @media(max-width:1100px){.detail-columns{grid-template-columns:1fr}}
 .route-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .route-switch{display:inline-flex;background:var(--soft,#eef3f0);border-radius:99px;padding:3px}
@@ -289,9 +293,9 @@ h2{margin:0;font-size:17px}
 .category-tabs button{border:0;background:none;cursor:pointer;padding:8px 2px;font-size:15px;color:var(--muted,#5b6f62);border-bottom:2px solid transparent;margin-bottom:-1px}
 .category-tabs button.on{color:var(--text,#26352d);font-weight:700;border-bottom-color:#6d4fc2}
 .route-note{margin:10px 0;padding:6px 10px;border-left:3px solid #6d4fc2;background:rgba(109,79,194,.07);border-radius:0 8px 8px 0;color:var(--muted,#5b6f62);font-size:12px;line-height:1.5}
-.route-empty{height:420px;display:flex;align-items:center;justify-content:center;color:var(--muted,#84938a);background:var(--soft,#f3f6f4);border-radius:10px;font-size:14px;padding:20px;text-align:center}
+.route-empty{flex:1;min-height:420px;display:flex;align-items:center;justify-content:center;color:var(--muted,#84938a);background:var(--soft,#f3f6f4);border-radius:10px;font-size:14px;padding:20px;text-align:center}
 .official-img{width:100%;max-height:560px;object-fit:contain;background:var(--soft,#f3f6f4);border-radius:10px}
-.profile-upload{display:flex;align-items:center;gap:10px;margin-top:14px;padding-top:14px;border-top:1px solid var(--border,#eef1ee)}
+.profile-upload{display:flex;align-items:center;gap:10px;margin-top:auto;padding-top:16px;border-top:1px solid var(--border,#eef1ee)}
 .upload-btn{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 16px;border:1px solid #2e7d4f;border-radius:8px;background:#2e7d4f;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
 .upload-btn:hover{background:#276b43}
 .upload-btn svg{width:16px!important;height:16px!important;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
