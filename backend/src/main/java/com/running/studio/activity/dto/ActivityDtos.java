@@ -25,7 +25,8 @@ public final class ActivityDtos {
         BigDecimal distanceM,Integer durationS,Integer movingDurationS,BigDecimal averagePaceSeconds,String paceBasis,
         Integer averageHeartRate,Integer maxHeartRate,Integer averageCadence,BigDecimal totalAscent,BigDecimal calories,
         BigDecimal vo2max,BigDecimal trainingLoadValue,String notes,int version,boolean editable,boolean gpsAvailable,boolean samplesAvailable,
-        Instant createdAt,Instant updatedAt,String trainingCode,String trainingKind,String trainingLabel,String trainingLabelEn,String routeStatus) {}
+        Instant createdAt,Instant updatedAt,String trainingCode,String trainingKind,String trainingLabel,String trainingLabelEn,String routeStatus,
+        Long raceEventId,String raceName,String raceShortName,String raceCategory,String raceMatchType) {}
     public record Summary(long runCount,BigDecimal distanceM,Long durationS,long distanceSamples,long durationSamples) {}
     public record Page(List<View> records,long total,int page,int pageSize,Summary summary) {}
 }

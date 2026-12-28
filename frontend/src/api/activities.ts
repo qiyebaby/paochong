@@ -7,4 +7,10 @@ export const activityApi={
   create:(input:ActivityInput)=>send<Activity>('POST','/activities',input),
   update:(id:string,input:ActivityInput)=>send<Activity>('PUT','/activities/'+id,input),
   delete:(id:string,version:number)=>send<void>('DELETE','/activities/'+id,undefined,{params:{version}}),
+  // 赛事标注：存量补匹配 / 手动标注下拉 / 手动标注 / 取消标注（接口在 /api/activities/** 下，running:access 即可）
+  raceRescan:()=>send<{scanned:number;matched:number;newlyTagged:number}>('POST','/activities/race-match/rescan'),
+  raceOptions:(keyword:string,nearDate?:string)=>get<RaceOption[]>('/activities/race-options?keyword='+encodeURIComponent(keyword)+(nearDate?'&nearDate='+nearDate:'')),
+  raceTag:(id:string,raceEventId:number,category:string)=>send<void>('PUT','/activities/'+id+'/race-match',{raceEventId,category}),
+  raceDismiss:(id:string)=>send<void>('DELETE','/activities/'+id+'/race-match'),
 };
+export interface RaceOption { id:number;name:string;shortName?:string|null;raceDate?:string|null;city?:string|null;events?:string|null;categories:{label:string;distanceM:number}[] }

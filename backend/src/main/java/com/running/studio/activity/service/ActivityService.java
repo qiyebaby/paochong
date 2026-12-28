@@ -28,6 +28,8 @@ public class ActivityService {
     private final ActivityHardDelete hardDelete;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.running.studio.race.RaceMatchService raceMatch;
     // 华为推导基准缓存（用户 -> [基准, 过期毫秒]），列表逐行推导不重复查库
     private final java.util.concurrent.ConcurrentHashMap<Long,long[]> huaweiBaseCache=new java.util.concurrent.ConcurrentHashMap<>();
     public record Deleted(Long user,Long id,Long device,String externalId) {}
@@ -99,7 +101,13 @@ public class ActivityService {
             if(derived!=null){trainingCode=derived.code();trainingKind="focus";
                 trainingLabel=derived.label();trainingLabelEn=derived.english();}
         }
-        return new View(row.getId().toString(),row.getActivityName(),row.getSportType(),row.getProviderCode(),SOURCES.getOrDefault(row.getProviderCode(),row.getProviderCode()),instant(row.getStartTime()),row.getDistanceM(),row.getDurationS(),row.getMovingDurationS(),pace,pace==null?"UNKNOWN":"RECORDED_TIME",row.getAverageHeartRate(),row.getMaxHeartRate(),row.getAverageCadence(),row.getTotalAscent(),row.getCalories(),row.getVo2max(),row.getTrainingLoadValue(),row.getNotes(),row.getVersion(),"MANUAL".equals(row.getProviderCode()),"AVAILABLE".equals(row.getRouteStatus()),files!=null&&files.hasSamples(row.getUserId(),row.getId()),instant(row.getCreatedAt()),instant(row.getUpdatedAt()),trainingCode,trainingKind,trainingLabel,trainingLabelEn,row.getRouteStatus()==null?"NOT_FETCHED":row.getRouteStatus());
+        String raceName=null,raceShortName=null;
+        if(row.getRaceEventId()!=null&&jdbc!=null){
+            var names=jdbc.queryForList("SELECT name,short_name FROM race_event WHERE id=?",row.getRaceEventId());
+            if(!names.isEmpty()){Object n=names.get(0).get("name"),sn=names.get(0).get("short_name");
+                raceName=n==null?null:n.toString();raceShortName=sn==null?null:sn.toString();}
+        }
+        return new View(row.getId().toString(),row.getActivityName(),row.getSportType(),row.getProviderCode(),SOURCES.getOrDefault(row.getProviderCode(),row.getProviderCode()),instant(row.getStartTime()),row.getDistanceM(),row.getDurationS(),row.getMovingDurationS(),pace,pace==null?"UNKNOWN":"RECORDED_TIME",row.getAverageHeartRate(),row.getMaxHeartRate(),row.getAverageCadence(),row.getTotalAscent(),row.getCalories(),row.getVo2max(),row.getTrainingLoadValue(),row.getNotes(),row.getVersion(),"MANUAL".equals(row.getProviderCode()),"AVAILABLE".equals(row.getRouteStatus()),files!=null&&files.hasSamples(row.getUserId(),row.getId()),instant(row.getCreatedAt()),instant(row.getUpdatedAt()),trainingCode,trainingKind,trainingLabel,trainingLabelEn,row.getRouteStatus()==null?"NOT_FETCHED":row.getRouteStatus(),row.getRaceEventId(),raceName,raceShortName,row.getRaceCategory(),row.getRaceMatchType());
     }
     private void fill(RunningActivity row,Write input) {
         if(input.movingDurationS()!=null&&input.movingDurationS()>input.durationS()) throw new ApiException(400,"移动时长不能大于计时时长");
@@ -109,7 +117,7 @@ public class ActivityService {
     }
     @Transactional public View create(Long user,Write input) {
         if(input.version()!=null) throw new ApiException(400,"新增记录不接受版本或来源字段");
-        var row=new RunningActivity();row.setUserId(user);row.setProviderCode("MANUAL");row.setExternalActivityId(UUID.randomUUID().toString());row.setVersion(0);row.setDeleted(false);row.setCreatedAt(now());fill(row,input);mapper.insert(row);return view(row);
+        var row=new RunningActivity();row.setUserId(user);row.setProviderCode("MANUAL");row.setExternalActivityId(UUID.randomUUID().toString());row.setVersion(0);row.setDeleted(false);row.setCreatedAt(now());fill(row,input);mapper.insert(row);if(raceMatch!=null)raceMatch.tryMatch(user,row.getId());return get(user,row.getId());
     }
     @Transactional public View update(Long user,Long id,Write input) {
         var row=owned(user,id);if(!"MANUAL".equals(row.getProviderCode())) throw new ApiException(409,"设备或导入来源的记录暂不支持手工改写");
@@ -120,7 +128,7 @@ public class ActivityService {
             .set("distance_m",row.getDistanceM()).set("duration_s",row.getDurationS()).set("moving_duration_s",row.getMovingDurationS())
             .set("average_heart_rate",row.getAverageHeartRate()).set("max_heart_rate",row.getMaxHeartRate()).set("average_cadence",row.getAverageCadence())
             .set("total_ascent",row.getTotalAscent()).set("calories",row.getCalories()).set("notes",row.getNotes()).set("version",row.getVersion()).set("updated_at",row.getUpdatedAt()));
-        if(changed!=1) throw new ApiException(409,"记录已被修改，请刷新后重试");return get(user,id);
+        if(changed!=1) throw new ApiException(409,"记录已被修改，请刷新后重试");if(raceMatch!=null)raceMatch.tryMatch(user,id);return get(user,id);
     }
     @Transactional public void delete(Long user,Long id,int version) {
         var row=owned(user,id);

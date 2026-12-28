@@ -31,6 +31,10 @@ public class RunningActivity {
     private String trainingLabel;
     private String trainingLabelEn;
     private String routeStatus;
+    private Long raceEventId;
+    private String raceCategory;
+    private String raceMatchType;
+    private Boolean raceMatchDismissed;
     private String notes;
     private Integer version;
     private Boolean deleted;
@@ -45,6 +49,14 @@ public class RunningActivity {
     public void setTrainingLabel(String value) { this.trainingLabel = value; }
     public String getTrainingLabelEn() { return trainingLabelEn; }
     public void setTrainingLabelEn(String value) { this.trainingLabelEn = value; }
+    public Long getRaceEventId() { return raceEventId; }
+    public void setRaceEventId(Long value) { this.raceEventId = value; }
+    public String getRaceCategory() { return raceCategory; }
+    public void setRaceCategory(String value) { this.raceCategory = value; }
+    public String getRaceMatchType() { return raceMatchType; }
+    public void setRaceMatchType(String value) { this.raceMatchType = value; }
+    public Boolean getRaceMatchDismissed() { return raceMatchDismissed; }
+    public void setRaceMatchDismissed(Boolean value) { this.raceMatchDismissed = value; }
     public String getRouteStatus() { return routeStatus; }
     public void setRouteStatus(String value) { this.routeStatus = value; }
     public Long getId() { return id; }

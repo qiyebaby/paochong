@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onBeforeUnmount, onActivated, onDeactivated, reactive, ref, watch } from 'vue';
 import {byBrandOrder} from '../../brand-order';
 import { useRouter } from 'vue-router';
-import { Button, DatePicker, Empty, Pagination, Select, Spin } from 'ant-design-vue';
+import { Button, DatePicker, Empty, Pagination, Select, Spin, message } from 'ant-design-vue';
 import {toastOnError} from '../../error-toast';
 import StudioIcon from '../../components/StudioIcon.vue';
 import ActivityRecordCard from './ActivityRecordCard.vue';
@@ -21,6 +21,18 @@ const router = useRouter(); const tabs = useTabsStore(); const auth = useAuthSto
 const data = ref<ActivityPage>(); const loading = ref(false); const inFlight = ref(false); const error = ref('');toastOnError(error); const page = ref(1); const size = ref(10); const compact = ref(readCompactView()); const updatedAt = ref('');
 watch(compact,saveCompactView,{immediate:true});
 const recordsScroll = ref<HTMLElement>();
+const rescanning = ref(false);
+async function rescanRaces() {
+    rescanning.value = true;
+    try {
+        const result = await activityApi.raceRescan();
+        message.success(result.newlyTagged > 0
+            ? '赛事识别完成：新增标注 ' + result.newlyTagged + ' 条（共 ' + result.matched + ' 条已标注）'
+            : '赛事识别完成：没有新的赛事记录（共 ' + result.matched + ' 条已标注）');
+        await load(true);
+    } catch (cause) { message.error(errorMessage(cause)); }
+    finally { rescanning.value = false; }
+}
 type Period = 'TODAY' | 'WEEK' | 'MONTH' | 'YEAR' | 'ALL' | 'CUSTOM';
 const period = ref<Period>('ALL');
 const periods: { value: Period; label: string }[] = [{ value: 'TODAY', label: '当天' }, { value: 'WEEK', label: '本周' }, { value: 'MONTH', label: '本月' }, { value: 'YEAR', label: '今年' }, { value: 'ALL', label: '全部' }, { value: 'CUSTOM', label: '自定义' }];
@@ -89,7 +101,8 @@ onMounted(()=>{ void loadSources(); start(); }); onActivated(()=>{ void loadSour
                 <div><strong>{{ hasFilters ? '筛选结果' : '全部运动' }}</strong><span aria-live="polite">{{ data?.total ?? 0 }}
                         条记录</span><AutoSyncStatus :provider-filter="form.provider"/><span class="records-updated" v-if="updatedAt">{{ error ? '上次成功更新' : '更新于' }}
                         {{ updatedAt }}</span></div>
-                <div class="records-list-options"><Button size="small" :aria-pressed="compact"
+                <div class="records-list-options"><Button size="small" :loading="rescanning"
+                        title="按日期、距离和轨迹起点扫描全部记录，自动标注马拉松赛事" @click="rescanRaces">识别赛事</Button><Button size="small" :aria-pressed="compact"
                         @click="compact = !compact">{{ compact ? '舒适视图' : '紧凑视图' }}</Button><Select :value="sortValue"
                         aria-label="记录排序" :options="sorts" @change="value => sortRecords(String(value))" /></div>
             </div>

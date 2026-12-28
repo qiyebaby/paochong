@@ -22,6 +22,7 @@ import ActivityCompleteData from './ActivityCompleteData.vue';
 import ActivitySeriesChart from './ActivitySeriesChart.vue';
 import {fitSeries,gapPaceSeconds,lapSeries,seriesFor,sampleSourceLabel,bestPaceOf,type ActivitySamples} from './overview-data';
 import ActivityEditor from './ActivityEditor.vue';
+import ActivityRaceTagModal from './ActivityRaceTagModal.vue';
 import {activityTabTitle} from './tab-title';
 import {closeWorkspaceTab} from '../../router/tab-navigation';
 import {clubApi,sharedDetailApi,type SharedFullDetail} from '../../api/club';
@@ -31,7 +32,7 @@ const shared=ref<SharedFullDetail>();
 const ownGpsMode=ref<string>('DEFAULT');
 const sharing=computed(()=>shared.value?.sharing??{detail:true,heartRate:true,dynamics:true,gps:true,gpsDisplayMode:ownGpsMode.value});
 const backPath=computed(()=>{const from=routeQuery.query.from;return typeof from==='string'&&from.startsWith('/')?from:(props.ownerId?'/profile/friend/'+props.ownerId:'/activities');});
-const backLabel=computed(()=>backPath.value.startsWith('/club/')?'返回跑团':props.ownerId?'返回跑友主页':'返回列表'); const tabs = useTabsStore(); const data = ref<Activity>(); const summary = ref<CorosSummary>({}); const loading = ref(false); const error = ref(''); const feedback = ref(''); const editorOpen = ref(false); const deleteOpen = ref(false); const removing = ref(false); let request = 0; let active = false;
+const backLabel=computed(()=>backPath.value.startsWith('/club/')?'返回跑团':props.ownerId?'返回跑友主页':'返回列表'); const tabs = useTabsStore(); const data = ref<Activity>(); const summary = ref<CorosSummary>({}); const loading = ref(false); const error = ref(''); const feedback = ref(''); const editorOpen = ref(false); const raceTagOpen = ref(false); const deleteOpen = ref(false); const removing = ref(false); let request = 0; let active = false;
 const detail=ref<CorosDetail>();const route=ref<ActivityRoute>();const samples=ref<ActivitySamples>();const extraError=ref('');const selectedTab=ref('overview');let timer:ReturnType<typeof setInterval>|undefined;
 const sampled=computed(()=>fitSeries(samples.value)),laps=computed(()=>lapSeries(detail.value));const paceSeries=computed(()=>seriesFor('pace',sampled.value,laps.value,samples.value?.source)),heartSeries=computed(()=>seriesFor('heartRate',sampled.value,laps.value,samples.value?.source));const sampleSource=computed(()=>sampleSourceLabel(samples.value?.source));const bestPace=computed(()=>bestPaceOf(paceSeries.value.points)??samples.value?.bestPaceSeconds??null);
 // 等强/调整配速：高驰 summary 已有则保持；佳明 FIT 无此字段，按采样坡度 Minetti 模型计算补齐
@@ -121,7 +122,7 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);wa
         <Spin :spinning="loading"><template v-if="display">
                 <p v-if="sharedMode&&shared&&!sharing.detail" class="shared-owner">对方未开放详细指标，仅显示基础数据</p><ActivityOverviewHeader :activity="display" :average-pace="averagePace"/>
                 <Tabs v-model:active-key="selectedTab" class="activity-overview-tabs" :destroy-inactive-tab-pane="true">
-                    <template #rightExtra><div class="detail-tab-actions"><Button size="small" @click="router.push(backPath)">{{backLabel}}</Button><Button v-if="!sharedMode&&display.editable" size="small" @click="editorOpen=true">编辑</Button><Button v-if="!sharedMode" size="small" danger @click="deleteOpen=true">删除</Button></div></template>
+                    <template #rightExtra><div class="detail-tab-actions"><Button size="small" @click="router.push(backPath)">{{backLabel}}</Button><Button v-if="!sharedMode" size="small" @click="raceTagOpen=true">{{display.raceEventId!=null?'赛事标注':'标注赛事'}}</Button><Button v-if="!sharedMode&&display.editable" size="small" @click="editorOpen=true">编辑</Button><Button v-if="!sharedMode" size="small" danger @click="deleteOpen=true">删除</Button></div></template>
                     <Tabs.TabPane key="overview"><template #tab><span class="detail-tab-label"><StudioIcon name="dashboard"/>运动概览</span></template><ActivityOverview :activity="display" :summary="effectiveSummary" :average-pace="averagePace" :detail="detail" :route="route" :samples="samples" :loading="loading" :route-error="extraError" :hide-heart-chart="sharedMode&&!sharing.heartRate" :hide-pace-chart="sharedMode&&!sharing.detail" :gps-display-mode="sharing.gpsDisplayMode"/></Tabs.TabPane>
                     <Tabs.TabPane v-if="!sharedMode||sharing.detail" key="laps"><template #tab><span class="detail-tab-label"><StudioIcon name="list"/>分圈详情</span></template><ActivityLapSegments :samples="samples?.samples" :detail="detail" :fit-laps="samples?.laps"/></Tabs.TabPane>
                     <Tabs.TabPane v-if="!sharedMode||sharing.detail&&sharing.heartRate" key="zones"><template #tab><span class="detail-tab-label"><StudioIcon name="zones"/>跑步分区</span></template><ActivityHeartZones :activity-id="String(props.id)" :zones="sharedMode?shared?.heartRateZones:undefined" :owner-nickname="sharedMode&&!shared?.self?shared?.ownerNickname:undefined"/></Tabs.TabPane>
@@ -136,6 +137,7 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);wa
             <Empty v-else-if="!loading" :image="Empty.PRESENTED_IMAGE_SIMPLE" description="运动记录不存在或暂时无法读取" />
         </Spin>
         <ActivityEditor v-model:open="editorOpen" :activity="data" @saved="saved" />
+        <ActivityRaceTagModal v-model:open="raceTagOpen" :activity="data" @saved="saved" />
         <Modal v-model:open="deleteOpen" title="删除运动记录" ok-text="删除" cancel-text="取消" :confirm-loading="removing"
             :ok-button-props="{ danger: true }" @ok="remove">
             <p>确定永久删除此记录及本地详情、轨迹缓存？设备来源记录重新同步后会作为新记录导入，运动平台上的原始记录保留。</p>
