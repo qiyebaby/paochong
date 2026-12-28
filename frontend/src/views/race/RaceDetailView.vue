@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { message, Modal, Button as AButton, Tag as ATag, Modal as AModal } from 'ant-design-vue';
 import {
   raceApi, raceRouteApi, statusColor, weekday,
-  type Race, type RaceAnnouncement, type RaceRouteCategory,
+  type Race, type RaceAnnouncement, type RaceEdition, type RaceRouteCategory,
 } from '../../api/race';
 import { errorMessage } from '../../api/client';
 import defaultRaceImage from '../../assets/images/race-default.svg';
@@ -11,6 +12,9 @@ import RaceRouteMap from './RaceRouteMap.vue';
 import ActivitySeriesChart from '../activities/ActivitySeriesChart.vue';
 
 const props = defineProps<{ id: string }>();
+const route = useRoute();
+const router = useRouter();
+const editions = ref<RaceEdition[]>([]);
 const race = ref<Race | null>(null);
 const announcements = ref<RaceAnnouncement[]>([]);
 const routeCategories = ref<RaceRouteCategory[]>([]);
@@ -77,7 +81,7 @@ const hasAnnouncements = computed(() => announcements.value.length > 0);
 async function load() {
   try {
     const d = await raceApi.detail(props.id);
-    race.value = d.race; announcements.value = d.announcements;
+    race.value = d.race; announcements.value = d.announcements; editions.value = d.editions ?? [];
     const route = await raceRouteApi.view(d.race.id);
     routeCategories.value = route.categories;
     if (!routeCategories.value.some(c => c.category === activeCategory.value))
@@ -185,7 +189,18 @@ const summaryItems = computed(() => {
     { label: '最大坡度', value: num(m.maxGradePercent, '%', 1) },
   ];
 });
-onMounted(load);
+function switchEdition(e: RaceEdition) {
+  if (e.current || String(e.id) === props.id) return;
+  // 整页切到该届赛事（轨迹/档案/分圈/汇总/公告随详情接口刷新），保留当前组别，URL 同步可分享/后退
+  router.push({ path: `/races/${e.id}`,
+    query: activeCategory.value ? { category: activeCategory.value } : undefined });
+}
+onMounted(() => {
+  const q = route.query.category;
+  if (typeof q === 'string' && q) activeCategory.value = q;
+  load();
+});
+watch(() => props.id, () => { shareOpen.value = false; load(); });
 </script>
 
 <template>
@@ -218,6 +233,13 @@ onMounted(load);
             <button role="tab" :class="{ on: routeMode === 'measured' }" @click="routeMode = 'measured'">实测轨迹</button>
             <button role="tab" :class="{ on: routeMode === 'official' }" @click="routeMode = 'official'">官方图</button>
           </div>
+        </div>
+        <div v-if="editions.length" class="year-switch" role="tablist" aria-label="年份届次">
+          <button v-for="e in editions" :key="e.id" type="button" role="tab"
+            class="year-card" :class="{ on: e.current }" :title="e.name"
+            @click="switchEdition(e)">
+            <strong>{{ e.year }}</strong><span>{{ e.label }}</span>
+          </button>
         </div>
         <div v-if="routeCategories.length > 1" class="category-tabs" role="tablist" aria-label="组别">
           <button v-for="c in routeCategories" :key="c.category" role="tab"
@@ -394,6 +416,13 @@ h2{margin:0;font-size:18px}
 .route-switch{display:inline-flex;background:var(--soft,#eef3f0);border-radius:99px;padding:3px}
 .route-switch button{border:0;background:transparent;cursor:pointer;padding:5px 16px;border-radius:99px;font-size:13px;color:var(--muted,#5b6f62)}
 .route-switch button.on{background:#6d4fc2;color:#fff;font-weight:600}
+.year-switch{display:flex;gap:8px;margin-top:12px;overflow-x:auto;padding-bottom:2px}
+.year-card{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:1px;min-width:76px;padding:7px 12px;border:1px solid var(--border,#e5e7eb);border-radius:10px;background:var(--surface,#fff);cursor:pointer;color:var(--muted,#5b6f62)}
+.year-card strong{font-size:16px;line-height:1.25;color:var(--text,#26352d)}
+.year-card span{font-size:11.5px;line-height:1.3;white-space:nowrap}
+.year-card:hover{border-color:#2e7d4f}
+.year-card.on{border-color:#6d4fc2;background:rgba(109,79,194,.08);box-shadow:inset 0 0 0 1px #6d4fc2}
+.year-card.on strong{color:#6d4fc2}
 .category-tabs{display:flex;gap:22px;margin-top:12px;border-bottom:1px solid var(--border,#e5e7eb)}
 .category-tabs button{border:0;background:none;cursor:pointer;padding:8px 2px;font-size:15px;color:var(--muted,#5b6f62);border-bottom:2px solid transparent;margin-bottom:-1px}
 .category-tabs button.on{color:var(--text,#26352d);font-weight:700;border-bottom-color:#6d4fc2}

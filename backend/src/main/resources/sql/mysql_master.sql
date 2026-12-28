@@ -1148,3 +1148,4 @@ CREATE TABLE IF NOT EXISTS race_route_official (
 ALTER TABLE race_event ADD COLUMN course_intro VARCHAR(1000);
 ALTER TABLE race_event ADD COLUMN elevation_gain VARCHAR(50);
 ALTER TABLE race_event ADD COLUMN cutoff_time VARCHAR(50);
+ALTER TABLE race_event ADD COLUMN series_key VARCHAR(100);

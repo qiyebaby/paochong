@@ -213,7 +213,7 @@ class ImageGenerationIntegrationTest {
             ids[i] = races.adminCreate(new RaceService.RaceInput("生图测试马拉松" + i, null, null,
                 date.plusDays(i), "07:30", "江苏省", "城市" + i, null, null, null, null,
                 "全程马拉松", 10000, null, "A", null, null, null, null, null, null, null, null, null, null, null,
-                i == 3 ? "https://example.com/existing.jpg" : null, null, null, null, null));
+                i == 3 ? "https://example.com/existing.jpg" : null, null, null, null, null, null));
         var job = jobs.submitQuad("四宫格四城市地标", List.of(ids[0], ids[1], ids[2], ids[3]));
         var done = awaitJob(job.id());
         assertEquals("SUCCEEDED", done.status(), done.message());
@@ -251,7 +251,7 @@ class ImageGenerationIntegrationTest {
             ids.add(races.adminCreate(new RaceService.RaceInput("生图测试批量" + i, null, null,
                 date.plusDays(i), "07:30", "江苏省", "城市" + i, null, null, null, null,
                 "全程马拉松", 10000, null, "A", null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null)));
+                null, null, null, null, null, null)));
         var job = jobs.submitQuadBatch(List.of(
             new ImageGenerationJobService.GroupInput("第一组风景", ids.subList(0, 4)),
             new ImageGenerationJobService.GroupInput("FAILGROUP 第二组", ids.subList(4, 8)),
