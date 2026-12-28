@@ -36,7 +36,7 @@ class RaceIntegrationTest {
     private RaceService.RaceInput input(String name, LocalDate date, LocalDate rs, LocalDate re) {
         return new RaceService.RaceInput(name, null, null, date, "07:30", "江苏省", "无锡", null, null,
             null, null, "全程马拉松、半程马拉松", 35000, "金标", "A", null, rs, re, null, null,
-            "全马200元", "https://example.com", "https://example.com/reg", null, null, "https://example.com/src", null, null);
+            "全马200元", "https://example.com", "https://example.com/reg", null, null, "https://example.com/src", null, null, "沿太湖赛道，平坦快速。", "30-50 m", "3小时15分");
     }
 
     @Test void statusDerivationAndFavoriteReminder() {
@@ -118,7 +118,7 @@ class RaceIntegrationTest {
         long id = races.adminCreate(new RaceService.RaceInput("测试图片马拉松", null, null,
             RaceService.today().plusDays(30), "07:30", "海南省", "海口", null, null, null, null,
             "全程马拉松", 10000, null, "A", null, null, null, null, null, null, null, null, null, null, null,
-            "data:image/jpeg;base64,/9j/2Q==", "骑楼老街"));
+            "data:image/jpeg;base64,/9j/2Q==", "骑楼老街", null, null, null));
         org.junit.jupiter.api.Assertions.assertEquals("data:image/jpeg;base64,/9j/2Q==",
             races.detail(7, id).race().imageUrl());
         org.junit.jupiter.api.Assertions.assertEquals("骑楼老街", races.detail(7, id).race().landmark());

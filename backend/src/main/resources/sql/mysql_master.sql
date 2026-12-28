@@ -1143,3 +1143,8 @@ CREATE TABLE IF NOT EXISTS race_route_official (
   PRIMARY KEY (race_id, category),
   CONSTRAINT fk_race_route_official_race FOREIGN KEY (race_id) REFERENCES race_event(id) ON DELETE CASCADE
 );
+
+-- V009 赛道档案字段（见 V009__race_course_profile.sql）：赛道介绍/累计爬升/关门时间。
+ALTER TABLE race_event ADD COLUMN course_intro VARCHAR(1000);
+ALTER TABLE race_event ADD COLUMN elevation_gain VARCHAR(50);
+ALTER TABLE race_event ADD COLUMN cutoff_time VARCHAR(50);
