@@ -11,7 +11,7 @@ import {
 import AiRaceProposalTable from './AiRaceProposalTable.vue';
 import StudioIcon from '../../components/StudioIcon.vue';
 
-const activeTab = ref<'search' | 'complete' | 'chat'>('search');
+const activeTab = ref<'search' | 'complete' | 'chat'>('chat'); // 聊天优先：默认普通对话，不预设检索任务
 
 // ---- 模型配置状态：未配置明确引导去系统配置；读取失败不冒充未配置 ----
 const model = ref<AiModelSettings>();
@@ -88,7 +88,7 @@ const promptExamples = [
 async function runSearch() {
   const text = prompt.value.trim();
   if (!text || searching.value) return;
-  searching.value = true; searchResult.value = undefined; searchCards.value = [];
+  searching.value = true; taskPanelClosed.value = false; searchResult.value = undefined; searchCards.value = [];
   searchElapsed.start();
   try {
     const result = await aiRaceApi.search(text, selectedModel.value || undefined);
@@ -143,7 +143,7 @@ async function loadRaces() {
 }
 async function runComplete() {
   if (!selectedRaceId.value || completing.value) return;
-  completing.value = true; proposal.value = undefined; proposalSelected.value = []; appliedDone.value = false;
+  completing.value = true; taskPanelClosed.value = false; proposal.value = undefined; proposalSelected.value = []; appliedDone.value = false;
   completeElapsed.start();
   try {
     const result = await aiRaceApi.complete(selectedRaceId.value, selectedModel.value || undefined);
@@ -180,10 +180,21 @@ interface ChatEntry {
 const chatEntries = ref<ChatEntry[]>([]);
 const chatInput = ref('');
 const chatting = ref(false);
+// 当前聊天是否为明确任务（检索/补全/查询）：普通对话不显示步骤与右侧面板
+const chatTaskActive = ref(false);
+const taskPanelClosed = ref(false);
+function isTaskIntent(text: string): boolean {
+  const t = text.trim().toLowerCase();
+  if (/^(hi|hello|hey|你好|您好|哈喽|在吗|早上好|下午好|晚上好|谢谢|好的|嗯|ok)[\s!！。,.，~～?？]*$/.test(t)) return false;
+  return /(补全|补上|完善|检索|查找|搜一下|搜索|查一下|找一下|有哪些|统计|多少场|重复|异常|完整性|缺失|没有.*日期|报名时间|官网)/.test(t)
+    || (/(马拉松|半马|全马|赛事)/.test(t) && /(20\d\d|广东|上海|北京|江苏|浙江|福建|山东|四川|湖北|湖南|河南|河北|安徽|江西|陕西|重庆|天津)/.test(t));
+}
 async function sendChat() {
   const text = chatInput.value.trim();
   if (!text || chatting.value) return;
   chatInput.value = '';
+  chatTaskActive.value = isTaskIntent(text);
+  if (chatTaskActive.value) taskPanelClosed.value = false;
   chatEntries.value = [...chatEntries.value, { role: 'user', content: text, selected: [] }];
   chatting.value = true; chatElapsed.start();
   try {
@@ -199,7 +210,7 @@ async function sendChat() {
       entry.cards = result.races.map(race => ({ race, creating: false, createdId: null, duplicate: false }));
     chatEntries.value = [...chatEntries.value, entry];
   } catch (e) { toast.error(errorMessage(e), 6); }
-  finally { chatting.value = false; chatElapsed.stop(); }
+  finally { chatting.value = false; chatTaskActive.value = false; chatElapsed.stop(); }
 }
 async function applyChatProposal(entry: ChatEntry) {
   if (!entry.proposalToken || !entry.selected.length || entry.applying || entry.applied) return;
@@ -245,7 +256,7 @@ function snapshotSession() {
 function newSession() {
   activeSessionId.value = String(Date.now());
   chatEntries.value = []; chatInput.value = ''; prompt.value = '';
-  searchResult.value = undefined; searchCards.value = []; proposal.value = undefined;
+  searchResult.value = undefined; searchCards.value = []; proposal.value = undefined; taskPanelClosed.value = false;
   activeTab.value = 'chat';
 }
 function openSession(session: AiSession) {
@@ -280,15 +291,16 @@ function runQuick(key: string) {
 const busy = computed(() => searching.value || completing.value || chatting.value);
 const busySeconds = computed(() => searching.value ? searchElapsed.seconds.value
   : completing.value ? completeElapsed.seconds.value : chatElapsed.seconds.value);
+const taskBusy = computed(() => searching.value || completing.value || (chatting.value && chatTaskActive.value));
 const taskSteps = computed(() => {
-  const labels = activeTab.value === 'complete'
-    ? ['读取赛事当前数据', '搜索官方赛事公告', '读取赛事规程', '提取缺失字段', '与现有数据交叉核验']
-    : ['分析检索条件', '搜索官方赛事公告', '读取赛事规程', '提取赛事组别及规模', '数据交叉核验'];
-  return labels.map((label, i) => ({ label,
-    state: busy.value ? (i === 0 ? 'done' : i === 1 ? 'active' : 'pending') : 'done' }));
+  // 无后端流式阶段回报时只显示当前真实阶段，不写死五步假进度。
+  const label = completing.value ? '正在联网核验并生成补全方案…'
+    : searching.value ? '正在联网检索并交叉核验赛事信息…'
+    : '正在处理任务（检索 / 查询 / 分析）…';
+  return [{ label, state: 'active' as 'active' | 'done' | 'pending' }];
 });
-const hasTask = computed(() => busy.value || !!searchResult.value || !!proposal.value
-  || chatEntries.value.some(e => e.cards?.length || e.rows?.length));
+const hasTask = computed(() => !taskPanelClosed.value && (taskBusy.value || !!searchResult.value || !!proposal.value
+  || chatEntries.value.some(e => e.cards?.length || e.rows?.length)));
 const taskStats = computed(() => {
   if (searchResult.value) return {
     found: searchResult.value.identifiedCount,
@@ -302,12 +314,19 @@ const taskStats = computed(() => {
     pending: proposal.value.rows.filter(r => !isTrustedRow(r) && r.suggested).length,
     completeness: proposal.value.rows.length
       ? Math.round(proposal.value.rows.filter(r => r.current || r.suggested).length / proposal.value.rows.length * 100) : 0 };
+  const chatCards = chatEntries.value.flatMap(e => e.cards ?? []);
+  if (chatCards.length) return {
+    found: chatCards.length,
+    official: chatCards.flatMap(c => Object.values(c.race.fieldSources ?? {})).filter(f => f?.sourceUrl).length,
+    pending: chatCards.filter(c => c.race.conflicts.length).length,
+    completeness: Math.round(chatCards.reduce((sum, c) => sum + visibleFields(c.race).length, 0)
+      / (chatCards.length * AI_RACE_FIELDS.length) * 100) };
   return { found: 0, official: 0, pending: 0, completeness: 0 };
 });
 const taskSources = computed(() => searchResult.value?.sources ?? proposal.value?.sources ?? []);
 interface PreviewRow { label: string; value: string; state: 'confirmed' | 'pending' | 'missing' | 'conflict' }
 const previewRows = computed<PreviewRow[]>(() => {
-  const card = searchCards.value[0];
+  const card = searchCards.value[0] ?? chatEntries.value.flatMap(e => e.cards ?? [])[0];
   if (card) {
     const keys = ['name', 'raceDate', 'city', 'events', 'scale'];
     return keys.map(key => {
@@ -431,8 +450,8 @@ onMounted(() => {
         <div class="avatar ai-avatar"><StudioIcon name="run" /></div>
         <div class="msg-body">
           <div class="msg-name">跑虫 AI <span class="thinking"><i /><i /><i /></span></div>
-          <p class="msg-text muted">正在处理，已等待 {{ busySeconds }} 秒，复杂检索可能需要一两分钟，请勿重复提交。</p>
-          <ol class="steps">
+          <p class="msg-text muted">{{ taskBusy ? `正在处理，已等待 ${busySeconds} 秒，复杂检索可能需要一两分钟，请勿重复提交。` : '正在回复…' }}</p>
+          <ol v-if="taskBusy" class="steps">
             <li v-for="step in taskSteps" :key="step.label" :class="step.state">
               <span class="step-dot"><StudioIcon v-if="step.state === 'done'" name="check" /></span>{{ step.label }}
             </li>
@@ -606,7 +625,7 @@ onMounted(() => {
 
     <!-- 右：任务详情（有任务时展开） -->
     <aside v-if="hasTask" class="task-panel panel">
-      <div class="task-head"><h2>任务详情</h2><span class="tag" :class="busy ? 'warn' : 'success'">{{ busy ? '进行中' : '已完成' }}</span></div>
+      <div class="task-head"><h2>任务详情</h2><span class="task-head-actions"><span class="tag" :class="taskBusy ? 'warn' : 'success'">{{ taskBusy ? '进行中' : '已完成' }}</span><button class="task-close" title="收起任务面板" @click="taskPanelClosed = true">×</button></span></div>
       <div class="task-stats">
         <div><StudioIcon name="trophy" /><strong>{{ taskStats.found }}</strong><small>已发现赛事</small></div>
         <div><StudioIcon name="file" /><strong>{{ taskStats.official }}</strong><small>官方来源</small></div>
@@ -620,7 +639,7 @@ onMounted(() => {
           <a :href="s.url" target="_blank" rel="noopener noreferrer">{{ s.title || s.url }}</a>
         </li>
       </ul>
-      <p v-else class="muted small">{{ busy ? '正在检索来源…' : '本次任务暂无来源链接' }}</p>
+      <p v-else class="muted small">{{ taskBusy ? '正在检索来源…' : '本次任务暂无来源链接' }}</p>
       <h3>数据提取预览</h3>
       <div v-if="previewRows.length" class="preview-list">
         <div v-for="row in previewRows" :key="row.label" class="preview-row">
@@ -628,7 +647,7 @@ onMounted(() => {
           <em :class="row.state">{{ previewStateLabel[row.state] }}</em>
         </div>
       </div>
-      <p v-else class="muted small">{{ busy ? '提取完成后在此预览' : '暂无提取数据' }}</p>
+      <p v-else class="muted small">{{ taskBusy ? '提取完成后在此预览' : '暂无提取数据' }}</p>
       <RouterLink to="/admin/races" class="task-detail-link">查看赛事管理 →</RouterLink>
     </aside>
   </div>
@@ -776,7 +795,7 @@ onMounted(() => {
 /* 右任务面板 */
 .task-panel{padding:19px;position:sticky;top:16px;border-radius:16px}
 .task-head{display:flex;justify-content:space-between;align-items:center}
-.task-head h2{font-size:17px;margin:0}
+.task-head h2{font-size:17px;margin:0}.task-head-actions{display:flex;align-items:center;gap:8px}.task-close{background:none;border:none;cursor:pointer;color:var(--muted);font-size:18px;line-height:1;padding:2px 4px}.task-close:hover{color:var(--text)}
 .task-panel h3{font-size:14px;margin:21px 0 11px}
 .task-stats{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}
 .task-stats>div{border:1px solid var(--border);border-radius:13px;padding:14px;background:var(--soft);display:flex;flex-direction:column;gap:2px}

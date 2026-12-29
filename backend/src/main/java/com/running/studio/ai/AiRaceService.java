@@ -453,6 +453,12 @@ public class AiRaceService {
         if (messages == null || messages.isEmpty()) throw new ApiException(400, "请先输入问题");
         List<Message> context = AiModelService.truncate(messages, 12, 24000);
         if (context.isEmpty()) throw new ApiException(400, "请先输入问题");
+        String lastUserText = context.stream().filter(m -> "user".equals(m.role()))
+            .reduce((a, b) -> b).map(Message::content).orElse("");
+        // 聊天优先：问候/闲聊直接回复，不触发检索、补全或任务面板。
+        if (classifyIntent(lastUserText).equals("chat") && isGreeting(lastUserText))
+            return new ChatOutcome("你好，我是跑虫 AI 助手。可以直接和我聊天；需要查赛事、补全数据或统计分析时告诉我即可。",
+                "none", Map.of(), null, null);
         List<Message> prompt = new ArrayList<>();
         prompt.add(Message.system(chatSystemPrompt()));
         prompt.addAll(context);
@@ -460,8 +466,10 @@ public class AiRaceService {
         String reply = decision == null ? "" : decision.path("reply").asText("").trim();
         String action = decision == null ? "none" : decision.path("action").asText("none").trim();
         JsonNode params = decision == null ? null : decision.get("params");
-        String lastUser = context.stream().filter(m -> "user".equals(m.role()))
-            .reduce((a, b) -> b).map(Message::content).orElse("");
+        String lastUser = lastUserText;
+        // 规则守卫：无明确任务意图时模型不得擅自升级为检索/补全。
+        if (classifyIntent(lastUser).equals("chat") && ("search".equals(action) || "complete".equals(action)))
+            action = "none";
 
         switch (action) {
             case "stats", "missing", "duplicates", "anomalies", "visibility" -> {
@@ -502,6 +510,24 @@ public class AiRaceService {
                 return new ChatOutcome(reply, "none", Map.of(), null, null);
             }
         }
+    }
+
+    /** 意图分类：chat 普通对话；search 联网检索；complete 数据补全；query 库内查询/分析。 */
+    static String classifyIntent(String text) {
+        String t = text == null ? "" : text.trim().toLowerCase();
+        if (t.isEmpty() || isGreeting(t)) return "chat";
+        if (t.matches(".*(补全|补上|完善|缺失字段|填上|更新.*(报名|日期|规模|官网)).*")) return "complete";
+        if (t.matches(".*(检索|查找|搜一下|搜索|查一下|找一下|有哪些|什么时候|报名时间|官网|规程).*")
+                && t.matches(".*(马拉松|半马|全马|赛事|比赛|报名).*")) return "search";
+        if (t.matches(".*(统计|多少场|重复|异常|完整性|缺失|没有.*日期|为什么.*不显示|分析).*")) return "query";
+        if (t.matches(".*(马拉松|半马|全马|赛事).*") && t.matches(".*(20\\d\\d|广东|上海|北京|江苏|浙江|福建|山东|四川|湖北|湖南|河南|河北|安徽|江西|陕西|重庆|天津).*"))
+            return "search";
+        return "chat";
+    }
+
+    static boolean isGreeting(String text) {
+        String t = text == null ? "" : text.trim().toLowerCase().replaceAll("[\\s!！。,.，~～?？]+$", "");
+        return t.matches("(hi|hello|hey|你好|您好|哈喽|在吗|早上好|下午好|晚上好|谢谢|感谢|好的|好|嗯|ok|可以|知道了)");
     }
 
     private String chatSystemPrompt() {
