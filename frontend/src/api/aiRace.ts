@@ -111,11 +111,12 @@ export interface AiModelTestResult {
 export interface AiModelList { models: string[]; defaultModel: string; endpoint: string }
 
 export const aiRaceApi = {
-  modelList: () => get<AiModelList>('/admin/ai-race/models'),
+  // 后端拉模型总预算 20 秒，前端 25 秒在其后，避免先超时误报服务不可用。
+  modelList: () => get<AiModelList>('/admin/ai-race/models', { timeout: 25000 }),
   modelSettings: () => get<AiModelSettings>('/admin/settings/ai-model'),
   saveModelSettings: (body: AiModelSettingsInput) =>
     send<AiModelSettings>('PUT', '/admin/settings/ai-model', body),
-  testModel: () => send<AiModelTestResult>('POST', '/admin/settings/ai-model/test', {}, { timeout: 40000 }),
+  testModel: () => send<AiModelTestResult>('POST', '/admin/settings/ai-model/test', {}, { timeout: 25000 }),
   search: (prompt: string, model?: string) =>
     send<AiSearchResult>('POST', '/admin/ai-race/search', { prompt, model: model || undefined }, { timeout: AI_TIMEOUT }),
   complete: (raceId: number, model?: string) =>

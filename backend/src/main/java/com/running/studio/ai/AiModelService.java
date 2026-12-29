@@ -52,11 +52,18 @@ public class AiModelService {
     public interface Transport {
         Response send(Request request) throws Exception;
     }
-    public record Request(String method, String url, Map<String, String> headers, String body, int timeoutSeconds) {
+    /** probe=true（拉模型/测试连接）：timeoutSeconds 是含全部 TLS 档位的总预算，绝不逐档叠加。 */
+    public record Request(String method, String url, Map<String, String> headers, String body,
+                          int timeoutSeconds, boolean probe) {
+        public Request(String method, String url, Map<String, String> headers, String body, int timeoutSeconds) {
+            this(method, url, headers, body, timeoutSeconds, false);
+        }
         public Request(String url, Map<String, String> headers, String body, int timeoutSeconds) {
-            this("POST", url, headers, body, timeoutSeconds);
+            this("POST", url, headers, body, timeoutSeconds, false);
         }
     }
+    /** 拉模型/测试连接总超时上限（秒）：四档 TLS 共享此预算，前端 25 秒超时在其后。 */
+    static final int PROBE_BUDGET_SECONDS = 20;
     public record Response(int status, String body) {}
 
     private final Supplier<Config> configSupplier;
@@ -170,7 +177,7 @@ public class AiModelService {
         Response response;
         try {
             response = transport.send(new Request("GET", url, headers, null,
-                Math.min(30, Math.max(5, config.timeoutSeconds()))));
+                PROBE_BUDGET_SECONDS, true));
         } catch (Exception error) {
             throw new ApiException(502, "拉取模型列表失败：" + classify(error, config, url));
         }
@@ -238,8 +245,8 @@ public class AiModelService {
         try {
             Request request = buildRequest(config,
                 List.of(Message.user("ping，请只回复 pong")), new Options(false, false, true), 16, json);
-            Request timed = new Request(request.url(), request.headers(), request.body(),
-                Math.min(30, Math.max(5, config.timeoutSeconds())));
+            Request timed = new Request("POST", request.url(), request.headers(), request.body(),
+                PROBE_BUDGET_SECONDS, true);
             Response response = transport.send(timed);
             long elapsed = System.currentTimeMillis() - began;
             if (response.status() >= 200 && response.status() < 300) {
@@ -529,6 +536,7 @@ public class AiModelService {
     }
 
     interface ProfileSender { Response send(TlsProfile profile) throws Exception; }
+    interface BudgetSender { Response send(TlsProfile profile, long budgetMs) throws Exception; }
 
     /**
      * 握手失败自动降级：从该域名记住的成功档开始，失败依次试其余档位；
@@ -536,6 +544,17 @@ public class AiModelService {
      */
     static Response sendWithTlsFallback(String hostKey, ProfileSender sender,
                                         Map<String, Integer> remembered) throws Exception {
+        return sendWithTlsFallback(hostKey, (profile, budgetMs) -> sender.send(profile),
+            remembered, 0);
+    }
+
+    /**
+     * 握手失败自动降级：从记住的成功档开始依次试其余档位；非握手异常立即抛出。
+     * budgetMs>0（拉模型/测试连接）时为全部档位共享的总预算：每档只分到剩余预算的均分，
+     * 某档超时也降级下一档，总耗时不超预算，避免四档×单档超时叠加卡死前端。
+     */
+    static Response sendWithTlsFallback(String hostKey, BudgetSender sender,
+                                        Map<String, Integer> remembered, long budgetMs) throws Exception {
         TlsProfile[] profiles = TlsProfile.values();
         List<Integer> order = new ArrayList<>();
         int start = remembered.getOrDefault(hostKey, 0);
@@ -543,44 +562,75 @@ public class AiModelService {
         order.add(start);
         for (int i = 0; i < profiles.length; i++) if (i != start) order.add(i);
         List<String> tried = new ArrayList<>();
-        SSLHandshakeException last = null;
-        for (int index : order) {
+        SSLHandshakeException lastHandshake = null;
+        java.net.http.HttpTimeoutException lastTimeout = null;
+        long deadline = budgetMs > 0 ? System.nanoTime() + budgetMs * 1_000_000L : 0;
+        for (int pos = 0; pos < order.size(); pos++) {
+            int index = order.get(pos);
             TlsProfile profile = profiles[index];
+            long sliceMs = 0;
+            if (budgetMs > 0) {
+                long remainingMs = (deadline - System.nanoTime()) / 1_000_000L;
+                if (remainingMs <= 200) break;
+                sliceMs = Math.max(500, remainingMs / (order.size() - pos));
+            }
             tried.add(profile.label);
+            long began = System.currentTimeMillis();
             try {
-                Response response = sender.send(profile);
+                Response response = sender.send(profile, sliceMs);
+                log.info("AI 中转站 {} TLS 档位 {} 成功，耗时 {}ms", hostKey, profile.label,
+                    System.currentTimeMillis() - began);
                 if (remembered.put(hostKey, index) == null || index != start)
-                    log.info("AI 中转站 {} TLS 档位：{}", hostKey, profile.label);
+                    log.info("AI 中转站 {} 记住 TLS 档位：{}", hostKey, profile.label);
                 return response;
             } catch (SSLHandshakeException error) {
-                last = error;
-                log.warn("AI 中转站 {} TLS 档位 {} 握手失败，降级重试：{}",
-                    hostKey, profile.label, abbreviate(String.valueOf(error.getMessage()), 80));
+                lastHandshake = error;
+                log.warn("AI 中转站 {} TLS 档位 {} 握手失败（{}ms），降级重试：{}",
+                    hostKey, profile.label, System.currentTimeMillis() - began,
+                    abbreviate(String.valueOf(error.getMessage()), 80));
+            } catch (java.net.http.HttpTimeoutException error) {
+                if (budgetMs <= 0) throw error;
+                lastTimeout = error;
+                log.warn("AI 中转站 {} TLS 档位 {} 超时（{}ms），降级重试",
+                    hostKey, profile.label, System.currentTimeMillis() - began);
             }
         }
+        if (lastHandshake == null && lastTimeout != null)
+            throw new java.net.http.HttpTimeoutException(
+                "总超时 " + (budgetMs / 1000) + " 秒内未连通，已依次尝试 TLS 档位："
+                    + String.join(" → ", tried));
         TlsHandshakeFailure failure = new TlsHandshakeFailure(
-            (last == null ? "handshake_failure" : last.getMessage())
+            (lastHandshake == null ? "handshake_failure" : lastHandshake.getMessage())
                 + "；已依次尝试 TLS 档位：" + String.join(" → ", tried));
-        if (last != null) failure.initCause(last);
+        if (lastHandshake != null) failure.initCause(lastHandshake);
         throw failure;
     }
 
     static final class HttpTransport implements Transport {
         /** 按域名记住握手成功的 TLS 档位，后续请求直接用该档。 */
         private static final Map<String, Integer> REMEMBERED = new ConcurrentHashMap<>();
+        /** HttpClient 按域名+档位复用（JDK17 无 close，每请求新建会堆积线程/连接池）。 */
+        private static final Map<String, HttpClient> CLIENTS = new ConcurrentHashMap<>();
 
         @Override public Response send(Request request) throws Exception {
             URI uri = URI.create(request.url());
+            long budgetMs = request.probe() ? request.timeoutSeconds() * 1000L : 0;
             if (!"https".equalsIgnoreCase(uri.getScheme()))
-                return sendOnce(request, uri, null);
+                return sendOnce(request, uri, null, budgetMs);
             String hostKey = uri.getHost() == null ? request.url()
                 : uri.getHost() + (uri.getPort() > 0 ? ":" + uri.getPort() : "");
-            return sendWithTlsFallback(hostKey, profile -> sendOnce(request, uri, profile), REMEMBERED);
+            return sendWithTlsFallback(hostKey,
+                (profile, sliceMs) -> sendOnce(request, uri, profile, sliceMs),
+                REMEMBERED, budgetMs);
         }
 
-        private Response sendOnce(Request request, URI uri, TlsProfile profile) throws Exception {
+        private HttpClient client(URI uri, TlsProfile profile, boolean probe) throws Exception {
+            String key = (uri.getHost() == null ? "" : uri.getHost()) + "|"
+                + (profile == null ? "http" : profile.name()) + "|" + (probe ? "probe" : "chat");
+            HttpClient cached = CLIENTS.get(key);
+            if (cached != null) return cached;
             HttpClient.Builder clientBuilder = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(Math.min(15, request.timeoutSeconds())))
+                .connectTimeout(Duration.ofSeconds(probe ? 5 : 10))
                 .proxy(ProxySelector.getDefault())
                 .followRedirects(HttpClient.Redirect.NORMAL);
             if (profile != null) {
@@ -602,10 +652,18 @@ public class AiModelService {
                 }
                 clientBuilder.sslContext(context).sslParameters(ssl);
             }
-            HttpClient client = clientBuilder.build();
+            HttpClient built = clientBuilder.build();
+            if (CLIENTS.size() > 32) CLIENTS.clear();
+            CLIENTS.putIfAbsent(key, built);
+            return CLIENTS.get(key);
+        }
+
+        private Response sendOnce(Request request, URI uri, TlsProfile profile, long sliceMs) throws Exception {
+            HttpClient client = client(uri, profile, request.probe());
+            long timeoutMs = sliceMs > 0 ? sliceMs : request.timeoutSeconds() * 1000L;
             var builder = HttpRequest.newBuilder(uri)
                 .version(profile == null ? Version.HTTP_2 : profile.httpVersion)
-                .timeout(Duration.ofSeconds(request.timeoutSeconds()))
+                .timeout(Duration.ofMillis(Math.max(500, timeoutMs)))
                 .header("Accept", "application/json")
                 // 部分中转站/CDN 拦截 Java 默认 UA（403/握手异常），带浏览器 UA。
                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36");

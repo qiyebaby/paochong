@@ -35,12 +35,17 @@ export async function send<T>(method: 'POST'|'PUT'|'DELETE',path:string,data?:un
   if(response.data.code!==0)throw new Error(response.data.message||'接口返回异常');
   return response.data.data;
 }
-export async function get<T>(path: string): Promise<T> {
-  const response = await http.get<ApiResponse<T>>(path);
+export async function get<T>(path: string, config?: AxiosRequestConfig): Promise<T> {
+  const response = await http.get<ApiResponse<T>>(path, config);
   if (response.data.code !== 0) throw new Error(response.data.message || '接口返回异常');
   return response.data.data;
 }
 export function errorMessage(error: unknown): string {
-  if (axios.isAxiosError(error)) return error.response?.data?.message ?? (isBackendUnavailable(error) || isBackendSuspected(error) ? '服务暂时不可用，正在自动重连，请稍后再试' : '请求失败，请稍后重试');
+  if (axios.isAxiosError(error)) {
+    if (error.response?.data?.message) return error.response.data.message;
+    // 单个长请求超时（如拉模型）不等于服务重启，给明确超时提示。
+    if (error.code === 'ECONNABORTED') return '请求超时，请稍后重试（中转站响应慢或网络不通时会出现）';
+    return isBackendUnavailable(error) || isBackendSuspected(error) ? '服务暂时不可用，正在自动重连，请稍后再试' : '请求失败，请稍后重试';
+  }
   return error instanceof Error ? error.message : '服务暂时不可用';
 }
