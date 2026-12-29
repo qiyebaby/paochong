@@ -23,6 +23,7 @@ const rowSelection = computed(() => ({
   getCheckboxProps: (record: AiProposalRow) => ({ disabled: props.disabled || !selectable(record) }),
 }));
 
+const confidenceClass = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n >= 0.85 ? 'high' : Number.isFinite(n) && n >= 0.6 ? 'mid' : 'low'; };
 const statusLabel: Record<string, string> = {
   CONFIRMED: '已确认', TRUSTED: '可信', VERIFIED: '已核实', OFFICIAL: '官方来源',
   PENDING: '待确认', UNCONFIRMED: '待确认', CONFLICT: '有冲突', LOW: '低置信',
@@ -54,17 +55,18 @@ const statusClass = (status: string) => {
       <TableColumn title="字段" width="130">
         <template #default="{ record }">{{ record.label || aiRaceFieldLabel(record.field) }}</template>
       </TableColumn>
-      <TableColumn title="当前值" width="200">
-        <template #default="{ record }"><span :class="{ muted: !record.current }">{{ record.current || '（空）' }}</span></template>
-      </TableColumn>
-      <TableColumn title="建议值" width="240">
+      <TableColumn title="原值 → 建议值" width="430">
         <template #default="{ record }">
-          <span v-if="record.suggested" class="suggested">{{ record.suggested }}</span>
-          <span v-else class="muted">未查到，留空</span>
+          <span class="change">
+            <span class="old" :class="{ muted: !record.current }">{{ record.current || '（空）' }}</span>
+            <span class="arrow">→</span>
+            <span v-if="record.suggested" class="suggested">{{ record.suggested }}</span>
+            <span v-else class="muted">未查到，留空</span>
+          </span>
         </template>
       </TableColumn>
-      <TableColumn title="置信度" width="90">
-        <template #default="{ record }">{{ formatConfidence(record.confidence) }}</template>
+      <TableColumn title="置信度" width="96">
+        <template #default="{ record }"><span class="conf" :class="confidenceClass(record.confidence)">{{ formatConfidence(record.confidence) }}</span></template>
       </TableColumn>
       <TableColumn title="状态" width="110">
         <template #default="{ record }">
@@ -82,9 +84,20 @@ const statusClass = (status: string) => {
 </template>
 
 <style scoped>
-.proposal-bar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;font-size:13px;color:var(--muted)}
+.proposal-bar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;font-size:13px;color:var(--muted)}
 .proposal-actions{display:flex;gap:8px}
-.suggested{font-weight:550;overflow-wrap:anywhere}
+.proposal :deep(.ant-table){border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.proposal :deep(.ant-table-thead>tr>th){background:var(--soft);font-size:12.5px;color:var(--muted);font-weight:600}
+.proposal :deep(.ant-table-tbody>tr>td){padding:11px 12px}
+.change{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.old{color:var(--muted);text-decoration:line-through;text-decoration-color:#00000030;overflow-wrap:anywhere}
+.old.muted{text-decoration:none}
+.arrow{color:var(--green);font-weight:700;flex-shrink:0}
+.suggested{font-weight:600;color:var(--text);background:var(--green-soft);border-radius:7px;padding:2px 9px;overflow-wrap:anywhere}
+.conf{display:inline-block;border-radius:99px;padding:2px 10px;font-size:12px;font-weight:600;background:var(--soft);color:var(--muted)}
+.conf.high{background:var(--green-soft);color:var(--green)}
+.conf.mid{background:#fff4e0;color:#b45309}
+:root[data-theme=dark] .conf.mid{background:#3a2c14;color:#fbbf24}
 .muted{color:var(--muted)}
 .danger-tag{color:#b42318;background:#fef3f2}
 :root[data-theme=dark] .danger-tag{color:#fda29b;background:#3a1d1a}
