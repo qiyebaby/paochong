@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -171,7 +172,7 @@ public class AiModelService {
             response = transport.send(new Request("GET", url, headers, null,
                 Math.min(30, Math.max(5, config.timeoutSeconds()))));
         } catch (Exception error) {
-            throw new ApiException(502, "拉取模型列表失败：" + classify(error, config));
+            throw new ApiException(502, "拉取模型列表失败：" + classify(error, config, url));
         }
         if (response.status() < 200 || response.status() >= 300) {
             String detail = errorDetail(response.body(), json);
@@ -271,13 +272,17 @@ public class AiModelService {
 
     /** 异常分类：TLS 握手/证书/连接/超时分别给出阶段与可操作建议（不关证书校验）。 */
     static String classify(Exception error, Config config) {
+        return classify(error, config, config == null ? "" : endpoint(config.baseUrl(), config.format()));
+    }
+
+    static String classify(Exception error, Config config, String endpoint) {
         if (error == null) return "未知错误";
-        String endpoint = config == null ? "" : endpoint(config.baseUrl(), config.format());
         for (Throwable t = error; t != null; t = t.getCause()) {
             if (t instanceof SSLHandshakeException)
                 return "TLS 握手失败（" + abbreviate(String.valueOf(t.getMessage()), 80)
                     + "），请求地址 " + endpoint + "。常见原因：地址端口与协议不匹配（如中转站实际是 http 或非 443 端口）、"
                     + "中转站 TLS 配置只支持特定版本/需要 SNI、或本地网络代理拦截。请核对中转站给的完整地址与端口；"
+                    + "已自动依次降级重试 TLS 档位仍失败，多为本地网络/代理拦截 Java 流量或中转站按 TLS 指纹拒绝；"
                     + "若中转站提供 http 地址可改填 http 试连；也可换一个中转节点。证书校验未关闭。";
             if (t instanceof SSLPeerUnverifiedException)
                 return "TLS 证书校验失败（" + abbreviate(String.valueOf(t.getMessage()), 80)
@@ -495,26 +500,111 @@ public class AiModelService {
         catch (InterruptedException e) { Thread.currentThread().interrupt(); }
     }
 
+    /** TLS 降级档位：部分中转站/CDN 拒绝 Java 默认 TLS 指纹（handshake_failure），逐档收窄参数重试。 */
+    enum TlsProfile {
+        DEFAULT("TLS1.3+1.2", new String[] {"TLSv1.3", "TLSv1.2"}, new String[] {"h2", "http/1.1"}, Version.HTTP_2, null),
+        TLS12("仅TLS1.2", new String[] {"TLSv1.2"}, new String[] {"h2", "http/1.1"}, Version.HTTP_2, null),
+        TLS12_HTTP11("TLS1.2+HTTP/1.1", new String[] {"TLSv1.2"}, new String[] {"http/1.1"}, Version.HTTP_1_1, null),
+        TLS12_CIPHERS("TLS1.2+HTTP/1.1+常见cipher顺序", new String[] {"TLSv1.2"}, new String[] {"http/1.1"},
+            Version.HTTP_1_1, new String[] {
+                "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384", "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+                "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256", "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+                "TLS_DHE_RSA_WITH_AES_128_GCM_SHA256", "TLS_DHE_RSA_WITH_AES_256_GCM_SHA384"});
+
+        final String label;
+        final String[] protocols;
+        final String[] alpn;
+        final Version httpVersion;
+        final String[] cipherSuites;
+        TlsProfile(String label, String[] protocols, String[] alpn, Version httpVersion, String[] cipherSuites) {
+            this.label = label; this.protocols = protocols; this.alpn = alpn;
+            this.httpVersion = httpVersion; this.cipherSuites = cipherSuites;
+        }
+    }
+
+    /** 全部 TLS 档位握手失败：message 列明试过的档位，供 classify 展示。 */
+    static final class TlsHandshakeFailure extends SSLHandshakeException {
+        TlsHandshakeFailure(String message) { super(message); }
+    }
+
+    interface ProfileSender { Response send(TlsProfile profile) throws Exception; }
+
+    /**
+     * 握手失败自动降级：从该域名记住的成功档开始，失败依次试其余档位；
+     * 非握手异常立即抛出不降级；成功记住档位后续复用；全失败抛列明档位的异常。
+     */
+    static Response sendWithTlsFallback(String hostKey, ProfileSender sender,
+                                        Map<String, Integer> remembered) throws Exception {
+        TlsProfile[] profiles = TlsProfile.values();
+        List<Integer> order = new ArrayList<>();
+        int start = remembered.getOrDefault(hostKey, 0);
+        if (start < 0 || start >= profiles.length) start = 0;
+        order.add(start);
+        for (int i = 0; i < profiles.length; i++) if (i != start) order.add(i);
+        List<String> tried = new ArrayList<>();
+        SSLHandshakeException last = null;
+        for (int index : order) {
+            TlsProfile profile = profiles[index];
+            tried.add(profile.label);
+            try {
+                Response response = sender.send(profile);
+                if (remembered.put(hostKey, index) == null || index != start)
+                    log.info("AI 中转站 {} TLS 档位：{}", hostKey, profile.label);
+                return response;
+            } catch (SSLHandshakeException error) {
+                last = error;
+                log.warn("AI 中转站 {} TLS 档位 {} 握手失败，降级重试：{}",
+                    hostKey, profile.label, abbreviate(String.valueOf(error.getMessage()), 80));
+            }
+        }
+        TlsHandshakeFailure failure = new TlsHandshakeFailure(
+            (last == null ? "handshake_failure" : last.getMessage())
+                + "；已依次尝试 TLS 档位：" + String.join(" → ", tried));
+        if (last != null) failure.initCause(last);
+        throw failure;
+    }
+
     static final class HttpTransport implements Transport {
+        /** 按域名记住握手成功的 TLS 档位，后续请求直接用该档。 */
+        private static final Map<String, Integer> REMEMBERED = new ConcurrentHashMap<>();
+
         @Override public Response send(Request request) throws Exception {
             URI uri = URI.create(request.url());
+            if (!"https".equalsIgnoreCase(uri.getScheme()))
+                return sendOnce(request, uri, null);
+            String hostKey = uri.getHost() == null ? request.url()
+                : uri.getHost() + (uri.getPort() > 0 ? ":" + uri.getPort() : "");
+            return sendWithTlsFallback(hostKey, profile -> sendOnce(request, uri, profile), REMEMBERED);
+        }
+
+        private Response sendOnce(Request request, URI uri, TlsProfile profile) throws Exception {
             HttpClient.Builder clientBuilder = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(Math.min(15, request.timeoutSeconds())))
                 .proxy(ProxySelector.getDefault())
                 .followRedirects(HttpClient.Redirect.NORMAL);
-            if ("https".equalsIgnoreCase(uri.getScheme())) {
-                // 显式 TLSv1.2+1.3、SNI 主机名、ALPN 与证书主机名校验；不关闭证书校验。
+            if (profile != null) {
+                // 每档独立 SSLContext/SSLParameters；默认信任管理器做证书校验，不关闭校验。
+                SSLContext context = SSLContext.getInstance("TLS");
+                context.init(null, null, null);
                 SSLParameters ssl = new SSLParameters();
-                ssl.setProtocols(new String[] {"TLSv1.3", "TLSv1.2"});
+                ssl.setProtocols(profile.protocols);
                 ssl.setEndpointIdentificationAlgorithm("HTTPS");
                 if (uri.getHost() != null && !uri.getHost().matches("[0-9.]+"))
                     ssl.setServerNames(java.util.List.of(new SNIHostName(uri.getHost())));
-                ssl.setApplicationProtocols(new String[] {"h2", "http/1.1"});
-                clientBuilder.sslContext(SSLContext.getDefault()).sslParameters(ssl);
+                ssl.setApplicationProtocols(profile.alpn);
+                if (profile.cipherSuites != null) {
+                    java.util.Set<String> supported =
+                        java.util.Set.of(context.getSupportedSSLParameters().getCipherSuites());
+                    String[] usable = java.util.Arrays.stream(profile.cipherSuites)
+                        .filter(supported::contains).toArray(String[]::new);
+                    if (usable.length > 0) ssl.setCipherSuites(usable);
+                }
+                clientBuilder.sslContext(context).sslParameters(ssl);
             }
             HttpClient client = clientBuilder.build();
             var builder = HttpRequest.newBuilder(uri)
-                .version(Version.HTTP_2)
+                .version(profile == null ? Version.HTTP_2 : profile.httpVersion)
                 .timeout(Duration.ofSeconds(request.timeoutSeconds()))
                 .header("Accept", "application/json")
                 // 部分中转站/CDN 拦截 Java 默认 UA（403/握手异常），带浏览器 UA。
