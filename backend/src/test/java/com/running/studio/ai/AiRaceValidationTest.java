@@ -114,4 +114,17 @@ class AiRaceValidationTest {
         // 入库去重更严格：同城同日但不同名不算重复
         assertNull(AiRaceService.findDuplicateId(existing, "深圳某半程马拉松", "2027-12-19"));
     }
+
+    @Test void intentClassificationChatFirst() {
+        assertEquals("chat", AiRaceService.classifyIntent("hi"));
+        assertEquals("chat", AiRaceService.classifyIntent("你好"));
+        assertEquals("chat", AiRaceService.classifyIntent("谢谢"));
+        assertEquals("chat", AiRaceService.classifyIntent("你觉得这个界面怎么样"));
+        assertEquals("search", AiRaceService.classifyIntent("帮我检索2027年广东马拉松"));
+        assertEquals("search", AiRaceService.classifyIntent("2027年3月广东有哪些马拉松"));
+        assertEquals("complete", AiRaceService.classifyIntent("把横琴马拉松缺失的报名时间补上"));
+        assertEquals("query", AiRaceService.classifyIntent("今年有多少场全马"));
+        assertTrue(AiRaceService.isGreeting("hi！"));
+        assertFalse(AiRaceService.isGreeting("hi，查一下上海马拉松"));
+    }
 }
