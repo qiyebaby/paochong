@@ -450,7 +450,7 @@ onMounted(() => {
         <div class="avatar ai-avatar"><StudioIcon name="run" /></div>
         <div class="msg-body">
           <div class="msg-name">跑虫 AI <span class="thinking"><i /><i /><i /></span></div>
-          <p class="msg-text muted">{{ taskBusy ? `正在处理，已等待 ${busySeconds} 秒，复杂检索可能需要一两分钟，请勿重复提交。` : '正在回复…' }}</p>
+          <p class="msg-text muted">{{ taskBusy ? `正在处理，已等待 ${busySeconds} 秒，中转站较慢时会一直等待，请勿重复提交。` : '正在回复…' }}</p>
           <ol v-if="taskBusy" class="steps">
             <li v-for="step in taskSteps" :key="step.label" :class="step.state">
               <span class="step-dot"><StudioIcon v-if="step.state === 'done'" name="check" /></span>{{ step.label }}

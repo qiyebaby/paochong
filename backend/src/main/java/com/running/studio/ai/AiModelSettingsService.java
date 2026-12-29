@@ -13,17 +13,18 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * AI 大模型配置：存 sys_setting（key=ai.model），Key 用 CredentialCipher 加密存储（purpose=AI_MODEL）、
- * 接口只回「已配置/未配置」不回显。支持 OpenAI 兼容与 Anthropic 两种接口形式，
+ * 接口只回「已配置/未配置」不回显。支持 OpenAI 兼容、OpenAI Responses 与 Anthropic 三种接口形式，
  * baseUrl 容忍填到站点根、/v1 或完整接口路径（中转站常见填法），内部统一归一化为站点根。
  */
 @Service
 public class AiModelSettingsService {
     public static final String FORMAT_OPENAI = "OPENAI";
     public static final String FORMAT_ANTHROPIC = "ANTHROPIC";
-    public static final Set<String> FORMATS = Set.of(FORMAT_OPENAI, FORMAT_ANTHROPIC);
+    public static final String FORMAT_RESPONSES = "RESPONSES";
+    public static final Set<String> FORMATS = Set.of(FORMAT_OPENAI, FORMAT_RESPONSES, FORMAT_ANTHROPIC);
     public static final String DEFAULT_OPENAI_BASE = "https://api.openai.com";
     public static final String DEFAULT_ANTHROPIC_BASE = "https://api.anthropic.com";
-    public static final int DEFAULT_TIMEOUT_SECONDS = 60;
+    public static final int DEFAULT_TIMEOUT_SECONDS = 900;
     public static final int DEFAULT_MAX_RETRIES = 2;
     public static final double DEFAULT_TEMPERATURE = 0.2;
     /** 中转站常按 UA 放行（Clark 本地代理实测可用值），默认带此 UA，可在系统配置改。 */
@@ -86,7 +87,7 @@ public class AiModelSettingsService {
                 blank(saved.baseUrl()) ? defaultBase(format) : normalizeBase(saved.baseUrl()),
                 saved.keyCiphertext() == null ? "" : saved.keyCiphertext(),
                 saved.model() == null ? "" : saved.model(),
-                clamp(saved.timeoutSeconds(), 5, 600, DEFAULT_TIMEOUT_SECONDS),
+                clamp(saved.timeoutSeconds(), 5, 900, DEFAULT_TIMEOUT_SECONDS),
                 clamp(saved.maxRetries(), 0, 10, DEFAULT_MAX_RETRIES),
                 clampTemperature(saved.temperature()),
                 blank(saved.userAgent()) ? DEFAULT_USER_AGENT : saved.userAgent().trim(),
@@ -123,14 +124,14 @@ public class AiModelSettingsService {
             throw new ApiException(409, "AI 模型配置已被更新，请重新加载后保存");
         String formatValue = format == null ? "" : format.trim().toUpperCase();
         if (!FORMATS.contains(formatValue))
-            throw new ApiException(400, "接口形式只能选 OPENAI（OpenAI 兼容）或 ANTHROPIC");
+            throw new ApiException(400, "接口形式只能选 OPENAI（OpenAI 兼容）、RESPONSES（OpenAI Responses）或 ANTHROPIC");
         String url = cleanBaseUrl(baseUrl, formatValue);
         String modelName = model == null ? "" : model.trim();
         if (modelName.length() > 100)
             throw new ApiException(400, "模型名称最多 100 字");
         int timeout = timeoutSeconds == null ? DEFAULT_TIMEOUT_SECONDS : timeoutSeconds;
-        if (timeout < 5 || timeout > 600)
-            throw new ApiException(400, "超时时间须在 5–600 秒之间");
+        if (timeout < 5 || timeout > 900)
+            throw new ApiException(400, "超时时间须在 5–900 秒之间");
         int retries = maxRetries == null ? DEFAULT_MAX_RETRIES : maxRetries;
         if (retries < 0 || retries > 10)
             throw new ApiException(400, "重试次数须在 0–10 之间");
@@ -167,12 +168,12 @@ public class AiModelSettingsService {
     }
 
     /**
-     * 归一化 baseUrl：去掉尾部斜杠与 /v1、/v1/chat/completions、/v1/messages，
+     * 归一化 baseUrl：去掉尾部斜杠与 /v1、/v1/chat/completions、/v1/responses、/v1/messages，
      * 内部统一拼接口路径；中转站带路径前缀（如 https://relay.example.com/api）保留前缀。
      */
     static String normalizeBase(String baseUrl) {
         String value = baseUrl == null ? "" : baseUrl.trim().replaceAll("/+$", "");
-        for (String suffix : new String[] {"/v1/chat/completions", "/v1/messages", "/chat/completions", "/messages", "/v1"}) {
+        for (String suffix : new String[] {"/v1/chat/completions", "/v1/responses", "/v1/messages", "/chat/completions", "/responses", "/messages", "/v1"}) {
             if (value.endsWith(suffix)) {
                 value = value.substring(0, value.length() - suffix.length()).replaceAll("/+$", "");
                 break;

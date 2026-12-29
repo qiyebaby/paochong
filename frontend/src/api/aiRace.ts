@@ -1,9 +1,9 @@
 import { get, send } from './client';
 
-/** AI 赛事助手：模型配置 + 智能检索/数据补全/AI 对话。检索与模型调用耗时长，统一 180 秒超时。 */
-const AI_TIMEOUT = 180000;
+/** AI 赛事助手：模型配置 + 智能检索/数据补全/AI 对话。检索与模型调用耗时长，统一 960 秒超时（中转站较慢，模型默认等待 900 秒）。 */
+const AI_TIMEOUT = 960000;
 
-export type AiModelFormat = 'OPENAI' | 'ANTHROPIC';
+export type AiModelFormat = 'OPENAI' | 'RESPONSES' | 'ANTHROPIC';
 
 export interface AiModelSettings {
   format: AiModelFormat; baseUrl: string; configured: boolean; model: string;

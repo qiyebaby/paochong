@@ -128,6 +128,12 @@ public class AiModelService {
                     continue;
                 }
             }
+            if (isNoChannel(detail)) {
+                throw new ApiException(502, "请求已到达中转站，但该账号分组下没有模型 " + config.model()
+                    + " 的可用渠道（HTTP " + status + "：" + detail + "，请求地址 "
+                    + endpoint(config.baseUrl(), config.format()) + "）。这不是地址或 Key 连通问题，"
+                    + "请在聊天窗口换一个模型，或到中转站后台给该 Key 换分组/开通此模型渠道。");
+            }
             if ((status >= 500 || status == 429) && attempt < maxAttempts) {
                 log.warn("AI 模型接口返回 HTTP {}（第 {}/{} 次），重试中", status, attempt, maxAttempts);
                 sleepBeforeRetry(attempt, maxAttempts);
@@ -221,11 +227,11 @@ public class AiModelService {
         boolean any() { return responseFormat || temperature || maxTokens; }
         Options downgrade(String detail) {
             String d = detail == null ? "" : detail.toLowerCase();
-            if (responseFormat && (d.contains("response_format") || d.contains("json_object") || d.contains("json mode")))
+            if (responseFormat && (d.contains("response_format") || d.contains("text.format") || d.contains("json_object") || d.contains("json mode")))
                 return new Options(false, temperature, maxTokens);
             if (temperature && d.contains("temperature"))
                 return new Options(responseFormat, false, maxTokens);
-            if (maxTokens && (d.contains("max_tokens") || d.contains("max_completion_tokens") || d.contains("max output")))
+            if (maxTokens && (d.contains("max_tokens") || d.contains("max_completion_tokens") || d.contains("max_output_tokens") || d.contains("max output")))
                 return new Options(responseFormat, temperature, false);
             return new Options(false, false, false);
         }
@@ -263,11 +269,21 @@ public class AiModelService {
             String detail = errorDetail(response.body(), json);
             return new TestResult(false, response.status(), elapsed, endpoint, config.format(), config.model(),
                 "中转站返回 HTTP " + response.status() + (detail.isBlank() ? "" : "：" + detail)
-                    + httpHint(response.status()));
+                    + (isNoChannel(detail)
+                        ? "。请求已到达中转站，但该账号分组下没有模型 " + config.model()
+                            + " 的可用渠道；请换一个模型，或到中转站后台给该 Key 换分组/开通此模型渠道。"
+                        : httpHint(response.status())));
         } catch (Exception error) {
             return new TestResult(false, 0, System.currentTimeMillis() - began, endpoint,
                 config.format(), config.model(), classify(error, config));
         }
+    }
+
+    /** 中转站业务错误：已到达但分组无此模型渠道（与地址/Key 连通无关）。 */
+    static boolean isNoChannel(String detail) {
+        String d = detail == null ? "" : detail.toLowerCase();
+        return d.contains("no available channel") || d.contains("model_not_found")
+            || d.contains("not configured for any group");
     }
 
     private static String httpHint(int status) {
@@ -337,25 +353,23 @@ public class AiModelService {
 
     static String endpoint(String baseUrl, String format) {
         String base = AiModelSettingsService.normalizeBase(baseUrl);
-        return base + (AiModelSettingsService.FORMAT_ANTHROPIC.equals(format)
-            ? "/v1/messages" : "/v1/chat/completions");
+        return base + (AiModelSettingsService.FORMAT_ANTHROPIC.equals(format) ? "/v1/messages"
+            : AiModelSettingsService.FORMAT_RESPONSES.equals(format) ? "/v1/responses"
+            : "/v1/chat/completions");
     }
 
     static Request buildRequest(Config config, List<Message> messages, Options options, int maxTokens, ObjectMapper json) {
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("Content-Type", "application/json");
         headers.put("User-Agent", config.effectiveUserAgent());
-        if (AiModelSettingsService.FORMAT_ANTHROPIC.equals(config.format())) {
-            headers.put("Accept", "application/json");
-        } else {
-            // Clark 本地代理实测中转站放行头：流式 Accept + responses beta。
-            headers.put("Accept", "text/event-stream");
+        // Clark 本地代理实测中转站放行头全对齐：流式 Accept + responses beta（Anthropic 同样流式接收）。
+        headers.put("Accept", "text/event-stream");
+        if (!AiModelSettingsService.FORMAT_ANTHROPIC.equals(config.format()))
             headers.put("OpenAI-Beta", "responses=v1");
-        }
         ObjectNode body = json.createObjectNode();
         body.put("model", config.model());
         if (options.temperature()) body.put("temperature", config.temperature());
-        body.put("stream", false);
+        body.put("stream", true); // 中转站可能只放行流式，流式接收后聚合完整文本
         if (AiModelSettingsService.FORMAT_ANTHROPIC.equals(config.format())) {
             // 双带兼容中转站：官方认 x-api-key，不少中转只认 Bearer。
             headers.put("x-api-key", config.apiKey());
@@ -386,6 +400,20 @@ public class AiModelService {
             }
             if (!system.isEmpty()) body.put("system", system.toString());
             if (arr.isEmpty()) arr.addObject().put("role", "user").put("content", "");
+        } else if (AiModelSettingsService.FORMAT_RESPONSES.equals(config.format())) {
+            headers.put("Authorization", "Bearer " + config.apiKey());
+            ArrayNode arr = body.putArray("input");
+            for (Message m : messages) {
+                if (m == null || m.content() == null) continue;
+                String role = switch (m.role() == null ? "user" : m.role()) {
+                    case "system", "assistant" -> m.role();
+                    default -> "user";
+                };
+                arr.addObject().put("role", role).put("content", m.content());
+            }
+            if (options.responseFormat())
+                body.putObject("text").putObject("format").put("type", "json_object");
+            if (options.maxTokens() && maxTokens < MAX_TOKENS) body.put("max_output_tokens", maxTokens);
         } else {
             headers.put("Authorization", "Bearer " + config.apiKey());
             ArrayNode arr = body.putArray("messages");
@@ -412,7 +440,7 @@ public class AiModelService {
 
     static String parseResponse(String format, String body, ObjectMapper json) {
         if (body == null || body.isBlank()) return null;
-        // 部分中转站忽略 stream=false 仍回 SSE：逐行取 data: 里的增量文本拼接。
+        // 流式请求回 SSE：逐行取 data: 里的增量文本拼接。
         if (body.contains("data:") && !body.trim().startsWith("{")) {
             StringBuilder sse = new StringBuilder();
             for (String line : body.split("\\R")) {
@@ -447,6 +475,16 @@ public class AiModelService {
                 return text.toString();
             }
             return null;
+        }
+        if (root.path("output_text").isTextual() && !root.path("output_text").asText().isBlank())
+            return root.path("output_text").asText();
+        JsonNode output = root.path("output");
+        if (output.isArray()) {
+            StringBuilder text = new StringBuilder();
+            for (JsonNode item : output)
+                for (JsonNode part : item.path("content"))
+                    if (part.path("text").isTextual()) text.append(part.path("text").asText());
+            if (!text.isEmpty()) return text.toString();
         }
         JsonNode message = root.path("choices").path(0).path("message");
         JsonNode content = message.path("content");
