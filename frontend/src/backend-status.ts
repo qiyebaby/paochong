@@ -19,12 +19,15 @@ export function isBackendUnavailable(error: unknown): boolean {
   // 后端返回的业务 JSON（带 message）说明本系统后端可达：502/503 多为外部平台
   // （佳明/华为/小米/高驰）连接失败，只提示检查网络/VPN，不弹系统重启横幅。
   if (typeof error.response?.data?.message === 'string' && error.response.data.message) return false;
+  // 客户端超时多为单个长请求（拉模型/同步）慢，不直接判服务重启，交给探活确认。
+  if (error.code === 'ECONNABORTED') return false;
   return !error.response || status === 502 || status === 503 || status === 504;
 }
 
 /** 开发代理在后端停机时回 500，与真实业务 500 混在一起，需探活确认。 */
 export function isBackendSuspected(error: unknown): boolean {
-  return axios.isAxiosError(error) && error.response?.status === 500;
+  return axios.isAxiosError(error)
+    && (error.response?.status === 500 || error.code === 'ECONNABORTED');
 }
 
 async function probeHealth(): Promise<boolean> {

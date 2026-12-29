@@ -273,6 +273,22 @@ class AiModelServiceTest {
         assertEquals(1, tried.size(), "非握手异常不降级重试");
     }
 
+    @Test void probeBudgetSharedAcrossTlsProfiles() throws Exception {
+        // 拉模型总预算 20 秒四档共享：每档只分剩余均分，超时也降级，总耗时不叠加。
+        Map<String, Integer> remembered = new ConcurrentHashMap<>();
+        List<Long> slices = new ArrayList<>();
+        long began = System.currentTimeMillis();
+        var timeout = assertThrows(java.net.http.HttpTimeoutException.class, () ->
+            AiModelService.sendWithTlsFallback("relay.example.com", (profile, sliceMs) -> {
+                slices.add(sliceMs);
+                throw new java.net.http.HttpTimeoutException("hang");
+            }, remembered, 20_000));
+        assertEquals(4, slices.size(), "超时逐档降级试完四档");
+        assertTrue(slices.get(0) <= 5_000, "首档只分总预算均分而非整段 20 秒");
+        assertTrue(timeout.getMessage().contains("总超时 20 秒"));
+        assertTrue(System.currentTimeMillis() - began < 5_000, "mock 立即超时不应真等满预算");
+    }
+
     @Test void listModelsHandshakeErrorShowsModelsUrl() {
         AiModelService service = new AiModelService(() -> openAi("https://relay.example.com"), json,
             request -> { throw new AiModelService.TlsHandshakeFailure(
