@@ -149,7 +149,7 @@ public class AiModelService {
         String model = modelOverride.trim();
         if (model.length() > 100) throw new ApiException(400, "模型名称最多 100 字");
         return new Config(config.format(), config.baseUrl(), config.apiKey(), model,
-            config.timeoutSeconds(), config.maxRetries(), config.temperature());
+            config.timeoutSeconds(), config.maxRetries(), config.temperature(), config.userAgent());
     }
 
     /** 中转站模型列表：models 为模型 id，defaultModel 为系统配置的默认模型。 */
@@ -170,6 +170,8 @@ public class AiModelService {
         String url = AiModelSettingsService.normalizeBase(config.baseUrl()) + "/v1/models";
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("Authorization", "Bearer " + config.apiKey());
+        headers.put("Accept", "application/json");
+        headers.put("User-Agent", config.effectiveUserAgent());
         if (AiModelSettingsService.FORMAT_ANTHROPIC.equals(config.format())) {
             headers.put("x-api-key", config.apiKey());
             headers.put("anthropic-version", "2023-06-01");
@@ -342,6 +344,14 @@ public class AiModelService {
     static Request buildRequest(Config config, List<Message> messages, Options options, int maxTokens, ObjectMapper json) {
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("Content-Type", "application/json");
+        headers.put("User-Agent", config.effectiveUserAgent());
+        if (AiModelSettingsService.FORMAT_ANTHROPIC.equals(config.format())) {
+            headers.put("Accept", "application/json");
+        } else {
+            // Clark 本地代理实测中转站放行头：流式 Accept + responses beta。
+            headers.put("Accept", "text/event-stream");
+            headers.put("OpenAI-Beta", "responses=v1");
+        }
         ObjectNode body = json.createObjectNode();
         body.put("model", config.model());
         if (options.temperature()) body.put("temperature", config.temperature());
@@ -413,7 +423,13 @@ public class AiModelService {
                 try {
                     JsonNode node = json.readTree(data);
                     sse.append(node.path("choices").path(0).path("delta").path("content").asText(""));
+                    sse.append(node.path("choices").path(0).path("message").path("content").asText(""));
                     sse.append(node.path("delta").path("text").asText(""));
+                    // Responses API 流式事件与 Anthropic content_block_delta。
+                    if ("response.output_text.delta".equals(node.path("type").asText()))
+                        sse.append(node.path("delta").asText(""));
+                    if (node.path("output_text").isTextual() && sse.isEmpty())
+                        sse.append(node.path("output_text").asText(""));
                 } catch (Exception ignored) { /* 单行坏数据跳过 */ }
             }
             if (!sse.isEmpty()) return sse.toString();
@@ -615,13 +631,57 @@ public class AiModelService {
         @Override public Response send(Request request) throws Exception {
             URI uri = URI.create(request.url());
             long budgetMs = request.probe() ? request.timeoutSeconds() * 1000L : 0;
-            if (!"https".equalsIgnoreCase(uri.getScheme()))
-                return sendOnce(request, uri, null, budgetMs);
-            String hostKey = uri.getHost() == null ? request.url()
-                : uri.getHost() + (uri.getPort() > 0 ? ":" + uri.getPort() : "");
-            return sendWithTlsFallback(hostKey,
-                (profile, sliceMs) -> sendOnce(request, uri, profile, sliceMs),
-                REMEMBERED, budgetMs);
+            long began = System.currentTimeMillis();
+            // 首选 Hutool（HttpURLConnection 栈，Clark 本地代理同款请求方式实测可通中转站）；
+            // 探活只占总预算一半，握手失败/超时再用剩余预算走 HttpClient TLS 降级兜底。
+            long hutoolTimeoutMs = request.probe() ? Math.max(1000, budgetMs / 2)
+                : request.timeoutSeconds() * 1000L;
+            try {
+                Response response = sendHutool(request, hutoolTimeoutMs);
+                log.info("AI 中转站 {} Hutool 请求成功 HTTP {}，耗时 {}ms", uri.getHost(),
+                    response.status(), System.currentTimeMillis() - began);
+                return response;
+            } catch (SSLHandshakeException | java.net.http.HttpTimeoutException error) {
+                if (!"https".equalsIgnoreCase(uri.getScheme())) throw error;
+                if (!request.probe() && error instanceof java.net.http.HttpTimeoutException) throw error;
+                long remainingMs = request.probe()
+                    ? budgetMs - (System.currentTimeMillis() - began) : 0;
+                if (request.probe() && remainingMs <= 500) throw error;
+                log.warn("AI 中转站 {} Hutool 请求失败（{}），改走 TLS 降级兜底",
+                    uri.getHost(), abbreviate(String.valueOf(error.getMessage()), 80));
+                String hostKey = uri.getHost() == null ? request.url()
+                    : uri.getHost() + (uri.getPort() > 0 ? ":" + uri.getPort() : "");
+                return sendWithTlsFallback(hostKey,
+                    (profile, sliceMs) -> sendOnce(request, uri, profile, sliceMs),
+                    REMEMBERED, remainingMs);
+            }
+        }
+
+        /** Hutool 简单 HTTP 请求（示例同款）：头原样发送，超时为连接+读取上限。 */
+        private Response sendHutool(Request request, long timeoutMs) throws Exception {
+            int timeout = (int) Math.max(500, Math.min(timeoutMs, Integer.MAX_VALUE));
+            cn.hutool.http.HttpRequest http = cn.hutool.http.HttpRequest.of(request.url())
+                .method("GET".equalsIgnoreCase(request.method())
+                    ? cn.hutool.http.Method.GET : cn.hutool.http.Method.POST)
+                .headerMap(request.headers(), true)
+                .setConnectionTimeout(Math.min(timeout, 10_000))
+                .setReadTimeout(timeout);
+            if (!"GET".equalsIgnoreCase(request.method()))
+                http.body(request.body() == null ? "" : request.body());
+            try (cn.hutool.http.HttpResponse response = http.execute()) {
+                return new Response(response.getStatus(), response.body());
+            } catch (Exception error) {
+                // 解包 Hutool 异常：握手/超时/连接异常原样抛出，供降级与分类。
+                for (Throwable t = error; t != null; t = t.getCause()) {
+                    if (t instanceof SSLHandshakeException handshake) throw handshake;
+                    if (t instanceof java.net.SocketTimeoutException)
+                        throw new java.net.http.HttpTimeoutException(
+                            "Hutool 请求超时：" + abbreviate(String.valueOf(t.getMessage()), 80));
+                    if (t instanceof java.net.ConnectException connect) throw connect;
+                    if (t instanceof java.net.UnknownHostException unknown) throw unknown;
+                }
+                throw error;
+            }
         }
 
         private HttpClient client(URI uri, TlsProfile profile, boolean probe) throws Exception {
@@ -663,10 +723,7 @@ public class AiModelService {
             long timeoutMs = sliceMs > 0 ? sliceMs : request.timeoutSeconds() * 1000L;
             var builder = HttpRequest.newBuilder(uri)
                 .version(profile == null ? Version.HTTP_2 : profile.httpVersion)
-                .timeout(Duration.ofMillis(Math.max(500, timeoutMs)))
-                .header("Accept", "application/json")
-                // 部分中转站/CDN 拦截 Java 默认 UA（403/握手异常），带浏览器 UA。
-                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36");
+                .timeout(Duration.ofMillis(Math.max(500, timeoutMs)));
             request.headers().forEach(builder::header);
             if ("GET".equalsIgnoreCase(request.method())) builder.GET();
             else builder.POST(HttpRequest.BodyPublishers.ofString(
