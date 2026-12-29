@@ -25,10 +25,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class AiController {
     private final AiModelSettingsService settings;
     private final AiRaceService aiRace;
+    private final AiModelService modelService;
 
-    public AiController(AiModelSettingsService settings, AiRaceService aiRace) {
+    public AiController(AiModelSettingsService settings, AiRaceService aiRace, AiModelService modelService) {
         this.settings = settings;
         this.aiRace = aiRace;
+        this.modelService = modelService;
     }
 
     public record SettingsUpdate(@Size(max = 20) String format, @Size(max = 300) String baseUrl,
@@ -65,6 +67,13 @@ public class AiController {
         return ApiResponse.success(settings.update(actor.getId(), input.format(), input.baseUrl(),
             input.apiKey(), Boolean.TRUE.equals(input.clearKey()), input.model(),
             input.timeoutSeconds(), input.maxRetries(), input.temperature(), input.revision()));
+    }
+
+    /** 测试 AI 模型连接：真实发最小请求，返回状态/耗时/实际地址/失败原因（不含 Key）。配置保存后立即生效。 */
+    @PostMapping("/api/admin/settings/ai-model/test")
+    public ApiResponse<AiModelService.TestResult> testModel(Authentication auth) {
+        admin(auth, "settings:write");
+        return ApiResponse.success(modelService.testConnection());
     }
 
     /** 自然语言找赛事：联网检索+模型提取，返回候选（含来源/可信度/是否已入库），不直接入库。 */

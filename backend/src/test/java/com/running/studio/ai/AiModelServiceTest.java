@@ -121,4 +121,55 @@ class AiModelServiceTest {
         assertTrue(error.getMessage().contains("HTTP 401"));
         assertFalse(error.getMessage().contains("sk-test"), "Key 绝不进响应");
     }
+
+    @Test void testConnectionSuccessAndHttpFailure() {
+        AiModelService ok = new AiModelService(() -> openAi("https://relay.example.com"), json,
+            request -> new Response(200, "{\"choices\":[{\"message\":{\"content\":\"pong\"}}]}"));
+        var result = ok.testConnection();
+        assertTrue(result.ok());
+        assertEquals(200, result.status());
+        assertEquals("https://relay.example.com/v1/chat/completions", result.endpoint());
+        assertFalse(result.message().contains("sk-test"), "测试结果不泄漏 Key");
+
+        AiModelService denied = new AiModelService(() -> openAi("https://relay.example.com"), json,
+            request -> new Response(401, "{\"error\":{\"message\":\"invalid api key\"}}"));
+        var failed = denied.testConnection();
+        assertFalse(failed.ok());
+        assertEquals(401, failed.status());
+        assertTrue(failed.message().contains("invalid api key"));
+        assertTrue(failed.message().contains("Key"));
+    }
+
+    @Test void tlsHandshakeClassifiedWithAdvice() {
+        AiModelService service = new AiModelService(() -> openAi("https://relay.example.com"), json,
+            request -> { throw new javax.net.ssl.SSLHandshakeException("Received fatal alert: handshake_failure"); });
+        var result = service.testConnection();
+        assertFalse(result.ok());
+        assertTrue(result.message().contains("TLS 握手失败"));
+        assertTrue(result.message().contains("http"));
+        assertTrue(result.message().contains("证书校验未关闭"));
+    }
+
+    @Test void temperatureDowngradeAndSseResponse() throws Exception {
+        List<Request> sent = new ArrayList<>();
+        AiModelService service = new AiModelService(() -> openAi("https://relay.example.com"), json,
+            request -> {
+                sent.add(request);
+                if (sent.size() == 1)
+                    return new Response(400, "{\"error\":{\"message\":\"temperature is not supported\"}}");
+                return new Response(200, "data: {\"choices\":[{\"delta\":{\"content\":\"po\"}}]}\n"
+                    + "data: {\"choices\":[{\"delta\":{\"content\":\"ng\"}}]}\ndata: [DONE]\n");
+            });
+        assertEquals("pong", service.chat(List.of(Message.user("ping")), false));
+        assertEquals(2, sent.size());
+        assertFalse(json.readTree(sent.get(1).body()).has("temperature"), "400 后应去掉 temperature 重试");
+        assertFalse(json.readTree(sent.get(0).body()).path("stream").asBoolean(true), "显式 stream=false");
+    }
+
+    @Test void httpRelayBaseAccepted() {
+        assertEquals("http://relay.example.com:8080/v1/chat/completions",
+            AiModelService.endpoint("http://relay.example.com:8080/v1", "OPENAI"));
+        assertEquals("http://relay.example.com:8080",
+            AiModelSettingsService.cleanBaseUrl("http://relay.example.com:8080/v1", "OPENAI"));
+    }
 }
