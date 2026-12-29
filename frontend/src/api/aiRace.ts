@@ -7,12 +7,12 @@ export type AiModelFormat = 'OPENAI' | 'ANTHROPIC';
 
 export interface AiModelSettings {
   format: AiModelFormat; baseUrl: string; configured: boolean; model: string;
-  timeoutSeconds: number; maxRetries: number; temperature: number;
+  timeoutSeconds: number; maxRetries: number; temperature: number; userAgent: string;
   revision: number; updatedAt: string | null;
 }
 export interface AiModelSettingsInput {
   format: AiModelFormat; baseUrl: string; apiKey: string; clearKey?: boolean; model: string;
-  timeoutSeconds: number; maxRetries: number; temperature: number; revision: number;
+  timeoutSeconds: number; maxRetries: number; temperature: number; userAgent: string; revision: number;
 }
 
 export interface AiRaceSource { title: string; url: string; official: boolean }

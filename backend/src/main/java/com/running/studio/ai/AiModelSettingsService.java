@@ -26,19 +26,30 @@ public class AiModelSettingsService {
     public static final int DEFAULT_TIMEOUT_SECONDS = 60;
     public static final int DEFAULT_MAX_RETRIES = 2;
     public static final double DEFAULT_TEMPERATURE = 0.2;
+    /** 中转站常按 UA 放行（Clark 本地代理实测可用值），默认带此 UA，可在系统配置改。 */
+    public static final String DEFAULT_USER_AGENT =
+        "codex-tui/0.140.0 (Linux Mint 22.3.0; x86_64) gnome-terminal (codex-tui; 0.140.0)";
     private static final String SETTING = "ai.model";
     private static final String PURPOSE = "AI_MODEL";
 
     record Saved(String format, String baseUrl, String keyCiphertext, String model,
-                 int timeoutSeconds, int maxRetries, double temperature,
+                 int timeoutSeconds, int maxRetries, double temperature, String userAgent,
                  long revision, Instant updatedAt) {}
     /** 管理端视图：不含 Key 本体，只告诉是否已配置。 */
     public record View(String format, String baseUrl, boolean configured, String model,
-                       int timeoutSeconds, int maxRetries, double temperature,
+                       int timeoutSeconds, int maxRetries, double temperature, String userAgent,
                        long revision, Instant updatedAt) {}
     /** 后端内部使用（含解密后的 Key），绝不经接口返回、绝不进日志。 */
     public record Config(String format, String baseUrl, String apiKey, String model,
-                         int timeoutSeconds, int maxRetries, double temperature) {
+                         int timeoutSeconds, int maxRetries, double temperature, String userAgent) {
+        public Config(String format, String baseUrl, String apiKey, String model,
+                      int timeoutSeconds, int maxRetries, double temperature) {
+            this(format, baseUrl, apiKey, model, timeoutSeconds, maxRetries, temperature, DEFAULT_USER_AGENT);
+        }
+        /** 实际发送的 UA：配置为空时用默认中转站放行值。 */
+        public String effectiveUserAgent() {
+            return userAgent == null || userAgent.isBlank() ? DEFAULT_USER_AGENT : userAgent.trim();
+        }
         public boolean configured() {
             return baseUrl != null && !baseUrl.isBlank()
                 && apiKey != null && !apiKey.isBlank() && model != null && !model.isBlank();
@@ -67,7 +78,7 @@ public class AiModelSettingsService {
             (row, index) -> row.getString(1), SETTING);
         if (values.isEmpty() || values.get(0) == null)
             return new Saved(FORMAT_OPENAI, DEFAULT_OPENAI_BASE, "", "",
-                DEFAULT_TIMEOUT_SECONDS, DEFAULT_MAX_RETRIES, DEFAULT_TEMPERATURE, 0, null);
+                DEFAULT_TIMEOUT_SECONDS, DEFAULT_MAX_RETRIES, DEFAULT_TEMPERATURE, DEFAULT_USER_AGENT, 0, null);
         try {
             Saved saved = json.readValue(values.get(0), Saved.class);
             String format = FORMATS.contains(saved.format()) ? saved.format() : FORMAT_OPENAI;
@@ -78,6 +89,7 @@ public class AiModelSettingsService {
                 clamp(saved.timeoutSeconds(), 5, 600, DEFAULT_TIMEOUT_SECONDS),
                 clamp(saved.maxRetries(), 0, 10, DEFAULT_MAX_RETRIES),
                 clampTemperature(saved.temperature()),
+                blank(saved.userAgent()) ? DEFAULT_USER_AGENT : saved.userAgent().trim(),
                 saved.revision(), saved.updatedAt());
         } catch (ApiException error) {
             throw error;
@@ -89,7 +101,7 @@ public class AiModelSettingsService {
     public View view() {
         Saved saved = read();
         return new View(saved.format(), saved.baseUrl(), !blank(saved.keyCiphertext()), saved.model(),
-            saved.timeoutSeconds(), saved.maxRetries(), saved.temperature(),
+            saved.timeoutSeconds(), saved.maxRetries(), saved.temperature(), saved.userAgent(),
             saved.revision(), saved.updatedAt());
     }
 
@@ -98,14 +110,14 @@ public class AiModelSettingsService {
         String key = blank(saved.keyCiphertext()) ? ""
             : cipher.decrypt(saved.keyCiphertext(), 1L, 1L, PURPOSE);
         return new Config(saved.format(), saved.baseUrl(), key, saved.model(),
-            saved.timeoutSeconds(), saved.maxRetries(), saved.temperature());
+            saved.timeoutSeconds(), saved.maxRetries(), saved.temperature(), saved.userAgent());
     }
 
     /** apiKey 留空保留已配置的 Key；clearKey=true 时清除。revision 乐观锁防并发覆盖。 */
     @Transactional
     public View update(Long actor, String format, String baseUrl, String apiKey, boolean clearKey,
                        String model, Integer timeoutSeconds, Integer maxRetries, Double temperature,
-                       long revision) {
+                       String userAgent, long revision) {
         Saved prior = read();
         if (prior.revision() != revision)
             throw new ApiException(409, "AI 模型配置已被更新，请重新加载后保存");
@@ -125,11 +137,14 @@ public class AiModelSettingsService {
         double temp = temperature == null ? DEFAULT_TEMPERATURE : temperature;
         if (temp < 0 || temp > 2)
             throw new ApiException(400, "温度须在 0–2 之间");
+        String ua = userAgent == null || userAgent.isBlank() ? DEFAULT_USER_AGENT : userAgent.trim();
+        if (ua.length() > 300 || ua.contains("\n") || ua.contains("\r"))
+            throw new ApiException(400, "User-Agent 最多 300 字且不能含换行");
         String keyCipher = prior.keyCiphertext();
         if (clearKey) keyCipher = "";
         else if (apiKey != null && !apiKey.isBlank())
             keyCipher = cipher.encrypt(apiKey.trim(), 1L, 1L, PURPOSE);
-        Saved saved = new Saved(formatValue, url, keyCipher, modelName, timeout, retries, temp,
+        Saved saved = new Saved(formatValue, url, keyCipher, modelName, timeout, retries, temp, ua,
             revision + 1, Instant.now());
         String value;
         try { value = json.writeValueAsString(saved); }

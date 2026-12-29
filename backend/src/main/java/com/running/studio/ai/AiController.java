@@ -36,7 +36,7 @@ public class AiController {
     public record SettingsUpdate(@Size(max = 20) String format, @Size(max = 300) String baseUrl,
                                  @Size(max = 500) String apiKey, Boolean clearKey,
                                  @Size(max = 100) String model, Integer timeoutSeconds,
-                                 Integer maxRetries, Double temperature, long revision) {}
+                                 Integer maxRetries, Double temperature, @Size(max = 300) String userAgent, long revision) {}
     public record SearchInput(@Size(max = 500) String prompt, @Size(max = 100) String model) {}
     public record CompleteInput(Long raceId, @Size(max = 100) String model) {}
     public record ApplyInput(@Size(max = 64) String token, @Size(max = 64) String proposalToken,
@@ -77,7 +77,7 @@ public class AiController {
         if (input == null) throw new ApiException(400, "缺少配置内容");
         return ApiResponse.success(settings.update(actor.getId(), input.format(), input.baseUrl(),
             input.apiKey(), Boolean.TRUE.equals(input.clearKey()), input.model(),
-            input.timeoutSeconds(), input.maxRetries(), input.temperature(), input.revision()));
+            input.timeoutSeconds(), input.maxRetries(), input.temperature(), input.userAgent(), input.revision()));
     }
 
     /** 测试 AI 模型连接：真实发最小请求，返回状态/耗时/实际地址/失败原因（不含 Key）。配置保存后立即生效。 */
