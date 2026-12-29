@@ -1,0 +1,118 @@
+package com.running.studio.ai;
+
+import com.running.studio.admin.AdminService;
+import com.running.studio.ai.AiModelService.Message;
+import com.running.studio.common.ApiException;
+import com.running.studio.common.ApiResponse;
+import com.running.studio.security.StudioPrincipal;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Size;
+import java.util.List;
+import java.util.Map;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * AI 赛事助手管理端接口：模型配置（settings:read/write）与赛事 AI 操作（race:admin）。
+ * 写入类接口只生成方案/预览，确认后才落库；模型 Key 永不回显。
+ */
+@RestController
+public class AiController {
+    private final AiModelSettingsService settings;
+    private final AiRaceService aiRace;
+
+    public AiController(AiModelSettingsService settings, AiRaceService aiRace) {
+        this.settings = settings;
+        this.aiRace = aiRace;
+    }
+
+    public record SettingsUpdate(@Size(max = 20) String format, @Size(max = 300) String baseUrl,
+                                 @Size(max = 500) String apiKey, Boolean clearKey,
+                                 @Size(max = 100) String model, Integer timeoutSeconds,
+                                 Integer maxRetries, Double temperature, long revision) {}
+    public record SearchInput(@Size(max = 500) String prompt) {}
+    public record CompleteInput(Long raceId) {}
+    public record ApplyInput(@Size(max = 64) String token, @Size(max = 64) String proposalToken,
+                             List<String> fields) {
+        String effectiveToken() { return token != null && !token.isBlank() ? token : proposalToken; }
+    }
+    public record CreateInput(Map<String, String> fields) {}
+    public record ChatInput(List<Message> messages) {}
+
+    private StudioPrincipal admin(Authentication auth, String permission) {
+        if (auth == null || !(auth.getPrincipal() instanceof StudioPrincipal actor))
+            throw new ApiException(401, "请先登录");
+        AdminService.require(actor, permission);
+        return actor;
+    }
+
+    @GetMapping("/api/admin/settings/ai-model")
+    public ApiResponse<AiModelSettingsService.View> settings(Authentication auth) {
+        admin(auth, "settings:read");
+        return ApiResponse.success(settings.view());
+    }
+
+    @PutMapping("/api/admin/settings/ai-model")
+    public ApiResponse<AiModelSettingsService.View> updateSettings(
+            Authentication auth, @Valid @RequestBody SettingsUpdate input) {
+        StudioPrincipal actor = admin(auth, "settings:write");
+        if (input == null) throw new ApiException(400, "缺少配置内容");
+        return ApiResponse.success(settings.update(actor.getId(), input.format(), input.baseUrl(),
+            input.apiKey(), Boolean.TRUE.equals(input.clearKey()), input.model(),
+            input.timeoutSeconds(), input.maxRetries(), input.temperature(), input.revision()));
+    }
+
+    /** 自然语言找赛事：联网检索+模型提取，返回候选（含来源/可信度/是否已入库），不直接入库。 */
+    @PostMapping("/api/admin/ai-race/search")
+    public ApiResponse<AiRaceService.SearchOutcome> search(
+            Authentication auth, @Valid @RequestBody SearchInput input) {
+        admin(auth, "race:admin");
+        return ApiResponse.success(aiRace.search(input == null ? null : input.prompt()));
+    }
+
+    /** 单场补全：生成对比方案（token），管理员勾选字段后调 apply。 */
+    @PostMapping("/api/admin/ai-race/complete")
+    public ApiResponse<AiRaceService.CompleteOutcome> complete(
+            Authentication auth, @RequestBody CompleteInput input) {
+        StudioPrincipal actor = admin(auth, "race:admin");
+        if (input == null || input.raceId() == null) throw new ApiException(400, "请选择要补全的赛事");
+        return ApiResponse.success(aiRace.complete(input.raceId(), actor.getId()));
+    }
+
+    /** 应用补全方案中勾选的字段（重复提交返回 alreadyApplied，不重复写入）。 */
+    @PostMapping("/api/admin/ai-race/apply")
+    public ApiResponse<AiRaceService.ApplyOutcome> apply(
+            Authentication auth, @Valid @RequestBody ApplyInput input) {
+        StudioPrincipal actor = admin(auth, "race:admin");
+        if (input == null) throw new ApiException(400, "缺少方案标识");
+        return ApiResponse.success(aiRace.apply(input.effectiveToken(), input.fields(), actor.getId()));
+    }
+
+    /** 候选赛事确认入库（同名核心+同日期已存在则返回 duplicate，不重复创建）。 */
+    @PostMapping("/api/admin/ai-race/create")
+    public ApiResponse<AiRaceService.CreateOutcome> create(
+            Authentication auth, @RequestBody CreateInput input) {
+        StudioPrincipal actor = admin(auth, "race:admin");
+        return ApiResponse.success(aiRace.create(input == null ? null : input.fields(), actor.getId()));
+    }
+
+    /** 对话：查询类直接执行，补全/检索转对应流程生成方案/候选，写入不直接落库。 */
+    @PostMapping("/api/admin/ai-race/chat")
+    public ApiResponse<AiRaceService.ChatOutcome> chat(
+            Authentication auth, @RequestBody ChatInput input) {
+        StudioPrincipal actor = admin(auth, "race:admin");
+        return ApiResponse.success(aiRace.chat(input == null ? null : input.messages(), actor.getId()));
+    }
+
+    @GetMapping("/api/admin/ai-race/logs")
+    public ApiResponse<List<AiRaceService.LogEntry>> logs(
+            Authentication auth, @RequestParam(defaultValue = "50") int limit) {
+        admin(auth, "race:admin");
+        return ApiResponse.success(aiRace.logs(limit));
+    }
+}

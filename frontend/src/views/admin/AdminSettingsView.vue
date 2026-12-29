@@ -2,6 +2,8 @@
 import {computed,onActivated,onMounted,reactive,ref, watch} from 'vue';
 import {Alert,Button,Input,InputNumber,message as toast,Select,Spin,Switch} from 'ant-design-vue';
 import {imageGenApi,type ImageGenSettings} from '../../api/imagegen';
+import {aiRaceApi,type AiModelFormat,type AiModelSettings} from '../../api/aiRace';
+import {useRoute} from 'vue-router';
 import {settingsApi,type MapSettings,type MapVerification,type MapDisplay,type MapDisplayMode,type RouteDownloads} from '../../api/settings';
 import {mapDisplayOptions} from '../activities/map/display';
 import {errorMessage} from '../../api/client';
@@ -16,7 +18,7 @@ const displayDirty=computed(()=>selectedMode.value!==displaySaved.value?.mode||s
 const detailSaved=ref<MapDisplay>();const selectedDetailMode=ref<MapDisplayMode>('STANDARD');const detailDirty=computed(()=>selectedDetailMode.value!==detailSaved.value?.mode);const detailModeDescription=computed(()=>mapDisplayOptions.find(item=>item.value===selectedDetailMode.value)?.description??'');
 const modeDescription=computed(()=>mapDisplayOptions.find(item=>item.value===selectedMode.value)?.description??'');
 const downloadsSaved=ref<RouteDownloads>();const downloadsLoading=ref(false);const downloadsSaving=ref(false);const downloadsError=ref('');const downloadsMessage=ref('');
-const activeTab=ref<'basic'|'map'|'sync'|'ai'|'security'>('map');const guideOpen=ref(false);const syncGuideOpen=ref(false);
+const route=useRoute();const activeTab=ref<'basic'|'map'|'sync'|'ai'|'ai-model'|'security'>(route.query.tab==='ai-model'?'ai-model':'map');const guideOpen=ref(false);const syncGuideOpen=ref(false);
 const downloadsForm=reactive({autoEnabled:true,dailyLimit:20 as number|undefined});const downloadsDirty=computed(()=>downloadsForm.autoEnabled!==downloadsSaved.value?.autoEnabled||downloadsForm.dailyLimit!==downloadsSaved.value?.dailyLimit);
 function accept(value:MapSettings){saved.value=value;form.enabled=value.enabled;form.apiKey='';form.securityCode='';}
 async function load(){if(loading.value)return;loading.value=true;error.value='';try{accept(await settingsApi.maps());}catch(cause){error.value=errorMessage(cause);}finally{loading.value=false;}}
@@ -43,7 +45,19 @@ function acceptAi(value:ImageGenSettings){aiSaved.value=value;aiForm.baseUrl=val
 async function loadAi(){if(aiLoading.value)return;aiLoading.value=true;try{acceptAi(await imageGenApi.settings());}catch(cause){toast.error(errorMessage(cause));}finally{aiLoading.value=false;}}
 async function saveAi(){if(!aiSaved.value||aiSaving.value)return;aiSaving.value=true;try{acceptAi(await imageGenApi.saveSettings({baseUrl:aiForm.baseUrl.trim(),apiKey:aiForm.apiKey.trim(),model:aiForm.model.trim(),size:aiForm.size.trim(),quality:aiForm.quality,revision:aiSaved.value.revision}));toast.success('AI 生图配置已保存');}catch(cause){toast.error(errorMessage(cause));}finally{aiSaving.value=false;}}
 async function clearAiKey(){if(!aiSaved.value||aiSaving.value)return;aiSaving.value=true;try{acceptAi(await imageGenApi.saveSettings({baseUrl:aiForm.baseUrl.trim(),apiKey:'',clearKey:true,model:aiForm.model.trim(),size:aiForm.size.trim(),quality:aiForm.quality,revision:aiSaved.value.revision}));toast.success('AI 生图 Key 已清除');}catch(cause){toast.error(errorMessage(cause));}finally{aiSaving.value=false;}}
-onMounted(()=>{void loadAi();void load();void loadDisplay();void loadDownloads();void loadPublicOrigin();});onActivated(()=>{if(aiSaved.value&&!aiDirty.value)void loadAi();if(saved.value&&!dirty.value)void load();if(displaySaved.value&&!displayDirty.value)void loadDisplay();if(downloadsSaved.value&&!downloadsDirty.value)void loadDownloads();});
+
+// ---- AI 模型（AI 赛事助手等功能共用，Key 加密保存不回显） ----
+const modelSaved=ref<AiModelSettings>();const modelLoading=ref(false);const modelSaving=ref(false);
+const modelForm=reactive({format:'OPENAI' as AiModelFormat,baseUrl:'',apiKey:'',model:'',timeoutSeconds:120 as number|undefined,maxRetries:2 as number|undefined,temperature:0.2 as number|undefined});
+const modelFormatOptions=[{value:'OPENAI',label:'OpenAI 兼容接口'},{value:'ANTHROPIC',label:'Anthropic 接口'}];
+const modelDirty=computed(()=>!!modelSaved.value&&(modelForm.format!==modelSaved.value.format||modelForm.baseUrl!==modelSaved.value.baseUrl||!!modelForm.apiKey||modelForm.model!==modelSaved.value.model||modelForm.timeoutSeconds!==modelSaved.value.timeoutSeconds||modelForm.maxRetries!==modelSaved.value.maxRetries||modelForm.temperature!==modelSaved.value.temperature));
+function acceptModel(value:AiModelSettings){modelSaved.value=value;modelForm.format=value.format;modelForm.baseUrl=value.baseUrl;modelForm.apiKey='';modelForm.model=value.model;modelForm.timeoutSeconds=value.timeoutSeconds;modelForm.maxRetries=value.maxRetries;modelForm.temperature=value.temperature;}
+async function loadModel(){if(modelLoading.value)return;modelLoading.value=true;try{acceptModel(await aiRaceApi.modelSettings());}catch(cause){toast.error(errorMessage(cause));}finally{modelLoading.value=false;}}
+function modelPayload(clearKey=false){return{format:modelForm.format,baseUrl:modelForm.baseUrl.trim(),apiKey:clearKey?'':modelForm.apiKey.trim(),clearKey,model:modelForm.model.trim(),timeoutSeconds:modelForm.timeoutSeconds??120,maxRetries:modelForm.maxRetries??2,temperature:modelForm.temperature??0.2,revision:modelSaved.value!.revision};}
+async function saveModel(){if(!modelSaved.value||modelSaving.value)return;if(!modelForm.baseUrl.trim()){toast.warning('请填写 API 地址');return;}if(!modelForm.model.trim()){toast.warning('请填写模型名');return;}if(modelForm.timeoutSeconds==null||modelForm.timeoutSeconds<5||modelForm.timeoutSeconds>600){toast.warning('超时须为 5–600 秒');return;}if(modelForm.maxRetries==null||modelForm.maxRetries<0||modelForm.maxRetries>10){toast.warning('重试次数须为 0–10');return;}if(modelForm.temperature==null||modelForm.temperature<0||modelForm.temperature>2){toast.warning('温度须为 0–2');return;}modelSaving.value=true;try{acceptModel(await aiRaceApi.saveModelSettings(modelPayload()));toast.success('AI 模型配置已保存');}catch(cause){toast.error(errorMessage(cause));}finally{modelSaving.value=false;}}
+async function clearModelKey(){if(!modelSaved.value||modelSaving.value)return;modelSaving.value=true;try{acceptModel(await aiRaceApi.saveModelSettings(modelPayload(true)));toast.success('AI 模型 Key 已清除');}catch(cause){toast.error(errorMessage(cause));}finally{modelSaving.value=false;}}
+onMounted(()=>{void loadModel();void loadAi();void load();void loadDisplay();void loadDownloads();void loadPublicOrigin();});onActivated(()=>{if(modelSaved.value&&!modelDirty.value)void loadModel();if(aiSaved.value&&!aiDirty.value)void loadAi();if(saved.value&&!dirty.value)void load();if(displaySaved.value&&!displayDirty.value)void loadDisplay();if(downloadsSaved.value&&!downloadsDirty.value)void loadDownloads();});
+watch(()=>route.query.tab,v=>{if(v==='ai-model')activeTab.value='ai-model';});
 watch(message,v=>{if(v){toast.success(v);message.value='';}});
 watch(displayMessage,v=>{if(v){toast.success(v);displayMessage.value='';}});
 watch(downloadsMessage,v=>{if(v){toast.success(v);downloadsMessage.value='';}});
@@ -59,6 +73,7 @@ watch(publicOriginMsg,v=>{if(v){toast.success(v);publicOriginMsg.value='';}});
     <button class="settings-tab" :class="{on:activeTab==='map'}" @click="activeTab='map'"><span class="tab-title">地图配置</span><small>高德授权与底图显示</small></button>
     <button class="settings-tab" :class="{on:activeTab==='sync'}" @click="activeTab='sync'"><span class="tab-title">轨迹与同步</span><small>自动获取额度与频率</small></button>
     <button class="settings-tab" :class="{on:activeTab==='ai'}" @click="activeTab='ai'"><span class="tab-title">AI 生图</span><small>通用生图接口与模型</small></button>
+    <button class="settings-tab" :class="{on:activeTab==='ai-model'}" @click="activeTab='ai-model'"><span class="tab-title">AI 模型</span><small>赛事助手等 AI 功能共用</small></button>
     <button class="settings-tab" :class="{on:activeTab==='security'}" @click="activeTab='security'"><span class="tab-title">安全与凭证<em>规划中</em></span><small>密钥状态与会话策略</small></button>
    </aside>
    <div class="settings-content">
@@ -83,6 +98,19 @@ watch(publicOriginMsg,v=>{if(v){toast.success(v);publicOriginMsg.value='';}});
       <div class="settings-row"><div><strong>尺寸</strong><p>宽x高，赛事横图推荐 1536x1024</p></div><Input class="settings-input" v-model:value="aiForm.size" :disabled="!canWrite||aiSaving" placeholder="1536x1024"/></div>
       <div class="settings-row"><div><strong>质量</strong><p>auto 不传质量参数，由服务商决定</p></div><Select class="settings-input" v-model:value="aiForm.quality" aria-label="AI 生图质量" :options="aiQualityOptions" :disabled="!canWrite||aiSaving"/></div>
       <div class="settings-savebar"><small>{{aiDirty?'有未保存的修改':'所有修改已保存'}}</small><div><Button :disabled="aiLoading||aiSaving" @click="loadAi">重新加载</Button><Button v-if="canWrite&&aiSaved?.configured" danger :loading="aiSaving" @click="clearAiKey">清除 Key</Button><Button v-if="canWrite" type="primary" html-type="submit" :loading="aiSaving" :disabled="!aiSaved||aiLoading||!aiDirty">保存配置</Button></div></div>
+     </form>
+    </Spin></section>
+    <section v-if="activeTab==='ai-model'" class="panel settings-card"><Spin :spinning="modelLoading">
+     <div class="settings-card-heading"><div><h2>AI 模型</h2><p>AI 赛事助手等功能共用的大模型接口。Key 加密保存、不回显；保存后立即生效，无需重启后端。{{modelSaved?.updatedAt?'最后更新 '+new Date(modelSaved.updatedAt).toLocaleString('zh-CN'):''}}</p></div><span class="tag" :class="modelSaved?.configured?'success':'neutral'">{{modelSaved?.configured?'Key 已配置':'Key 未配置'}}</span></div>
+     <form @submit.prevent="saveModel">
+      <div class="settings-row"><div><strong>接口形式</strong><p>按服务商提供的协议选择，换服务商时改这里与地址、模型名即可</p></div><Select class="settings-input" v-model:value="modelForm.format" aria-label="AI 模型接口形式" :options="modelFormatOptions" :disabled="!canWrite||modelSaving"/></div>
+      <div class="settings-row"><div><strong>API 地址</strong><p>{{modelForm.format==='ANTHROPIC'?'Anthropic 接口地址，如 https://api.anthropic.com':'OpenAI 兼容接口地址，如 https://api.openai.com/v1（按服务商说明填写）'}}</p></div><Input class="settings-input" v-model:value="modelForm.baseUrl" :disabled="!canWrite||modelSaving" :placeholder="modelForm.format==='ANTHROPIC'?'https://api.anthropic.com':'https://api.openai.com/v1'"/></div>
+      <div class="settings-row"><div><strong>Key</strong><p>{{modelSaved?.configured?'已配置，留空保留；填写新 Key 则替换':'填写服务商提供的 Key 后 AI 功能才能使用'}}</p></div><Input.Password class="settings-input" v-model:value="modelForm.apiKey" :disabled="!canWrite||modelSaving" autocomplete="new-password" :placeholder="modelSaved?.configured?'已配置，留空保留':'填写模型 Key'"/></div>
+      <div class="settings-row"><div><strong>模型名</strong><p>服务商模型名，如 gpt-4o、claude-sonnet-4-5</p></div><Input class="settings-input" v-model:value="modelForm.model" :disabled="!canWrite||modelSaving" placeholder="填写模型名"/></div>
+      <div class="settings-row"><div><strong>超时（秒）</strong><p>单次模型调用最长等待，联网检索较慢，建议 120 秒</p></div><div class="downloads-limit"><InputNumber v-model:value="modelForm.timeoutSeconds" aria-label="AI 模型超时秒数" :min="5" :max="600" :precision="0" :disabled="!canWrite||modelSaving"/><span>秒</span></div></div>
+      <div class="settings-row"><div><strong>失败重试</strong><p>调用失败时自动重试次数，0 表示不重试</p></div><div class="downloads-limit"><InputNumber v-model:value="modelForm.maxRetries" aria-label="AI 模型失败重试次数" :min="0" :max="10" :precision="0" :disabled="!canWrite||modelSaving"/><span>次</span></div></div>
+      <div class="settings-row"><div><strong>温度</strong><p>0–2，越低回答越稳定；赛事数据核对建议 0.2</p></div><div class="downloads-limit"><InputNumber v-model:value="modelForm.temperature" aria-label="AI 模型温度" :min="0" :max="2" :step="0.1" :disabled="!canWrite||modelSaving"/></div></div>
+      <div class="settings-savebar"><small>{{modelDirty?'有未保存的修改':'所有修改已保存'}}</small><div><Button :disabled="modelLoading||modelSaving" @click="loadModel">重新加载</Button><Button v-if="canWrite&&modelSaved?.configured" danger :loading="modelSaving" @click="clearModelKey">清除 Key</Button><Button v-if="canWrite" type="primary" html-type="submit" :loading="modelSaving" :disabled="!modelSaved||modelLoading||!modelDirty">保存配置</Button></div></div>
      </form>
     </Spin></section>
     <template v-if="activeTab==='map'">
