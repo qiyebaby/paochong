@@ -10,6 +10,8 @@ import com.running.studio.ai.AiModelSettingsService.Config;
 import com.running.studio.common.ApiException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.Test;
 
 /** AI 模型层：两种接口形式请求构造/响应解析（mock transport）、JSON 提取容错、未配置报错、重试。 */
@@ -224,5 +226,60 @@ class AiModelServiceTest {
             AiModelService.endpoint("http://relay.example.com:8080/v1", "OPENAI"));
         assertEquals("http://relay.example.com:8080",
             AiModelSettingsService.cleanBaseUrl("http://relay.example.com:8080/v1", "OPENAI"));
+    }
+
+    @Test void tlsFallbackOrderAndRememberedProfile() throws Exception {
+        Map<String, Integer> remembered = new ConcurrentHashMap<>();
+        List<AiModelService.TlsProfile> tried = new ArrayList<>();
+        // 前两档握手失败，第三档（TLS1.2+HTTP/1.1）成功
+        var response = AiModelService.sendWithTlsFallback("relay.example.com", profile -> {
+            tried.add(profile);
+            if (tried.size() < 3)
+                throw new javax.net.ssl.SSLHandshakeException("Received fatal alert: handshake_failure");
+            return new Response(200, "ok");
+        }, remembered);
+        assertEquals(200, response.status());
+        assertEquals(List.of(AiModelService.TlsProfile.DEFAULT, AiModelService.TlsProfile.TLS12,
+            AiModelService.TlsProfile.TLS12_HTTP11), tried, "降级顺序：默认→仅TLS1.2→TLS1.2+HTTP/1.1");
+        assertEquals(2, remembered.get("relay.example.com"), "记住成功档");
+
+        // 后续请求直接用记住的档位，不再从默认档试起
+        List<AiModelService.TlsProfile> second = new ArrayList<>();
+        AiModelService.sendWithTlsFallback("relay.example.com", profile -> {
+            second.add(profile);
+            return new Response(200, "ok");
+        }, remembered);
+        assertEquals(List.of(AiModelService.TlsProfile.TLS12_HTTP11), second, "复用记住的成功档");
+    }
+
+    @Test void tlsFallbackAllFailListsProfilesAndNonHandshakeNotRetried() {
+        Map<String, Integer> remembered = new ConcurrentHashMap<>();
+        var failure = assertThrows(AiModelService.TlsHandshakeFailure.class, () ->
+            AiModelService.sendWithTlsFallback("relay.example.com", profile -> {
+                throw new javax.net.ssl.SSLHandshakeException("handshake_failure");
+            }, remembered));
+        assertTrue(failure.getMessage().contains("TLS1.3+1.2"));
+        assertTrue(failure.getMessage().contains("仅TLS1.2"));
+        assertTrue(failure.getMessage().contains("TLS1.2+HTTP/1.1"));
+        assertTrue(failure.getMessage().contains("cipher"), "全部失败应列明试过的档位");
+        assertFalse(remembered.containsKey("relay.example.com"), "全失败不记住档位");
+
+        List<AiModelService.TlsProfile> tried = new ArrayList<>();
+        assertThrows(java.net.ConnectException.class, () ->
+            AiModelService.sendWithTlsFallback("relay.example.com", profile -> {
+                tried.add(profile);
+                throw new java.net.ConnectException("refused");
+            }, remembered));
+        assertEquals(1, tried.size(), "非握手异常不降级重试");
+    }
+
+    @Test void listModelsHandshakeErrorShowsModelsUrl() {
+        AiModelService service = new AiModelService(() -> openAi("https://relay.example.com"), json,
+            request -> { throw new AiModelService.TlsHandshakeFailure(
+                "handshake_failure；已依次尝试 TLS 档位：TLS1.3+1.2 → 仅TLS1.2"); });
+        ApiException error = assertThrows(ApiException.class, service::listModels);
+        assertTrue(error.getMessage().contains("https://relay.example.com/v1/models"),
+            "拉模型报错应显示实际请求地址而非对话地址");
+        assertTrue(error.getMessage().contains("已依次尝试 TLS 档位"));
     }
 }
