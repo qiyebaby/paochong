@@ -166,6 +166,59 @@ class AiModelServiceTest {
         assertFalse(json.readTree(sent.get(0).body()).path("stream").asBoolean(true), "显式 stream=false");
     }
 
+    @Test void listModelsOpenAiAndAnthropic() {
+        List<Request> sent = new ArrayList<>();
+        AiModelService openAi = new AiModelService(() -> openAi("https://relay.example.com/v1"), json,
+            request -> { sent.add(request); return new Response(200,
+                "{\"data\":[{\"id\":\"gpt-x\"},{\"id\":\"claude-y\"},{\"id\":\"gpt-x\"}]}"); });
+        var list = openAi.listModels();
+        assertEquals(List.of("gpt-x", "claude-y"), list.models(), "去重保序");
+        assertEquals("gpt-x", list.defaultModel());
+        assertEquals("GET", sent.get(0).method());
+        assertEquals("https://relay.example.com/v1/models", sent.get(0).url());
+        assertEquals("Bearer sk-test", sent.get(0).headers().get("Authorization"));
+
+        AiModelService anthropic = new AiModelService(() -> anthropic("https://relay.example.com"), json,
+            request -> { sent.add(request); return new Response(200,
+                "{\"data\":[{\"id\":\"claude-x\"}]}"); });
+        assertEquals(List.of("claude-x"), anthropic.listModels().models());
+        Request req = sent.get(1);
+        assertEquals("https://relay.example.com/v1/models", req.url(), "Anthropic 形式同样拉 /v1/models");
+        assertEquals("sk-ant-test", req.headers().get("x-api-key"));
+        assertEquals("2023-06-01", req.headers().get("anthropic-version"));
+    }
+
+    @Test void listModelsFailureExplicit() {
+        AiModelService denied = new AiModelService(() -> openAi("https://relay.example.com"), json,
+            request -> new Response(401, "{\"error\":{\"message\":\"invalid api key\"}}"));
+        ApiException error = assertThrows(ApiException.class, denied::listModels);
+        assertTrue(error.getMessage().contains("HTTP 401"));
+        assertTrue(error.getMessage().contains("手动填写"));
+        assertFalse(error.getMessage().contains("sk-test"), "Key 绝不进响应");
+
+        AiModelService empty = new AiModelService(() -> openAi("https://relay.example.com"), json,
+            request -> new Response(200, "{\"data\":[]}"));
+        assertTrue(assertThrows(ApiException.class, empty::listModels).getMessage().contains("为空"));
+
+        AiModelService noKey = new AiModelService(
+            () -> new Config("OPENAI", "https://api.openai.com", "", "", 30, 0, 0.2), json,
+            request -> { throw new AssertionError("未配置不应发请求"); });
+        assertEquals(503, assertThrows(ApiException.class, noKey::listModels).getStatus());
+    }
+
+    @Test void modelOverrideReplacesDefault() throws Exception {
+        List<Request> sent = new ArrayList<>();
+        AiModelService service = new AiModelService(() -> openAi("https://relay.example.com"), json,
+            request -> { sent.add(request);
+                return new Response(200, "{\"choices\":[{\"message\":{\"content\":\"ok\"}}]}"); });
+        service.chat(List.of(Message.user("hi")), false, "claude-y");
+        assertEquals("claude-y", json.readTree(sent.get(0).body()).path("model").asText(),
+            "请求级模型覆盖默认");
+        service.chat(List.of(Message.user("hi")), false, "  ");
+        assertEquals("gpt-x", json.readTree(sent.get(1).body()).path("model").asText(),
+            "空覆盖用配置默认");
+    }
+
     @Test void httpRelayBaseAccepted() {
         assertEquals("http://relay.example.com:8080/v1/chat/completions",
             AiModelService.endpoint("http://relay.example.com:8080/v1", "OPENAI"));

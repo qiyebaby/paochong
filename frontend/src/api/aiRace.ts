@@ -108,20 +108,23 @@ export interface AiModelTestResult {
   format: string; model: string; message: string;
 }
 
+export interface AiModelList { models: string[]; defaultModel: string; endpoint: string }
+
 export const aiRaceApi = {
+  modelList: () => get<AiModelList>('/admin/ai-race/models'),
   modelSettings: () => get<AiModelSettings>('/admin/settings/ai-model'),
   saveModelSettings: (body: AiModelSettingsInput) =>
     send<AiModelSettings>('PUT', '/admin/settings/ai-model', body),
   testModel: () => send<AiModelTestResult>('POST', '/admin/settings/ai-model/test', {}, { timeout: 40000 }),
-  search: (prompt: string) =>
-    send<AiSearchResult>('POST', '/admin/ai-race/search', { prompt }, { timeout: AI_TIMEOUT }),
-  complete: (raceId: number) =>
-    send<AiCompleteResult>('POST', '/admin/ai-race/complete', { raceId }, { timeout: AI_TIMEOUT }),
+  search: (prompt: string, model?: string) =>
+    send<AiSearchResult>('POST', '/admin/ai-race/search', { prompt, model: model || undefined }, { timeout: AI_TIMEOUT }),
+  complete: (raceId: number, model?: string) =>
+    send<AiCompleteResult>('POST', '/admin/ai-race/complete', { raceId, model: model || undefined }, { timeout: AI_TIMEOUT }),
   apply: (proposalToken: string, fields: string[]) =>
     send<AiApplyResult>('POST', '/admin/ai-race/apply', { proposalToken, fields }, { timeout: AI_TIMEOUT }),
   create: (fields: AiRaceFields) =>
     send<AiCreateResult>('POST', '/admin/ai-race/create', { fields }, { timeout: AI_TIMEOUT }),
-  chat: (messages: AiChatMessage[]) =>
-    send<AiChatResult>('POST', '/admin/ai-race/chat', { messages }, { timeout: AI_TIMEOUT }),
+  chat: (messages: AiChatMessage[], model?: string) =>
+    send<AiChatResult>('POST', '/admin/ai-race/chat', { messages, model: model || undefined }, { timeout: AI_TIMEOUT }),
   logs: (limit = 20) => get<AiRaceLog[]>('/admin/ai-race/logs?limit=' + limit),
 };
