@@ -40,10 +40,12 @@ public class AiModelSettingsService {
     public record Config(String format, String baseUrl, String apiKey, String model,
                          int timeoutSeconds, int maxRetries, double temperature) {
         public boolean configured() {
-            return apiKey != null && !apiKey.isBlank() && model != null && !model.isBlank();
+            return baseUrl != null && !baseUrl.isBlank()
+                && apiKey != null && !apiKey.isBlank() && model != null && !model.isBlank();
         }
         /** 未配置原因（不含 Key 本体），已配置返回 null。 */
         public String missingReason() {
+            if (baseUrl == null || baseUrl.isBlank()) return "尚未填写接口地址";
             if (apiKey == null || apiKey.isBlank()) return "尚未填写 API Key";
             if (model == null || model.isBlank()) return "尚未填写模型名称";
             return null;
@@ -73,8 +75,8 @@ public class AiModelSettingsService {
                 blank(saved.baseUrl()) ? defaultBase(format) : normalizeBase(saved.baseUrl()),
                 saved.keyCiphertext() == null ? "" : saved.keyCiphertext(),
                 saved.model() == null ? "" : saved.model(),
-                clamp(saved.timeoutSeconds(), 5, 300, DEFAULT_TIMEOUT_SECONDS),
-                clamp(saved.maxRetries(), 0, 5, DEFAULT_MAX_RETRIES),
+                clamp(saved.timeoutSeconds(), 5, 600, DEFAULT_TIMEOUT_SECONDS),
+                clamp(saved.maxRetries(), 0, 10, DEFAULT_MAX_RETRIES),
                 clampTemperature(saved.temperature()),
                 saved.revision(), saved.updatedAt());
         } catch (ApiException error) {
@@ -115,11 +117,11 @@ public class AiModelSettingsService {
         if (modelName.length() > 100)
             throw new ApiException(400, "模型名称最多 100 字");
         int timeout = timeoutSeconds == null ? DEFAULT_TIMEOUT_SECONDS : timeoutSeconds;
-        if (timeout < 5 || timeout > 300)
-            throw new ApiException(400, "超时时间须在 5–300 秒之间");
+        if (timeout < 5 || timeout > 600)
+            throw new ApiException(400, "超时时间须在 5–600 秒之间");
         int retries = maxRetries == null ? DEFAULT_MAX_RETRIES : maxRetries;
-        if (retries < 0 || retries > 5)
-            throw new ApiException(400, "重试次数须在 0–5 之间");
+        if (retries < 0 || retries > 10)
+            throw new ApiException(400, "重试次数须在 0–10 之间");
         double temp = temperature == null ? DEFAULT_TEMPERATURE : temperature;
         if (temp < 0 || temp > 2)
             throw new ApiException(400, "温度须在 0–2 之间");
@@ -170,11 +172,9 @@ public class AiModelSettingsService {
         URI uri;
         try { uri = URI.create(value); } catch (Exception e) { uri = null; }
         boolean ok = uri != null && uri.getHost() != null && uri.getUserInfo() == null
-            && ("https".equals(uri.getScheme())
-                || ("http".equals(uri.getScheme())
-                    && ("localhost".equals(uri.getHost()) || "127.0.0.1".equals(uri.getHost()))));
+            && ("https".equals(uri.getScheme()) || "http".equals(uri.getScheme()));
         if (!ok) throw new ApiException(400,
-            "接口地址须为 https 地址（本地调试可用 http://localhost），示例 " + defaultBase(format));
+            "接口地址须为 http/https 地址，示例 " + defaultBase(format) + "（中转站给的地址原样填写，https 更安全）");
         return value;
     }
 

@@ -103,10 +103,16 @@ export function isTrustedRow(row: AiProposalRow): boolean {
   return false;
 }
 
+export interface AiModelTestResult {
+  ok: boolean; status: number; elapsedMs: number; endpoint: string;
+  format: string; model: string; message: string;
+}
+
 export const aiRaceApi = {
   modelSettings: () => get<AiModelSettings>('/admin/settings/ai-model'),
   saveModelSettings: (body: AiModelSettingsInput) =>
     send<AiModelSettings>('PUT', '/admin/settings/ai-model', body),
+  testModel: () => send<AiModelTestResult>('POST', '/admin/settings/ai-model/test', {}, { timeout: 40000 }),
   search: (prompt: string) =>
     send<AiSearchResult>('POST', '/admin/ai-race/search', { prompt }, { timeout: AI_TIMEOUT }),
   complete: (raceId: number) =>
