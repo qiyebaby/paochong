@@ -170,7 +170,7 @@ class AiModelServiceTest {
         assertEquals("pong", service.chat(List.of(Message.user("ping")), false));
         assertEquals(2, sent.size());
         assertFalse(json.readTree(sent.get(1).body()).has("temperature"), "400 后应去掉 temperature 重试");
-        assertFalse(json.readTree(sent.get(0).body()).path("stream").asBoolean(true), "显式 stream=false");
+        assertTrue(json.readTree(sent.get(0).body()).path("stream").asBoolean(), "默认 stream=true 流式接收聚合");
     }
 
     @Test void listModelsOpenAiAndAnthropic() {
@@ -325,5 +325,35 @@ class AiModelServiceTest {
             "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"你\"}}\n"
                 + "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"好\"}}\n",
             json), "Anthropic SSE 增量应聚合");
+    }
+
+    @Test void responsesFormatStreamAndAggregate() throws Exception {
+        List<Request> sent = new ArrayList<>();
+        AiModelService service = new AiModelService(
+            () -> new Config("RESPONSES", "https://relay.example.com/v1/responses", "sk-test", "gpt-x", 900, 0, 0.2), json,
+            request -> { sent.add(request); return new Response(200,
+                "data: {\"type\":\"response.output_text.delta\",\"delta\":\"po\"}\n"
+                + "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ng\"}\ndata: [DONE]\n"); });
+        assertEquals("pong", service.chat(List.of(Message.system("s"), Message.user("ping")), true));
+        Request req = sent.get(0);
+        assertEquals("https://relay.example.com/v1/responses", req.url());
+        assertEquals(900, req.timeoutSeconds(), "超时对齐示例 900 秒");
+        assertEquals("text/event-stream", req.headers().get("Accept"));
+        assertEquals("responses=v1", req.headers().get("OpenAI-Beta"));
+        var body = json.readTree(req.body());
+        assertTrue(body.path("stream").asBoolean());
+        assertEquals("ping", body.path("input").path(1).path("content").asText());
+        assertEquals("json_object", body.path("text").path("format").path("type").asText());
+        assertEquals(900, AiModelSettingsService.DEFAULT_TIMEOUT_SECONDS);
+    }
+
+    @Test void noChannelErrorExplicit() {
+        AiModelService service = new AiModelService(() -> openAi("https://anyrouter.top/v1"), json,
+            request -> new Response(503, "{\"error\":{\"code\":\"model_not_found\",\"message\":\"No available channel for model gpt-x under group default (distributor)\"}}"));
+        ApiException error = assertThrows(ApiException.class,
+            () -> service.chat(List.of(Message.user("hi")), false));
+        assertTrue(error.getMessage().contains("已到达中转站"));
+        assertTrue(error.getMessage().contains("换分组"));
+        assertFalse(error.getMessage().contains("请检查接口地址、API Key"));
     }
 }
