@@ -263,6 +263,46 @@ public class RaceSearchService {
     }
 
     /**
+     * 通用网页搜索（AI 赛事助手用）：复用六引擎并行检索，不做赛事名相关性过滤，
+     * 返回来源（含搜索摘要 snippet），官方来源排前面。查不到返回空列表，不抛错。
+     */
+    public List<Source> webSearch(String query, int limit) {
+        if (query == null || query.isBlank()) return List.of();
+        int cap = Math.max(1, Math.min(30, limit));
+        String enc = URLEncoder.encode(query.trim(), StandardCharsets.UTF_8);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(ENGINES.size());
+        try {
+            List<java.util.concurrent.Future<EngineOutcome>> futures = new ArrayList<>();
+            for (Engine e : ENGINES) futures.add(pool.submit(() -> runEngine(e, enc, "", "", 0, false)));
+            LinkedHashMap<String, Source> out = new LinkedHashMap<>();
+            for (var f : futures) {
+                EngineOutcome o;
+                try { o = f.get(15, java.util.concurrent.TimeUnit.SECONDS); }
+                catch (Exception ex) { continue; }
+                log.info("AI 通用搜索 引擎 {} 状态 {} {} 查询「{}」", o.engine(), o.status().state(), o.status().detail(), query);
+                o.relevant().forEach(s -> out.putIfAbsent(s.url(), s));
+            }
+            return out.values().stream()
+                .sorted(Comparator.comparing(Source::official).reversed())
+                .limit(cap).toList();
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    /**
+     * 抓取单个页面正文纯文本（复用现有抓取/SSRF 防护/HTML 清洗），截断 8000 字。
+     * 抓不到返回空字符串，不抛错；调用方据此降级只用搜索摘要。
+     */
+    public String fetchText(String url) {
+        if (!isHttp(url)) return "";
+        String html = fetchWithRetry(url);
+        if (html == null || html.isBlank()) return "";
+        String text = htmlToText(html).replaceAll("\\s+", " ").trim();
+        return text.length() <= 8000 ? text : text.substring(0, 8000);
+    }
+
+    /**
      * 同年多场选场：锚点日期（检索检查已有赛事）只取同日期；
      * 否则优先与同系列已有记录同日期/同月份/日期接近，无已有记录取最晚日期（当年届优先于年初延期届）。
      */
@@ -311,7 +351,7 @@ public class RaceSearchService {
         List<java.util.concurrent.Future<EngineOutcome>> futures = new ArrayList<>();
         for (Engine e : ENGINES) {
             if (hardFailed.contains(e.name())) continue;
-            futures.add(pool.submit(() -> runEngine(e, enc, core, city, year)));
+            futures.add(pool.submit(() -> runEngine(e, enc, core, city, year, true)));
         }
         LinkedHashMap<String, Source> out = new LinkedHashMap<>();
         for (var f : futures) {
@@ -328,7 +368,8 @@ public class RaceSearchService {
         return new ArrayList<>(out.values());
     }
 
-    private EngineOutcome runEngine(Engine e, String encQuery, String core, String city, int year) {
+    private EngineOutcome runEngine(Engine e, String encQuery, String core, String city, int year,
+                                    boolean filterRelevant) {
         FetchResult r = transport.fetchResult(e.url().apply(encQuery));
         if (r.error() != null && !r.error().isBlank()) {
             String err = r.error();
@@ -346,7 +387,8 @@ public class RaceSearchService {
             return new EngineOutcome(e.name(), List.of(), new EngineStatus(e.name(), "HTTP错误", "HTTP " + r.status()));
         List<Source> raw;
         try { raw = e.parser().apply(body); } catch (Exception ex) { raw = List.of(); }
-        List<Source> relevant = raw.stream().filter(s -> titleRelevant(s, core, city, year)).toList();
+        List<Source> relevant = filterRelevant
+            ? raw.stream().filter(s -> titleRelevant(s, core, city, year)).toList() : raw;
         if (!relevant.isEmpty())
             return new EngineOutcome(e.name(), relevant,
                 new EngineStatus(e.name(), "成功", "相关" + relevant.size() + "条"));

@@ -561,6 +561,7 @@ onMounted(() => { load(); loadSyncLogs(); loadReviews(); });
   <div class="admin-races">
     <header>
       <div><h1>赛事管理</h1><p class="subtitle">维护赛事数据，并核查官方链接与报名状态。</p></div>
+      <RouterLink to="/admin/ai-races" class="ai-race-entry">AI 赛事助手</RouterLink>
     </header>
     <div class="race-tabs" role="tablist">
       <button role="tab" :class="{ on: activeTab === 'maintain' }" @click="activeTab = 'maintain'">赛事维护</button>
@@ -835,7 +836,9 @@ onMounted(() => { load(); loadSyncLogs(); loadReviews(); });
 </template>
 
 <style scoped>
-.admin-races header{margin-bottom:16px}
+.admin-races header{margin-bottom:16px;display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
+.ai-race-entry{display:inline-flex;align-items:center;padding:8px 18px;border-radius:8px;background:var(--green-soft);color:var(--green);font-weight:600;font-size:14px}
+.ai-race-entry:hover{text-decoration:none;filter:brightness(.97)}
 .admin-races h1{margin:0;font-size:24px}
 .subtitle{font-size:13px;margin-top:4px}
 .race-tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin-bottom:18px}

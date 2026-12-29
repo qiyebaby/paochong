@@ -1149,3 +1149,33 @@ ALTER TABLE race_event ADD COLUMN course_intro VARCHAR(1000);
 ALTER TABLE race_event ADD COLUMN elevation_gain VARCHAR(50);
 ALTER TABLE race_event ADD COLUMN cutoff_time VARCHAR(50);
 ALTER TABLE race_event ADD COLUMN series_key VARCHAR(100);
+
+-- V011 AI 赛事助手（见 V011__ai_race_assistant.sql）：补全方案与 AI 写入审计日志。
+CREATE TABLE IF NOT EXISTS ai_proposal (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  token VARCHAR(64) NOT NULL,
+  actor_id BIGINT NOT NULL,
+  race_id BIGINT NOT NULL,
+  payload LONGTEXT NOT NULL,
+  status VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  expires_at DATETIME(3) NOT NULL,
+  applied_at DATETIME(3),
+  UNIQUE KEY uk_ai_proposal_token (token),
+  KEY idx_ai_proposal_actor (actor_id, status),
+  KEY idx_ai_proposal_race (race_id)
+);
+CREATE TABLE IF NOT EXISTS ai_operation_log (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  actor_id BIGINT NOT NULL,
+  action VARCHAR(30) NOT NULL,
+  race_id BIGINT,
+  field VARCHAR(50),
+  old_value VARCHAR(1000),
+  new_value VARCHAR(1000),
+  source_url VARCHAR(500),
+  detail VARCHAR(1000),
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  KEY idx_ai_operation_log_race (race_id, created_at),
+  KEY idx_ai_operation_log_actor (actor_id, created_at)
+);

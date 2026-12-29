@@ -1,0 +1,1101 @@
+package com.running.studio.ai;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.running.studio.ai.AiModelService.Message;
+import com.running.studio.common.ApiException;
+import com.running.studio.race.CityCoordinates;
+import com.running.studio.race.RaceSearchService;
+import com.running.studio.race.RaceSearchService.Source;
+import com.running.studio.race.RaceService;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * AI 赛事助手（管理端）：自然语言找赛事、单场补全生成方案、确认后应用、对话查询。
+ * 原则：只依据联网来源提取、查不到留空不编造；写入一律先生成方案/预览，
+ * 管理员确认字段后才落库，并逐字段写 ai_operation_log 审计。
+ * 后端校验兜底模型输出：组别只留正式组别、规模分项规则、省市垃圾值丢弃、日期逻辑校验、去重。
+ */
+@Service
+public class AiRaceService {
+    /** 可由 AI 填写/补全的赛事字段（与 RaceService.RaceInput 对齐，不含图片与系列标识）。 */
+    static final Map<String, String> FIELDS = new LinkedHashMap<>();
+    static {
+        FIELDS.put("name", "赛事名称");
+        FIELDS.put("shortName", "简称");
+        FIELDS.put("edition", "届次");
+        FIELDS.put("raceDate", "比赛日期");
+        FIELDS.put("startTime", "起跑时间");
+        FIELDS.put("province", "省份");
+        FIELDS.put("city", "城市");
+        FIELDS.put("district", "区县");
+        FIELDS.put("countryRegion", "国家/地区");
+        FIELDS.put("startPoint", "起点");
+        FIELDS.put("finishPoint", "终点");
+        FIELDS.put("events", "项目组别");
+        FIELDS.put("scale", "规模（人）");
+        FIELDS.put("levelWa", "世界田联等级");
+        FIELDS.put("levelCaa", "田协等级");
+        FIELDS.put("statusOverride", "状态覆盖");
+        FIELDS.put("registrationStart", "报名开始");
+        FIELDS.put("registrationEnd", "报名截止");
+        FIELDS.put("lotteryDate", "抽签日期");
+        FIELDS.put("paymentDeadline", "缴费截止");
+        FIELDS.put("entryFee", "报名费");
+        FIELDS.put("officialWebsite", "官方网站");
+        FIELDS.put("registrationUrl", "报名链接");
+        FIELDS.put("routeMapUrl", "赛道图链接");
+        FIELDS.put("statusNote", "状态备注");
+        FIELDS.put("sourceUrl", "来源链接");
+        FIELDS.put("landmark", "地标");
+        FIELDS.put("courseIntro", "赛道介绍");
+        FIELDS.put("elevationGain", "累计爬升");
+        FIELDS.put("cutoffTime", "关门时间");
+    }
+    private static final Set<String> DATE_FIELDS = Set.of(
+        "raceDate", "registrationStart", "registrationEnd", "lotteryDate", "paymentDeadline");
+    private static final Set<String> URL_FIELDS = Set.of(
+        "officialWebsite", "registrationUrl", "routeMapUrl", "sourceUrl");
+    static final Set<String> CONFIDENCES = Set.of("官方确认", "多源一致", "单一可靠", "非官方", "冲突", "暂无");
+    private static final Set<String> PROVINCES = Set.of(
+        "河北", "山西", "辽宁", "吉林", "黑龙江", "江苏", "浙江", "安徽", "福建", "江西", "山东", "河南",
+        "湖北", "湖南", "广东", "海南", "四川", "贵州", "云南", "陕西", "甘肃", "青海", "台湾",
+        "内蒙古", "广西", "西藏", "宁夏", "新疆", "北京", "天津", "上海", "重庆", "香港", "澳门");
+    private static final List<String> FORMAL_EVENTS = List.of("全程马拉松", "半程马拉松", "10公里");
+
+    public record FieldSource(String sourceUrl, String confidence) {}
+    public record Candidate(Map<String, String> fields, Map<String, FieldSource> fieldSources,
+                            List<String> conflicts, boolean announced, Long existingRaceId,
+                            List<String> notes) {
+        /** 前端展示用：校验说明合并为一句。 */
+        public String note() { return notes == null ? "" : String.join("；", notes); }
+    }
+    public record SearchOutcome(String prompt, Map<String, Object> intent, List<Candidate> races,
+                                List<Source> sources, int total, int newCount, int existingCount,
+                                int announcedCount, String message) {
+        public int sourceCount() { return sources == null ? 0 : sources.size(); }
+        public int identifiedCount() { return total; }
+        public int confirmedCount() { return announcedCount; }
+        public int pendingCount() { return newCount; }
+    }
+    public record Row(String field, String label, String current, String suggested,
+                      String sourceUrl, String confidence, String status) {}
+    public record CompleteOutcome(String token, long raceId, String raceName, List<Row> rows,
+                                  List<String> conflicts, List<Source> sources, String message,
+                                  String expiresAt) {
+        public String proposalToken() { return token; }
+    }
+    public record ApplyOutcome(boolean applied, boolean alreadyApplied, long raceId,
+                               List<String> changedFields, String message) {
+        public List<String> appliedFields() { return changedFields; }
+    }
+    public record CreateOutcome(boolean created, boolean duplicate, Long raceId, Long existingRaceId,
+                                List<String> notes, String message) {}
+    public record ChatOutcome(String reply, String action, Map<String, Object> data,
+                              CompleteOutcome proposal, SearchOutcome search) {
+        public String proposalToken() { return proposal == null ? null : proposal.token(); }
+        public List<Row> rows() { return proposal == null ? null : proposal.rows(); }
+        public List<Candidate> races() { return search == null ? null : search.races(); }
+    }
+    public record LogEntry(long id, long actorId, String action, Long raceId, String field,
+                           String oldValue, String newValue, String sourceUrl, String detail,
+                           String createdAt) {
+        public String fieldName() { return field; }
+    }
+
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper json;
+    private final AiModelService model;
+    private final RaceService races;
+    private final RaceSearchService raceSearch;
+
+    public AiRaceService(JdbcTemplate jdbc, ObjectMapper json, AiModelService model,
+                         RaceService races, RaceSearchService raceSearch) {
+        this.jdbc = jdbc;
+        this.json = json;
+        this.model = model;
+        this.races = races;
+        this.raceSearch = raceSearch;
+    }
+
+    // ================= 自然语言找赛事 =================
+
+    public SearchOutcome search(String prompt) {
+        if (prompt == null || prompt.isBlank()) throw new ApiException(400, "请先描述要找的赛事");
+        String ask = prompt.trim();
+        JsonNode intentNode = model.chatJson(List.of(
+            Message.system("你是马拉松赛事检索意图解析器。把管理员的自然语言需求解析为 JSON，只输出 JSON，不要解释。"
+                + "格式：{\"year\":2027或null,\"province\":\"省份或null\",\"city\":\"城市或null\",\"month\":3或null,"
+                + "\"type\":\"全程/半程/10公里或null\",\"queries\":[\"中文搜索词1\",\"搜索词2\"]}。"
+                + "queries 给 2-4 条适合搜索引擎的中文查询词，包含年份/地区/马拉松/官方/报名等关键词，"
+                + "优先能找到组委会官网、田协、政府体育局的查询词。今天是 " + today() + "。"),
+            Message.user(ask)));
+        Map<String, Object> intent = new LinkedHashMap<>();
+        List<String> queries = new ArrayList<>();
+        if (intentNode != null && intentNode.isObject()) {
+            intent.put("year", intOrNull(intentNode.get("year")));
+            intent.put("province", textOrNull(intentNode.get("province")));
+            intent.put("city", textOrNull(intentNode.get("city")));
+            intent.put("month", intOrNull(intentNode.get("month")));
+            intent.put("type", textOrNull(intentNode.get("type")));
+            JsonNode qs = intentNode.get("queries");
+            if (qs != null && qs.isArray())
+                for (JsonNode q : qs) {
+                    String query = q.asText("").trim();
+                    if (!query.isBlank() && query.length() <= 80 && queries.size() < 4) queries.add(query);
+                }
+        }
+        if (queries.isEmpty()) queries.add(ask + " 马拉松 官方 报名");
+
+        LinkedHashMap<String, Source> sourceMap = new LinkedHashMap<>();
+        for (String query : queries)
+            for (Source s : raceSearch.webSearch(query, 8)) sourceMap.putIfAbsent(s.url(), s);
+        List<Source> sources = sourceMap.values().stream()
+            .sorted(Comparator.comparing(Source::official).reversed()).limit(16).toList();
+        if (sources.isEmpty())
+            return new SearchOutcome(ask, intent, List.of(), List.of(), 0, 0, 0, 0,
+                "联网搜索没有找到相关页面（可能网络受限或需求太窄），换个说法或稍后重试");
+
+        String bundle = sourceBundle(sources, 6, 4000);
+        JsonNode extracted = model.chatJson(List.of(
+            Message.system(extractionRules()
+                + "输出 JSON：{\"races\":[{\"fields\":{字段:值},\"fullScale\":全程规模或null,\"halfScale\":半程规模或null,"
+                + "\"tenScale\":10公里规模或null,\"totalScale\":总规模或null,\"totalIncludesFunRun\":总规模是否含欢乐跑等非正式组别,"
+                + "\"fieldSources\":{\"字段\":{\"sourceUrl\":\"来源URL\",\"confidence\":\"官方确认/多源一致/单一可靠/非官方/冲突/暂无\"}},"
+                + "\"conflicts\":[\"冲突说明\"],\"announced\":是否已有官方公告确认该届次}]}。"
+                + "只收录与需求匹配的赛事；同一城市同一年多场不同赛事分别列出，不要合并；同一场不要重复。"),
+            Message.user("管理员需求：" + ask + "\n解析意图：" + intent + "\n\n联网来源：\n" + bundle)));
+
+        List<RaceService.Race> existing = races.adminList(null);
+        List<Candidate> candidates = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        JsonNode raceArray = extracted == null ? null
+            : extracted.isArray() ? extracted : extracted.get("races");
+        if (raceArray != null && raceArray.isArray()) {
+            for (JsonNode item : raceArray) {
+                Candidate candidate = toCandidate(item, existing);
+                if (candidate == null) continue;
+                String key = coreName(candidate.fields().get("name")) + "|"
+                    + candidate.fields().getOrDefault("raceDate", "");
+                if (!seen.add(key)) continue;
+                candidates.add(candidate);
+            }
+        }
+        int existingCount = (int) candidates.stream().filter(c -> c.existingRaceId() != null).count();
+        int announcedCount = (int) candidates.stream().filter(Candidate::announced).count();
+        String message = candidates.isEmpty()
+            ? "找到了 " + sources.size() + " 个来源页面，但未能从中确认出符合需求的赛事，可换个说法重试"
+            : "共找到 " + candidates.size() + " 场（库中已有 " + existingCount + " 场、新增候选 "
+                + (candidates.size() - existingCount) + " 场、已官宣 " + announcedCount
+                + " 场），请核对字段与来源后逐场确认入库";
+        return new SearchOutcome(ask, intent, candidates, sources, candidates.size(),
+            candidates.size() - existingCount, existingCount, announcedCount, message);
+    }
+
+    private Candidate toCandidate(JsonNode item, List<RaceService.Race> existing) {
+        if (item == null || !item.isObject()) return null;
+        Map<String, String> raw = rawFields(item.get("fields"));
+        if (raw.getOrDefault("name", "").isBlank()) return null;
+        Validated validated = validate(raw, intOrNull(item.get("fullScale")), intOrNull(item.get("halfScale")),
+            intOrNull(item.get("tenScale")), intOrNull(item.get("totalScale")),
+            item.path("totalIncludesFunRun").asBoolean(false));
+        if (validated.fields().getOrDefault("name", "").isBlank()) return null;
+        List<String> conflicts = new ArrayList<>();
+        JsonNode conflictNode = item.get("conflicts");
+        if (conflictNode != null && conflictNode.isArray())
+            for (JsonNode c : conflictNode) if (!c.asText("").isBlank()) conflicts.add(c.asText().trim());
+        Long existingId = findExistingId(existing, validated.fields().get("name"),
+            validated.fields().get("raceDate"), validated.fields().get("city"));
+        return new Candidate(validated.fields(), fieldSources(item.get("fieldSources"), validated.fields()),
+            conflicts, item.path("announced").asBoolean(false), existingId, validated.notes());
+    }
+
+    // ================= 单场补全：生成方案 =================
+
+    public CompleteOutcome complete(long raceId, long actor) {
+        Map<String, Object> row = raceRow(raceId);
+        Map<String, String> current = rowFields(row);
+        String name = current.getOrDefault("name", "");
+        int year = yearOf(current.get("raceDate"), name);
+        List<String> knownDates = races.adminList(null).stream()
+            .filter(r -> coreName(r.name()).equals(coreName(name)) && r.raceDate() != null)
+            .map(r -> r.raceDate().toString()).toList();
+        RaceSearchService.SearchResult rule = null;
+        String ruleNote = "";
+        try {
+            rule = raceSearch.search(new RaceSearchService.SearchInput(name, current.get("city"),
+                current.get("province"), year, current.get("raceDate"), knownDates));
+        } catch (Exception error) {
+            ruleNote = "规则检索未完成（" + AiModelService.abbreviate(error.getMessage(), 60) + "），仅用模型联网来源补全。";
+        }
+        List<Source> sources = new ArrayList<>();
+        Map<String, String> ruleFields = Map.of();
+        if (rule != null) {
+            sources.addAll(rule.sources());
+            for (Source s : rule.candidates())
+                if (sources.stream().noneMatch(x -> x.url().equals(s.url()))) sources.add(s);
+            ruleFields = rule.fields() == null ? Map.of() : rule.fields();
+        }
+        sources = sources.stream().limit(12).toList();
+
+        Map<String, String> suggested;
+        Map<String, FieldSource> sourcesByField;
+        List<String> conflicts = new ArrayList<>();
+        List<String> notes = new ArrayList<>();
+        if (sources.isEmpty() && ruleFields.isEmpty()) {
+            suggested = Map.of();
+            sourcesByField = Map.of();
+        } else {
+            String bundle = sourceBundle(sources, 5, 4000);
+            JsonNode extracted = model.chatJson(List.of(
+                Message.system(extractionRules()
+                    + "输出 JSON：{\"fields\":{字段:值},\"fullScale\":null,\"halfScale\":null,\"tenScale\":null,"
+                    + "\"totalScale\":null,\"totalIncludesFunRun\":false,"
+                    + "\"fieldSources\":{\"字段\":{\"sourceUrl\":\"来源URL\",\"confidence\":\"官方确认/多源一致/单一可靠/非官方/冲突/暂无\"}},"
+                    + "\"conflicts\":[\"与现有数据或来源之间的冲突说明\"]}。"
+                    + "只提取这一场赛事（注意年份/届次不要串到其他年份）；来源里没有的字段不要输出。"),
+                Message.user("现有赛事数据：" + current + "\n规则检索已解析字段（可作参考，仍以来源为准）："
+                    + ruleFields + "\n\n联网来源：\n" + bundle)));
+            Map<String, String> raw = rawFields(extracted == null ? null : extracted.get("fields"));
+            // 规则字段兜底：模型没给、规则解析到的字段补上（可信度按单一可靠）。
+            Map<String, FieldSource> mergedSources = new LinkedHashMap<>(
+                fieldSources(extracted == null ? null : extracted.get("fieldSources"), raw));
+            for (var e : ruleFields.entrySet()) {
+                if (FIELDS.containsKey(e.getKey()) && !raw.containsKey(e.getKey())
+                        && e.getValue() != null && !e.getValue().isBlank()) {
+                    raw.put(e.getKey(), e.getValue());
+                    mergedSources.putIfAbsent(e.getKey(),
+                        new FieldSource(ruleFields.getOrDefault("sourceUrl", ""), "单一可靠"));
+                }
+            }
+            Validated validated = validate(raw, intOrNull(extracted == null ? null : extracted.get("fullScale")),
+                intOrNull(extracted == null ? null : extracted.get("halfScale")),
+                intOrNull(extracted == null ? null : extracted.get("tenScale")),
+                intOrNull(extracted == null ? null : extracted.get("totalScale")),
+                extracted != null && extracted.path("totalIncludesFunRun").asBoolean(false));
+            suggested = validated.fields();
+            notes.addAll(validated.notes());
+            sourcesByField = new LinkedHashMap<>();
+            for (String field : suggested.keySet())
+                sourcesByField.put(field, mergedSources.getOrDefault(field, new FieldSource("", "暂无")));
+            JsonNode conflictNode = extracted == null ? null : extracted.get("conflicts");
+            if (conflictNode != null && conflictNode.isArray())
+                for (JsonNode c : conflictNode) if (!c.asText("").isBlank()) conflicts.add(c.asText().trim());
+        }
+        conflicts.addAll(notes);
+
+        List<Row> rows = new ArrayList<>();
+        for (String field : FIELDS.keySet()) {
+            String suggestion = suggested.get(field);
+            if (suggestion == null || suggestion.isBlank()) continue;
+            String cur = current.getOrDefault(field, "");
+            String status = cur.isBlank() ? "补全" : cur.equals(suggestion) ? "一致" : "冲突";
+            FieldSource fs = sourcesByField.getOrDefault(field, new FieldSource("", "暂无"));
+            rows.add(new Row(field, FIELDS.get(field), cur, suggestion, fs.sourceUrl(), fs.confidence(), status));
+        }
+
+        String token = UUID.randomUUID().toString();
+        Instant expiresAt = Instant.now().plusSeconds(24 * 3600);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("raceId", raceId);
+        payload.put("suggested", suggested);
+        Map<String, Object> fsPayload = new LinkedHashMap<>();
+        sourcesByField.forEach((k, v) -> fsPayload.put(k,
+            Map.of("sourceUrl", v.sourceUrl() == null ? "" : v.sourceUrl(), "confidence", v.confidence())));
+        payload.put("fieldSources", fsPayload);
+        payload.put("conflicts", conflicts);
+        try {
+            jdbc.update("INSERT INTO ai_proposal(token,actor_id,race_id,payload,status,expires_at) VALUES(?,?,?,?,?,?)",
+                token, actor, raceId, json.writeValueAsString(payload), "PENDING", Timestamp.from(expiresAt));
+        } catch (Exception error) {
+            throw new ApiException(500, "补全方案保存失败，请重试");
+        }
+        long fill = rows.stream().filter(r -> "补全".equals(r.status())).count();
+        long clash = rows.stream().filter(r -> "冲突".equals(r.status())).count();
+        String message = ruleNote + (rows.isEmpty()
+            ? "联网来源里没有找到可补全的字段，现有数据保持不变"
+            : "已生成补全方案：可补全 " + fill + " 项、与现有数据冲突 " + clash
+                + " 项，勾选确认后应用（方案 24 小时内有效）");
+        return new CompleteOutcome(token, raceId, name, rows, conflicts, sources, message, expiresAt.toString());
+    }
+
+    // ================= 应用方案 / 新建入库 =================
+
+    @Transactional
+    public ApplyOutcome apply(String token, List<String> fields, long actor) {
+        if (token == null || token.isBlank()) throw new ApiException(400, "缺少方案标识");
+        var rows = jdbc.queryForList("SELECT * FROM ai_proposal WHERE token=?", token.trim());
+        if (rows.isEmpty()) throw new ApiException(404, "补全方案不存在，请重新生成");
+        Map<String, Object> proposal = rows.get(0);
+        if (((Number) proposal.get("actor_id")).longValue() != actor)
+            throw new ApiException(403, "该补全方案不属于当前管理员，请重新生成");
+        long raceId = ((Number) proposal.get("race_id")).longValue();
+        String status = String.valueOf(proposal.get("status"));
+        if ("APPLIED".equals(status))
+            return new ApplyOutcome(false, true, raceId, List.of(), "该方案已应用过，未重复写入");
+        Instant expiresAt = instantOf(proposal.get("expires_at"));
+        if (!"PENDING".equals(status) || (expiresAt != null && expiresAt.isBefore(Instant.now()))) {
+            jdbc.update("UPDATE ai_proposal SET status='EXPIRED' WHERE token=? AND status='PENDING'", token.trim());
+            throw new ApiException(409, "补全方案已过期，请重新生成后再应用");
+        }
+        if (fields == null || fields.isEmpty()) throw new ApiException(400, "请至少勾选一个要应用的字段");
+
+        JsonNode payload;
+        try { payload = json.readTree(String.valueOf(proposal.get("payload"))); }
+        catch (Exception error) { throw new ApiException(500, "补全方案数据损坏，请重新生成"); }
+        Map<String, String> suggested = rawFields(payload.get("suggested"));
+        Map<String, FieldSource> sourcesByField = fieldSources(payload.get("fieldSources"), suggested);
+
+        Map<String, Object> row = raceRow(raceId);
+        Map<String, String> current = rowFields(row);
+        Map<String, String> merged = new LinkedHashMap<>(current);
+        List<String> confirmed = new ArrayList<>();
+        for (String field : new LinkedHashSet<>(fields)) {
+            if (!FIELDS.containsKey(field) || !suggested.containsKey(field)) continue;
+            merged.put(field, suggested.get(field));
+            confirmed.add(field);
+        }
+        if (confirmed.isEmpty()) throw new ApiException(400, "勾选的字段不在方案中，请重新生成方案");
+        Validated validated = validate(merged, null, null, null, null, false);
+        Map<String, String> finalFields = new LinkedHashMap<>(current);
+        for (String field : confirmed)
+            if (validated.fields().containsKey(field)) finalFields.put(field, validated.fields().get(field));
+
+        races.adminUpdate(raceId, toInput(finalFields, str(row.get("image_url")), str(row.get("series_key"))));
+        Map<String, String> after = rowFields(raceRow(raceId));
+        List<String> changed = new ArrayList<>();
+        for (String field : confirmed) {
+            String oldValue = current.getOrDefault(field, "");
+            String newValue = after.getOrDefault(field, "");
+            if (!oldValue.equals(newValue)) changed.add(field);
+            FieldSource fs = sourcesByField.getOrDefault(field, new FieldSource("", "暂无"));
+            log(actor, "APPLY", raceId, field, oldValue, newValue, fs.sourceUrl(),
+                "AI 补全方案应用（可信度：" + fs.confidence() + "）");
+        }
+        jdbc.update("UPDATE ai_proposal SET status='APPLIED',applied_at=CURRENT_TIMESTAMP WHERE token=?",
+            token.trim());
+        return new ApplyOutcome(true, false, raceId, changed,
+            changed.isEmpty() ? "方案已应用，所选字段与现有数据一致、无实际变更"
+                : "已应用 " + changed.size() + " 个字段的变更");
+    }
+
+    @Transactional
+    public CreateOutcome create(Map<String, String> fields, long actor) {
+        if (fields == null || fields.isEmpty()) throw new ApiException(400, "缺少赛事字段");
+        Map<String, String> raw = new LinkedHashMap<>(fields);
+        Integer full = parseInt(raw.remove("fullScale"));
+        Integer half = parseInt(raw.remove("halfScale"));
+        Integer ten = parseInt(raw.remove("tenScale"));
+        Integer total = parseInt(raw.remove("totalScale"));
+        boolean includesFun = Boolean.parseBoolean(raw.remove("totalIncludesFunRun"));
+        String seriesKey = raw.remove("seriesKey");
+        Validated validated = validate(raw, full, half, ten, total, includesFun);
+        Map<String, String> clean = validated.fields();
+        if (clean.getOrDefault("name", "").isBlank())
+            throw new ApiException(400, "赛事名称必填");
+        Long duplicateId = findDuplicateId(races.adminList(null), clean.get("name"), clean.get("raceDate"));
+        if (duplicateId != null)
+            return new CreateOutcome(false, true, duplicateId, duplicateId, validated.notes(),
+                "库中已存在同名同日期赛事（ID " + duplicateId + "），未重复创建；如需补全请对该赛事用 AI 补全");
+        long raceId = races.adminCreate(toInput(clean, null,
+            seriesKey == null || seriesKey.isBlank() ? null : seriesKey.trim()));
+        Map<String, String> after = rowFields(raceRow(raceId));
+        for (String field : FIELDS.keySet()) {
+            String value = after.getOrDefault(field, "");
+            if (!value.isBlank())
+                log(actor, "CREATE", raceId, field, "", value, clean.getOrDefault("sourceUrl", ""),
+                    "AI 检索候选确认入库");
+        }
+        return new CreateOutcome(true, false, raceId, null, validated.notes(),
+            "赛事已入库（ID " + raceId + "）");
+    }
+
+    public List<LogEntry> logs(int limit) {
+        int cap = Math.max(1, Math.min(200, limit));
+        return jdbc.queryForList("SELECT * FROM ai_operation_log ORDER BY id DESC LIMIT " + cap).stream()
+            .map(r -> new LogEntry(((Number) r.get("id")).longValue(),
+                ((Number) r.get("actor_id")).longValue(), str(r.get("action")),
+                r.get("race_id") == null ? null : ((Number) r.get("race_id")).longValue(),
+                str(r.get("field")), str(r.get("old_value")), str(r.get("new_value")),
+                str(r.get("source_url")), str(r.get("detail")),
+                r.get("created_at") == null ? null : r.get("created_at").toString()))
+            .toList();
+    }
+
+    private void log(long actor, String action, Long raceId, String field, String oldValue,
+                     String newValue, String sourceUrl, String detail) {
+        jdbc.update("INSERT INTO ai_operation_log(actor_id,action,race_id,field,old_value,new_value,source_url,detail)"
+                + " VALUES(?,?,?,?,?,?,?,?)",
+            actor, action, raceId, field, abbreviate(oldValue, 1000), abbreviate(newValue, 1000),
+            abbreviate(sourceUrl, 500), abbreviate(detail, 1000));
+    }
+
+    // ================= 对话 =================
+
+    public ChatOutcome chat(List<Message> messages, long actor) {
+        if (messages == null || messages.isEmpty()) throw new ApiException(400, "请先输入问题");
+        List<Message> context = AiModelService.truncate(messages, 12, 24000);
+        if (context.isEmpty()) throw new ApiException(400, "请先输入问题");
+        List<Message> prompt = new ArrayList<>();
+        prompt.add(Message.system(chatSystemPrompt()));
+        prompt.addAll(context);
+        JsonNode decision = model.chatJson(prompt);
+        String reply = decision == null ? "" : decision.path("reply").asText("").trim();
+        String action = decision == null ? "none" : decision.path("action").asText("none").trim();
+        JsonNode params = decision == null ? null : decision.get("params");
+        String lastUser = context.stream().filter(m -> "user".equals(m.role()))
+            .reduce((a, b) -> b).map(Message::content).orElse("");
+
+        switch (action) {
+            case "stats", "missing", "duplicates", "anomalies", "visibility" -> {
+                Map<String, Object> data = queryData(action, params);
+                String detail = String.valueOf(data.getOrDefault("summary", ""));
+                return new ChatOutcome(joinReply(reply, detail), action, data, null, null);
+            }
+            case "complete" -> {
+                Long raceId = longOrNull(params == null ? null : params.get("raceId"));
+                if (raceId == null) {
+                    String keyword = textOrNull(params == null ? null : params.get("keyword"));
+                    List<RaceService.Race> matches = keyword == null ? List.of()
+                        : races.adminList(keyword);
+                    if (matches.size() == 1) raceId = matches.get(0).id();
+                    else if (matches.size() > 1) {
+                        String names = String.join("；", matches.stream().limit(8)
+                            .map(r -> r.id() + " " + r.name() + "（" + r.raceDate() + "）").toList());
+                        return new ChatOutcome(joinReply(reply, "找到多场匹配赛事，请指明要补全哪一场：" + names),
+                            "none", Map.of(), null, null);
+                    }
+                }
+                if (raceId == null)
+                    return new ChatOutcome(joinReply(reply, "请告诉我要补全的赛事名称或 ID，我再生成补全方案。"),
+                        "none", Map.of(), null, null);
+                CompleteOutcome proposal = complete(raceId, actor);
+                return new ChatOutcome(joinReply(reply, proposal.message()), "complete",
+                    Map.of("raceId", raceId), proposal, null);
+            }
+            case "search" -> {
+                String searchPrompt = textOrNull(params == null ? null : params.get("prompt"));
+                SearchOutcome outcome = search(searchPrompt == null ? lastUser : searchPrompt);
+                return new ChatOutcome(joinReply(reply, outcome.message()), "search",
+                    Map.of("total", outcome.total(), "newCount", outcome.newCount(),
+                        "existingCount", outcome.existingCount()), null, outcome);
+            }
+            default -> {
+                if (reply.isBlank()) reply = "请再具体说说你想查什么或补全哪场赛事？";
+                return new ChatOutcome(reply, "none", Map.of(), null, null);
+            }
+        }
+    }
+
+    private String chatSystemPrompt() {
+        return "你是跑虫（跑步数据平台）管理端的 AI 赛事助手，负责马拉松赛事库 race_event 的查询与维护协助。"
+            + "赛事表字段：" + FIELDS + "。业务规则：events 只保留全程马拉松/半程马拉松/10公里正式组别（欢乐跑等不入库）；"
+            + "scale 是正式组别总规模，全半分项都知才相加、只知其一留空、含欢乐跑的总人数不分配；"
+            + "报名日期须早于比赛日期；查不到的字段留空不编造；赛事状态由报名/比赛日期自动推导"
+            + "（未开始/报名中/已截止/已完赛/待官方确认），statusOverride 仅延期/取消/抽签中/待缴费。"
+            + "你只能通过后端工具动作做事，查询类直接执行，写入类只生成方案等管理员确认，绝不声称已直接改库。"
+            + "只输出 JSON：{\"reply\":\"给管理员的中文回复\",\"action\":\"none|stats|missing|duplicates|anomalies|visibility|complete|search\","
+            + "\"params\":{\"raceId\":数字或null,\"keyword\":\"赛事名关键词或null\",\"prompt\":\"检索需求或null\","
+            + "\"year\":年份或null,\"province\":\"省份或null\",\"city\":\"城市或null\"}}。"
+            + "动作说明：stats 赛事库统计；missing 查字段缺失；duplicates 查疑似重复；anomalies 查规模/日期等异常；"
+            + "visibility 查某场为何前台不显示或显示待官方确认（需 raceId 或 keyword）；complete 为某场生成补全方案；"
+            + "search 按自然语言联网找新赛事。需求不明确（没说清哪场/什么范围）时 action=none 并在 reply 里反问，不要猜。"
+            + "今天是 " + today() + "。";
+    }
+
+    /** 查询类动作的后端执行：统计/缺失/重复/异常/前台不显示原因，全部基于真实库数据。 */
+    Map<String, Object> queryData(String action, JsonNode params) {
+        List<RaceService.Race> all = races.adminList(null);
+        Integer year = intOrNull(params == null ? null : params.get("year"));
+        String province = textOrNull(params == null ? null : params.get("province"));
+        String city = textOrNull(params == null ? null : params.get("city"));
+        List<RaceService.Race> scoped = all.stream()
+            .filter(r -> year == null || (r.raceDate() != null && r.raceDate().getYear() == year))
+            .filter(r -> province == null || province.equals(r.province()))
+            .filter(r -> city == null || city.equals(r.city()))
+            .toList();
+        Map<String, Object> data = new LinkedHashMap<>();
+        StringBuilder summary = new StringBuilder();
+        switch (action) {
+            case "stats" -> {
+                Map<String, Long> byStatus = new TreeMap<>();
+                Map<String, Long> byYear = new TreeMap<>();
+                Map<String, Long> byProvince = new LinkedHashMap<>();
+                for (RaceService.Race r : scoped) {
+                    byStatus.merge(r.status(), 1L, Long::sum);
+                    byYear.merge(r.raceDate() == null ? "无日期" : String.valueOf(r.raceDate().getYear()), 1L, Long::sum);
+                    byProvince.merge(r.province() == null ? "未知" : r.province(), 1L, Long::sum);
+                }
+                data.put("total", scoped.size());
+                data.put("byStatus", byStatus);
+                data.put("byYear", byYear);
+                data.put("byProvince", byProvince);
+                summary.append("赛事库共 ").append(scoped.size()).append(" 场；按状态 ").append(byStatus)
+                    .append("；按年份 ").append(byYear).append("。");
+            }
+            case "missing" -> {
+                List<Map<String, Object>> items = new ArrayList<>();
+                for (RaceService.Race r : scoped) {
+                    List<String> missing = missingFields(r);
+                    if (!missing.isEmpty())
+                        items.add(Map.of("raceId", r.id(), "name", String.valueOf(r.name()),
+                            "raceDate", String.valueOf(r.raceDate()), "missing", missing));
+                }
+                data.put("count", items.size());
+                data.put("items", items.stream().limit(30).toList());
+                summary.append("共 ").append(items.size()).append(" 场存在关键字段缺失");
+                items.stream().limit(10).forEach(i -> summary.append("\n- ").append(i.get("name"))
+                    .append("（").append(i.get("raceDate")).append("）缺：").append(i.get("missing")));
+                if (items.size() > 10) summary.append("\n…其余见数据列表，可逐场用 AI 补全。");
+            }
+            case "duplicates" -> {
+                Map<String, List<RaceService.Race>> groups = new LinkedHashMap<>();
+                for (RaceService.Race r : scoped)
+                    if (r.raceDate() != null)
+                        groups.computeIfAbsent(coreName(r.name()) + "|" + r.raceDate(),
+                            k -> new ArrayList<>()).add(r);
+                List<Map<String, Object>> items = new ArrayList<>();
+                groups.values().stream().filter(g -> g.size() > 1).forEach(g -> items.add(Map.of(
+                    "raceDate", String.valueOf(g.get(0).raceDate()),
+                    "races", g.stream().map(r -> Map.of("raceId", r.id(), "name", String.valueOf(r.name()),
+                        "city", String.valueOf(r.city()))).toList())));
+                data.put("count", items.size());
+                data.put("items", items);
+                summary.append(items.isEmpty() ? "未发现同名核心+同日期的疑似重复赛事。"
+                    : "发现 " + items.size() + " 组疑似重复（同名核心+同日期）：");
+                items.stream().limit(10).forEach(i -> summary.append("\n- ").append(i.get("raceDate"))
+                    .append(" ").append(i.get("races")));
+            }
+            case "anomalies" -> {
+                List<Map<String, Object>> items = new ArrayList<>();
+                for (RaceService.Race r : scoped) {
+                    List<String> issues = anomaliesOf(r);
+                    if (!issues.isEmpty())
+                        items.add(Map.of("raceId", r.id(), "name", String.valueOf(r.name()),
+                            "raceDate", String.valueOf(r.raceDate()), "issues", issues));
+                }
+                data.put("count", items.size());
+                data.put("items", items.stream().limit(30).toList());
+                summary.append("共 ").append(items.size()).append(" 场存在数据异常");
+                items.stream().limit(10).forEach(i -> summary.append("\n- ").append(i.get("name"))
+                    .append("：").append(i.get("issues")));
+            }
+            case "visibility" -> {
+                Long raceId = longOrNull(params == null ? null : params.get("raceId"));
+                String keyword = textOrNull(params == null ? null : params.get("keyword"));
+                List<RaceService.Race> matches = raceId != null
+                    ? all.stream().filter(r -> r.id() == raceId).toList()
+                    : keyword == null ? List.of() : races.adminList(keyword);
+                if (matches.isEmpty()) {
+                    summary.append("没找到这场赛事，请确认名称或 ID。");
+                } else if (matches.size() > 1) {
+                    summary.append("找到多场匹配，请指明哪一场：");
+                    matches.stream().limit(8).forEach(r -> summary.append("\n- ").append(r.id())
+                        .append(" ").append(r.name()).append("（").append(r.raceDate()).append("）"));
+                    data.put("matches", matches.stream().limit(8)
+                        .map(r -> Map.of("raceId", r.id(), "name", String.valueOf(r.name()))).toList());
+                } else {
+                    RaceService.Race r = matches.get(0);
+                    List<String> reasons = visibilityReasons(r);
+                    data.put("raceId", r.id());
+                    data.put("status", r.status());
+                    data.put("reasons", reasons);
+                    summary.append(r.name()).append(" 当前前台状态「").append(r.status()).append("」。");
+                    reasons.forEach(reason -> summary.append("\n- ").append(reason));
+                }
+            }
+            default -> summary.append("暂不支持该查询。");
+        }
+        data.put("summary", summary.toString());
+        return data;
+    }
+
+    static List<String> missingFields(RaceService.Race r) {
+        List<String> missing = new ArrayList<>();
+        if (r.raceDate() == null) missing.add("比赛日期");
+        if (blank(r.province())) missing.add("省份");
+        if (blank(r.city())) missing.add("城市");
+        if (blank(r.events())) missing.add("项目组别");
+        if (r.scale() == null) missing.add("规模");
+        if (r.registrationStart() == null) missing.add("报名开始");
+        if (r.registrationEnd() == null) missing.add("报名截止");
+        if (blank(r.officialWebsite())) missing.add("官方网站");
+        if (blank(r.startPoint())) missing.add("起点");
+        return missing;
+    }
+
+    static List<String> anomaliesOf(RaceService.Race r) {
+        List<String> issues = new ArrayList<>();
+        if (r.scale() != null && (r.scale() <= 0 || r.scale() > 100000))
+            issues.add("规模 " + r.scale() + " 不合理");
+        if (r.scale() != null && r.scale() > 0 && r.scale() < 500)
+            issues.add("规模仅 " + r.scale() + " 人，疑似只填了单个组别或单位错误");
+        if (r.raceDate() == null) issues.add("无比赛日期");
+        if (r.registrationEnd() != null && r.raceDate() != null && !r.registrationEnd().isBefore(r.raceDate()))
+            issues.add("报名截止不早于比赛日期");
+        if (r.registrationStart() != null && r.registrationEnd() != null
+                && r.registrationStart().isAfter(r.registrationEnd()))
+            issues.add("报名开始晚于报名截止");
+        if (!blank(r.events()) && (r.events().contains("欢乐") || r.events().contains("亲子")))
+            issues.add("组别含欢乐跑/亲子跑等非正式组别");
+        if (!blank(r.province()) && cleanProvince(r.province()) == null)
+            issues.add("省份「" + r.province() + "」不是标准省名");
+        if (r.raceDate() != null && r.raceDate().isBefore(today())
+                && r.registrationEnd() != null && r.registrationEnd().isAfter(today()))
+            issues.add("比赛已过但报名截止在未来，日期疑似串年");
+        return issues;
+    }
+
+    static List<String> visibilityReasons(RaceService.Race r) {
+        List<String> reasons = new ArrayList<>();
+        LocalDate t = today();
+        if (r.raceDate() == null)
+            reasons.add("无比赛日期：不会出现在按月日历与近期赛事里，只能在全部赛事列表末尾看到");
+        else if (r.raceDate().isBefore(t))
+            reasons.add("比赛日期 " + r.raceDate() + " 已过，前台状态为已完赛，不在近期赛事中展示");
+        if (r.registrationStart() == null && r.registrationEnd() == null
+                && (r.raceDate() == null || !r.raceDate().isBefore(t)))
+            reasons.add("无报名起止日期：状态推导为「待官方确认」，前台按待确认展示，补上报名期后自动变报名中/未开始");
+        if (blank(r.province())) reasons.add("无省份：按省份筛选时筛不到这场");
+        if (blank(r.city())) reasons.add("无城市：城市搜索与轨迹识别受影响");
+        if (blank(r.imageUrl())) reasons.add("无赛事图片：前台显示默认图");
+        if (reasons.isEmpty()) reasons.add("关键字段齐全，前台应正常展示；若仍看不到请检查筛选条件（月份/省份/状态）");
+        return reasons;
+    }
+
+    // ================= 后端校验（模型输出兜底） =================
+
+    record Validated(Map<String, String> fields, List<String> notes) {}
+    record ScaleResult(Integer scale, String note) {}
+
+    /**
+     * 清洗模型/前端给的字段：只留已知字段，组别剔非正式、规模分项规则、省市垃圾值丢弃、
+     * 日期格式与报名<比赛校验、链接合法性。查不到/不合法一律留空并记 note，不编造。
+     */
+    static Validated validate(Map<String, String> raw, Integer fullScale, Integer halfScale,
+                              Integer tenScale, Integer totalScale, boolean totalIncludesFunRun) {
+        Map<String, String> out = new LinkedHashMap<>();
+        List<String> notes = new ArrayList<>();
+        if (raw == null) raw = Map.of();
+        for (String field : FIELDS.keySet()) {
+            String value = raw.get(field);
+            if (value == null) continue;
+            value = value.trim();
+            if (value.isBlank() || Set.of("null", "暂无", "未知", "-", "待官方确认", "待定").contains(value))
+                continue;
+            out.put(field, value);
+        }
+        if (out.containsKey("name") && out.get("name").length() > 200)
+            out.put("name", out.get("name").substring(0, 200));
+        // 组别：只保留正式组别
+        if (out.containsKey("events")) {
+            String cleaned = cleanEvents(out.get("events"));
+            if (cleaned == null) {
+                notes.add("组别「" + out.get("events") + "」无正式组别（全程/半程/10公里），已留空");
+                out.remove("events");
+            } else if (!cleaned.equals(out.get("events"))) {
+                notes.add("组别已剔除欢乐跑等非正式组别，保留：" + cleaned);
+                out.put("events", cleaned);
+            }
+        }
+        // 省市垃圾值丢弃
+        if (out.containsKey("province")) {
+            String province = cleanProvince(out.get("province"));
+            if (province == null) {
+                notes.add("省份「" + out.get("province") + "」不是标准省名，已丢弃");
+                out.remove("province");
+            } else out.put("province", province);
+        }
+        if (out.containsKey("city")) {
+            String city = cleanCity(out.get("city"));
+            if (city == null) {
+                notes.add("城市「" + out.get("city") + "」不合法，已丢弃");
+                out.remove("city");
+            } else out.put("city", city);
+        }
+        if (out.containsKey("district") && !out.get("district").matches("[\\u4e00-\\u9fa5]{2,12}")) {
+            notes.add("区县「" + out.get("district") + "」不合法，已丢弃");
+            out.remove("district");
+        }
+        // 日期格式与逻辑
+        for (String field : DATE_FIELDS) {
+            if (!out.containsKey(field)) continue;
+            LocalDate parsed = parseDate(out.get(field));
+            if (parsed == null) {
+                notes.add(FIELDS.get(field) + "「" + out.get(field) + "」日期格式不合法，已丢弃");
+                out.remove(field);
+            } else out.put(field, parsed.toString());
+        }
+        LocalDate raceDate = parseDate(out.get("raceDate"));
+        LocalDate regStart = parseDate(out.get("registrationStart"));
+        LocalDate regEnd = parseDate(out.get("registrationEnd"));
+        if (regStart != null && regEnd != null && regStart.isAfter(regEnd)) {
+            notes.add("报名开始晚于报名截止，报名截止已丢弃待核对");
+            out.remove("registrationEnd");
+            regEnd = null;
+        }
+        if (raceDate != null && regEnd != null && !regEnd.isBefore(raceDate)) {
+            notes.add("报名截止不早于比赛日期，已丢弃待核对");
+            out.remove("registrationEnd");
+        }
+        if (raceDate != null && regStart != null && !regStart.isBefore(raceDate)) {
+            notes.add("报名开始不早于比赛日期，已丢弃待核对");
+            out.remove("registrationStart");
+        }
+        for (String field : List.of("lotteryDate", "paymentDeadline")) {
+            LocalDate value = parseDate(out.get(field));
+            if (raceDate != null && value != null && value.isAfter(raceDate)) {
+                notes.add(FIELDS.get(field) + "晚于比赛日期，已丢弃待核对");
+                out.remove(field);
+            }
+        }
+        if (out.containsKey("startTime")) {
+            Matcher m = Pattern.compile("(\\d{1,2})[:：](\\d{2})").matcher(out.get("startTime"));
+            if (m.find()) out.put("startTime",
+                String.format("%02d:%s", Integer.parseInt(m.group(1)), m.group(2)));
+            else out.remove("startTime");
+        }
+        // 规模分项规则
+        Integer rawScale = parseInt(out.remove("scale"));
+        ScaleResult scale = resolveScale(eventCategories(out.get("events")), fullScale, halfScale,
+            tenScale, totalScale != null ? totalScale : rawScale, totalIncludesFunRun);
+        if (scale.scale() != null) out.put("scale", String.valueOf(scale.scale()));
+        if (scale.note() != null) notes.add(scale.note());
+        // 链接与状态覆盖
+        for (String field : URL_FIELDS) {
+            if (!out.containsKey(field)) continue;
+            String url = out.get(field);
+            if ((!url.startsWith("https://") && !url.startsWith("http://")) || url.length() > 500) {
+                notes.add(FIELDS.get(field) + "不是合法链接，已丢弃");
+                out.remove(field);
+            }
+        }
+        if (out.containsKey("statusOverride")
+                && !Set.of("延期", "取消", "抽签中", "待缴费").contains(out.get("statusOverride")))
+            out.remove("statusOverride");
+        for (String field : List.of("shortName", "edition", "levelWa", "levelCaa", "landmark",
+                "elevationGain", "cutoffTime"))
+            if (out.containsKey(field) && out.get(field).length() > 100)
+                out.put(field, out.get(field).substring(0, 100));
+        if (out.containsKey("entryFee") && out.get("entryFee").length() > 200)
+            out.put("entryFee", out.get("entryFee").substring(0, 200));
+        if (out.containsKey("courseIntro") && out.get("courseIntro").length() > 1000)
+            out.put("courseIntro", out.get("courseIntro").substring(0, 1000));
+        return new Validated(out, notes);
+    }
+
+    /** 组别清洗：只保留全程马拉松/半程马拉松/10公里，欢乐跑/亲子/健康跑/5公里等一律剔除。 */
+    static String cleanEvents(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        LinkedHashSet<String> kept = new LinkedHashSet<>();
+        for (String token : raw.split("[、,，/；;|+]")) {
+            String t = token.trim();
+            if (t.isBlank()) continue;
+            if (t.contains("欢乐") || t.contains("亲子") || t.contains("健康") || t.contains("家庭")
+                    || t.contains("迷你") || t.contains("趣味")) continue;
+            if (t.contains("半程") || t.contains("半马") || t.contains("21.0975") || t.contains("21公里"))
+                kept.add("半程马拉松");
+            else if (t.contains("10公里") || t.toLowerCase().contains("10km") || t.equalsIgnoreCase("10k"))
+                kept.add("10公里");
+            else if (t.contains("全程") || t.contains("全马") || t.contains("42.195") || t.equals("马拉松"))
+                kept.add("全程马拉松");
+            // 其他（5公里/越野/徒步等）不属正式组别，直接剔除
+        }
+        if (kept.isEmpty()) return null;
+        List<String> ordered = FORMAL_EVENTS.stream().filter(kept::contains).toList();
+        return String.join("、", ordered);
+    }
+
+    static List<String> eventCategories(String events) {
+        if (events == null || events.isBlank()) return List.of();
+        return FORMAL_EVENTS.stream().filter(events::contains).toList();
+    }
+
+    /**
+     * 规模规则：scale 是正式组别总规模。
+     * 全/半/10 分项与组别对应齐全才相加；只知部分分项则留空并说明；
+     * 总人数含欢乐跑等非正式组别时不分配、留空；总人数为正式组别总规模时直接采用。
+     */
+    static ScaleResult resolveScale(List<String> categories, Integer fullScale, Integer halfScale,
+                                    Integer tenScale, Integer totalScale, boolean totalIncludesFunRun) {
+        Map<String, Integer> parts = new LinkedHashMap<>();
+        if (positive(fullScale)) parts.put("全程马拉松", fullScale);
+        if (positive(halfScale)) parts.put("半程马拉松", halfScale);
+        if (positive(tenScale)) parts.put("10公里", tenScale);
+        if (!categories.isEmpty() && parts.keySet().containsAll(categories)) {
+            int sum = categories.stream().mapToInt(parts::get).sum();
+            return new ScaleResult(sum, null);
+        }
+        if (!parts.isEmpty()) {
+            if (categories.isEmpty() && parts.size() == 1)
+                return new ScaleResult(parts.values().iterator().next(), null);
+            return new ScaleResult(null, "规模只知部分组别分项（" + parts + "），正式组别总规模留空待官方确认");
+        }
+        if (positive(totalScale)) {
+            if (totalIncludesFunRun)
+                return new ScaleResult(null, "已知总人数 " + totalScale
+                    + " 含欢乐跑等非正式组别，不分配到正式组别，规模留空待官方确认");
+            return new ScaleResult(totalScale, null);
+        }
+        return new ScaleResult(null, null);
+    }
+
+    private static boolean positive(Integer value) { return value != null && value > 0 && value <= 500000; }
+
+    /** 省份只接受标准省名（容忍省/市/自治区/特别行政区后缀），垃圾碎片丢弃。 */
+    static String cleanProvince(String raw) {
+        if (raw == null) return null;
+        String value = raw.trim().replaceAll("(特别行政区|自治区|省|市)$", "").trim();
+        return PROVINCES.contains(value) ? value : null;
+    }
+
+    /** 城市：已知城市表或纯中文地名才接受，含符号/数字/过长的垃圾值丢弃。 */
+    static String cleanCity(String raw) {
+        if (raw == null) return null;
+        String value = raw.trim();
+        String stripped = value.replaceAll("市$", "");
+        if (CityCoordinates.of(stripped) != null) return stripped;
+        if (CityCoordinates.of(value) != null) return value;
+        if (stripped.matches("[\\u4e00-\\u9fa5]{2,6}(（[\\u4e00-\\u9fa5]{2,8}）)?")) return stripped;
+        return null;
+    }
+
+    /** 日期解析：yyyy-MM-dd / yyyy/MM/dd / yyyy年M月d日，严格校验真实日期。 */
+    static LocalDate parseDate(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String value = raw.trim();
+        Matcher m = Pattern.compile("^(\\d{4})[-/年](\\d{1,2})[-/月](\\d{1,2})日?$").matcher(value);
+        if (!m.matches()) return null;
+        try {
+            LocalDate date = LocalDate.of(Integer.parseInt(m.group(1)),
+                Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3)));
+            return date.getYear() >= 2000 && date.getYear() <= 2100 ? date : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    // ================= 去重 =================
+
+    /** 赛事核心名：去年份/届次/空白标点，用于同名判定。 */
+    static String coreName(String name) {
+        if (name == null) return "";
+        return name.replaceAll("20\\d\\d", "").replaceAll("第\\d+届", "")
+            .replaceAll("[\\s·\\-—_()（）【】\\[\\]]", "").trim();
+    }
+
+    /** 检索候选去重标记：同名核心+同日期，或同城同日，视为库中已有。 */
+    static Long findExistingId(List<RaceService.Race> existing, String name, String raceDate, String city) {
+        String core = coreName(name);
+        LocalDate date = parseDate(raceDate);
+        if (date == null) return null;
+        for (RaceService.Race r : existing) {
+            if (!date.equals(r.raceDate())) continue;
+            if (!core.isBlank() && core.equals(coreName(r.name()))) return r.id();
+            if (city != null && !city.isBlank() && city.equals(r.city())) return r.id();
+        }
+        return null;
+    }
+
+    /** 入库去重（更严格）：同核心名+同比赛日期才算重复，同城同年多场不误判。 */
+    static Long findDuplicateId(List<RaceService.Race> existing, String name, String raceDate) {
+        String core = coreName(name);
+        LocalDate date = parseDate(raceDate);
+        if (core.isBlank() || date == null) return null;
+        for (RaceService.Race r : existing)
+            if (date.equals(r.raceDate()) && core.equals(coreName(r.name()))) return r.id();
+        return null;
+    }
+
+    // ================= 提示词与来源拼装 =================
+
+    private String extractionRules() {
+        return "你是马拉松赛事数据提取器，只能依据下面给出的联网来源提取，来源里没有的字段一律不要输出、不要编造、不要用往年数据冒充本届。"
+            + "字段名与含义：" + FIELDS + "。日期格式 yyyy-MM-dd；报名日期须早于比赛日期。"
+            + "events 只写正式组别（全程马拉松/半程马拉松/10公里），欢乐跑/亲子跑等不要写进 events。"
+            + "规模：fullScale/halfScale/tenScale 分别填各正式组别人数（来源明确才填），totalScale 填来源给出的总人数，"
+            + "若总人数包含欢乐跑等非正式组别，totalIncludesFunRun=true；不要自行把总人数拆分到组别。"
+            + "province 用标准省名（如广东、北京），city 用城市名（如广州、深圳）；name 用赛事官方全称（含年份）。"
+            + "每个字段在 fieldSources 里标注来源 URL 与可信度：官方确认（组委会官网/田协/政府）/多源一致/单一可靠/非官方/冲突/暂无；"
+            + "不同来源说法不一致时把冲突写进 conflicts 并选官方来源的值。只输出 JSON，不要解释。今天是 " + today() + "。";
+    }
+
+    /** 来源拼装：标题+URL+是否官方+摘要+正文摘录，控制总长避免超上下文。 */
+    private String sourceBundle(List<Source> sources, int fetchCount, int perSourceChars) {
+        StringBuilder bundle = new StringBuilder();
+        int fetched = 0;
+        for (int i = 0; i < sources.size(); i++) {
+            Source s = sources.get(i);
+            bundle.append("[来源").append(i + 1).append("] ").append(s.title())
+                .append("\nURL: ").append(s.url())
+                .append(s.official() ? "（官方来源）" : "")
+                .append("\n摘要: ").append(AiModelService.abbreviate(s.snippet(), 500));
+            if (fetched < fetchCount) {
+                String text = raceSearch.fetchText(s.url());
+                if (!text.isBlank()) {
+                    fetched++;
+                    bundle.append("\n正文摘录: ")
+                        .append(text.length() <= perSourceChars ? text : text.substring(0, perSourceChars));
+                }
+            }
+            bundle.append("\n\n");
+            if (bundle.length() > 36000) break;
+        }
+        return bundle.toString();
+    }
+
+    // ================= 数据映射工具 =================
+
+    private Map<String, Object> raceRow(long raceId) {
+        var rows = jdbc.queryForList("SELECT * FROM race_event WHERE id=?", raceId);
+        if (rows.isEmpty()) throw new ApiException(404, "赛事不存在");
+        return rows.get(0);
+    }
+
+    /** race_event 行 → 字段 Map（只含 AI 可维护字段，空值不放）。 */
+    static Map<String, String> rowFields(Map<String, Object> row) {
+        Map<String, String> map = new LinkedHashMap<>();
+        put(map, "name", row.get("name"));
+        put(map, "shortName", row.get("short_name"));
+        put(map, "edition", row.get("edition"));
+        put(map, "raceDate", row.get("race_date"));
+        put(map, "startTime", row.get("start_time"));
+        put(map, "province", row.get("province"));
+        put(map, "city", row.get("city"));
+        put(map, "district", row.get("district"));
+        put(map, "countryRegion", row.get("country_region"));
+        put(map, "startPoint", row.get("start_point"));
+        put(map, "finishPoint", row.get("finish_point"));
+        put(map, "events", row.get("events"));
+        put(map, "scale", row.get("scale"));
+        put(map, "levelWa", row.get("level_wa"));
+        put(map, "levelCaa", row.get("level_caa"));
+        put(map, "statusOverride", row.get("status_override"));
+        put(map, "registrationStart", row.get("registration_start"));
+        put(map, "registrationEnd", row.get("registration_end"));
+        put(map, "lotteryDate", row.get("lottery_date"));
+        put(map, "paymentDeadline", row.get("payment_deadline"));
+        put(map, "entryFee", row.get("entry_fee"));
+        put(map, "officialWebsite", row.get("official_website"));
+        put(map, "registrationUrl", row.get("registration_url"));
+        put(map, "routeMapUrl", row.get("route_map_url"));
+        put(map, "statusNote", row.get("status_note"));
+        put(map, "sourceUrl", row.get("source_url"));
+        put(map, "landmark", row.get("landmark"));
+        put(map, "courseIntro", row.get("course_intro"));
+        put(map, "elevationGain", row.get("elevation_gain"));
+        put(map, "cutoffTime", row.get("cutoff_time"));
+        return map;
+    }
+
+    private static void put(Map<String, String> map, String field, Object value) {
+        String text = str(value);
+        if (text != null && !text.isBlank()) map.put(field, text.trim());
+    }
+
+    /** 字段 Map → RaceInput；imageUrl/seriesKey 由调用方带入现有值，避免补全时被清空。 */
+    static RaceService.RaceInput toInput(Map<String, String> f, String imageUrl, String seriesKey) {
+        return new RaceService.RaceInput(
+            f.get("name"), f.get("shortName"), f.get("edition"), parseDate(f.get("raceDate")),
+            f.get("startTime"), f.get("province"), f.get("city"), f.get("district"),
+            f.get("countryRegion"), f.get("startPoint"), f.get("finishPoint"), f.get("events"),
+            parseInt(f.get("scale")), f.get("levelWa"), f.get("levelCaa"), f.get("statusOverride"),
+            parseDate(f.get("registrationStart")), parseDate(f.get("registrationEnd")),
+            parseDate(f.get("lotteryDate")), parseDate(f.get("paymentDeadline")), f.get("entryFee"),
+            f.get("officialWebsite"), f.get("registrationUrl"), f.get("routeMapUrl"),
+            f.get("statusNote"), f.get("sourceUrl"), imageUrl, f.get("landmark"),
+            f.get("courseIntro"), f.get("elevationGain"), f.get("cutoffTime"), seriesKey);
+    }
+
+    static Map<String, String> rawFields(JsonNode node) {
+        Map<String, String> map = new LinkedHashMap<>();
+        if (node == null || !node.isObject()) return map;
+        node.fields().forEachRemaining(e -> {
+            if (e.getValue() == null || e.getValue().isNull()) return;
+            String value = e.getValue().isNumber()
+                ? String.valueOf(e.getValue().longValue()) : e.getValue().asText("");
+            if (!value.isBlank()) map.put(e.getKey(), value.trim());
+        });
+        return map;
+    }
+
+    static Map<String, FieldSource> fieldSources(JsonNode node, Map<String, String> fields) {
+        Map<String, FieldSource> map = new LinkedHashMap<>();
+        if (node != null && node.isObject()) {
+            node.fields().forEachRemaining(e -> {
+                JsonNode v = e.getValue();
+                String url = v == null ? "" : v.path("sourceUrl").asText("");
+                String confidence = v == null ? "暂无" : v.path("confidence").asText("暂无");
+                if (!CONFIDENCES.contains(confidence)) confidence = "暂无";
+                map.put(e.getKey(), new FieldSource(url, confidence));
+            });
+        }
+        for (String field : fields.keySet())
+            map.putIfAbsent(field, new FieldSource("", "暂无"));
+        return map;
+    }
+
+    private static int yearOf(String raceDate, String name) {
+        LocalDate date = parseDate(raceDate);
+        if (date != null) return date.getYear();
+        Matcher m = Pattern.compile("(20\\d\\d)").matcher(name == null ? "" : name);
+        return m.find() ? Integer.parseInt(m.group(1)) : today().getYear();
+    }
+
+    static LocalDate today() { return LocalDate.now(ZoneId.of("Asia/Shanghai")); }
+    private static boolean blank(String value) { return value == null || value.isBlank(); }
+    private static String str(Object value) { return value == null ? null : value.toString(); }
+    private static String abbreviate(String value, int max) {
+        if (value == null) return null;
+        return value.length() <= max ? value : value.substring(0, max);
+    }
+    private static String joinReply(String reply, String detail) {
+        if (reply == null || reply.isBlank()) return detail;
+        if (detail == null || detail.isBlank() || reply.contains(detail)) return reply;
+        return reply + "\n" + detail;
+    }
+    static Integer parseInt(String value) {
+        if (value == null || value.isBlank()) return null;
+        try { return Integer.parseInt(value.replaceAll("[^0-9-]", "")); }
+        catch (Exception e) { return null; }
+    }
+    static Integer intOrNull(JsonNode node) {
+        if (node == null || node.isNull()) return null;
+        if (node.isNumber()) return node.intValue();
+        return parseInt(node.asText(""));
+    }
+    static Long longOrNull(JsonNode node) {
+        if (node == null || node.isNull()) return null;
+        if (node.isNumber()) return node.longValue();
+        try { return Long.parseLong(node.asText("").trim()); }
+        catch (Exception e) { return null; }
+    }
+    static String textOrNull(JsonNode node) {
+        if (node == null || node.isNull()) return null;
+        String value = node.asText("").trim();
+        return value.isBlank() || "null".equals(value) ? null : value;
+    }
+    private static Instant instantOf(Object value) {
+        if (value instanceof Timestamp ts) return ts.toInstant();
+        if (value instanceof java.time.LocalDateTime ldt)
+            return ldt.atZone(ZoneId.of("Asia/Shanghai")).toInstant();
+        return null;
+    }
+}
