@@ -294,6 +294,52 @@ const previewRows = computed<PreviewRow[]>(() => {
 });
 const previewStateLabel = { confirmed: '已确认', pending: '待核验', missing: '未找到', conflict: '存在冲突' } as const;
 
+// ---- AI 回应 Markdown 渲染（先转义防注入，再渲染标题/加粗/列表/表格/代码/链接） ----
+function escapeHtml(t: string) {
+  return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function inlineMd(t: string) {
+  return t
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+}
+function renderMarkdown(text: string): string {
+  const lines = escapeHtml(text ?? '').split('\n');
+  const out: string[] = []; let list: string[] = []; let table: string[][] = []; let code: string[] = []; let inCode = false;
+  const flushList = () => { if (list.length) { out.push('<ul>' + list.map(i => `<li>${inlineMd(i)}</li>`).join('') + '</ul>'); list = []; } };
+  const flushTable = () => {
+    if (!table.length) return;
+    const [head, ...body] = table;
+    out.push('<div class="md-table-wrap"><table><thead><tr>' + head.map(c => `<th>${inlineMd(c)}</th>`).join('') + '</tr></thead><tbody>'
+      + body.map(r => '<tr>' + r.map(c => `<td>${inlineMd(c)}</td>`).join('') + '</tr>').join('') + '</tbody></table></div>');
+    table = [];
+  };
+  for (const raw of lines) {
+    const line = raw.trimEnd();
+    if (line.trim().startsWith('```')) {
+      if (inCode) { out.push('<pre><code>' + code.join('\n') + '</code></pre>'); code = []; inCode = false; }
+      else { flushList(); flushTable(); inCode = true; }
+      continue;
+    }
+    if (inCode) { code.push(line); continue; }
+    if (/^\|.*\|$/.test(line.trim())) {
+      if (/^\|[\s:|-]+\|$/.test(line.trim())) continue;
+      flushList(); table.push(line.trim().slice(1, -1).split('|').map(c => c.trim())); continue;
+    }
+    flushTable();
+    const h = line.match(/^(#{1,4})\s+(.*)$/);
+    if (h) { flushList(); out.push(`<h${h[1].length + 2}>${inlineMd(h[2])}</h${h[1].length + 2}>`); continue; }
+    const li = line.match(/^\s*(?:[-*+]|\d+[.、)])\s+(.*)$/);
+    if (li) { list.push(li[1]); continue; }
+    flushList();
+    if (line.trim()) out.push(`<p>${inlineMd(line.trim())}</p>`);
+  }
+  if (inCode && code.length) out.push('<pre><code>' + code.join('\n') + '</code></pre>');
+  flushList(); flushTable();
+  return out.join('');
+}
+
 onMounted(() => {
   try { sessions.value = JSON.parse(localStorage.getItem(SESSION_KEY) || '[]') as AiSession[]; } catch { sessions.value = []; }
   void loadModel(); void loadRaces(); void loadLogs();
@@ -345,15 +391,16 @@ onMounted(() => {
         <button v-for="card in quickCards" :key="card.key" class="quick-card"
           :class="{ on: (card.key === 'search' && activeTab === 'search') || (card.key === 'complete' && activeTab === 'complete') }"
           @click="runQuick(card.key)">
-          <StudioIcon :name="card.icon" /><strong>{{ card.title }}</strong><small>{{ card.desc }}</small>
+          <span class="quick-icon"><StudioIcon :name="card.icon" /></span><strong>{{ card.title }}</strong><small>{{ card.desc }}</small>
         </button>
       </div>
 
       <!-- 执行步骤：真实状态（已提交/执行中/待执行），不造假进度 -->
-      <section v-if="busy" class="panel section steps-panel">
-        <div class="chat-bubble assistant-bubble">
-          <small>AI 助手</small>
-          <p>正在处理，已等待 {{ busySeconds }} 秒，复杂检索可能需要一两分钟，请勿重复提交。</p>
+      <section v-if="busy" class="msg-row assistant">
+        <div class="avatar ai-avatar"><StudioIcon name="run" /></div>
+        <div class="msg-body">
+          <div class="msg-name">跑虫 AI <span class="thinking"><i /><i /><i /></span></div>
+          <p class="msg-text muted">正在处理，已等待 {{ busySeconds }} 秒，复杂检索可能需要一两分钟，请勿重复提交。</p>
           <ol class="steps">
             <li v-for="step in taskSteps" :key="step.label" :class="step.state">
               <span class="step-dot"><StudioIcon v-if="step.state === 'done'" name="check" /></span>{{ step.label }}
@@ -420,7 +467,10 @@ onMounted(() => {
           </div>
           <template v-if="proposal && !completing">
             <p v-if="proposal.message" class="result-message">{{ proposal.message }}</p>
-            <AiRaceProposalTable v-model:selected="proposalSelected" :rows="proposal.rows" :disabled="appliedDone" />
+            <div class="confirm-card">
+              <div class="confirm-head"><StudioIcon name="pen" /><strong>补全确认</strong><span>原值 → 建议值，勾选后应用</span></div>
+              <AiRaceProposalTable v-model:selected="proposalSelected" :rows="proposal.rows" :disabled="appliedDone" />
+            </div>
             <div class="card-actions">
               <span v-if="appliedDone" class="tag success">已应用，重新补全可再查一轮</span>
               <Button type="primary" :loading="applying" :disabled="appliedDone || !proposalSelected.length" @click="applyComplete">
@@ -433,34 +483,48 @@ onMounted(() => {
 
       <!-- AI 对话 -->
       <template v-else>
-        <section class="panel section">
-          <div v-if="!chatEntries.length" class="empty">
-            你好，我是跑虫 AI 助手。可以这样问：「帮我查 2027 年 4 月江苏的马拉松」「把横琴马拉松缺失的报名时间补上」。修改提案需你勾选确认后才会写入。
+        <div v-if="!chatEntries.length" class="welcome">
+          <div class="avatar ai-avatar big"><StudioIcon name="run" /></div>
+          <h2>你好，我是跑虫 AI 助手</h2>
+          <p>我可以帮你检索马拉松赛事、完善赛事信息、分析系统数据。修改提案需你勾选确认后才会写入。</p>
+          <div class="welcome-prompts">
+            <button @click="chatInput = '帮我查 2027 年 4 月江苏的马拉松'">查 2027 年 4 月江苏的马拉松</button>
+            <button @click="chatInput = '把横琴马拉松缺失的报名时间补上'">补上横琴马拉松缺失的报名时间</button>
+            <button @click="chatInput = '找出没有举办日期的赛事'">找出没有举办日期的赛事</button>
           </div>
-          <div v-for="(entry, i) in chatEntries" :key="i" class="chat-entry" :class="entry.role">
-            <div class="chat-bubble">
-              <small>{{ entry.role === 'user' ? '我' : 'AI 助手' }}</small><p>{{ entry.content }}</p>
-            </div>
-            <div v-if="entry.rows?.length" class="chat-proposal">
-              <AiRaceProposalTable v-model:selected="entry.selected" :rows="entry.rows" :disabled="entry.applied" />
-              <div class="card-actions">
-                <span v-if="entry.applied" class="tag success">已应用</span>
-                <Button type="primary" :loading="entry.applying" :disabled="entry.applied || !entry.selected.length" @click="applyChatProposal(entry)">
-                  确认应用所选 {{ entry.selected.length }} 个字段
-                </Button>
+        </div>
+        <div v-for="(entry, i) in chatEntries" :key="i" class="msg-row" :class="entry.role">
+          <template v-if="entry.role === 'user'">
+            <div class="msg-body user-body"><div class="user-bubble">{{ entry.content }}</div></div>
+            <div class="avatar user-avatar"><StudioIcon name="user" /></div>
+          </template>
+          <template v-else>
+            <div class="avatar ai-avatar"><StudioIcon name="run" /></div>
+            <div class="msg-body">
+              <div class="msg-name">跑虫 AI</div>
+              <div class="md" v-html="renderMarkdown(entry.content)" />
+              <div v-if="entry.rows?.length" class="confirm-card">
+                <div class="confirm-head"><StudioIcon name="pen" /><strong>修改确认</strong><span>勾选后应用，未勾选不写入</span></div>
+                <AiRaceProposalTable v-model:selected="entry.selected" :rows="entry.rows" :disabled="entry.applied" />
+                <div class="card-actions">
+                  <span v-if="entry.applied" class="tag success">已应用</span>
+                  <Button type="primary" :loading="entry.applying" :disabled="entry.applied || !entry.selected.length" @click="applyChatProposal(entry)">
+                    确认应用所选 {{ entry.selected.length }} 个字段
+                  </Button>
+                </div>
+              </div>
+              <div v-for="(card, j) in entry.cards ?? []" :key="j" class="chat-race">
+                <div class="chat-race-main">
+                  <strong>{{ card.race.fields.name || '未命名赛事' }}</strong>
+                  <span class="chat-race-meta">{{ [card.race.fields.raceDate, card.race.fields.province, card.race.fields.city, card.race.fields.events].filter(Boolean).join(' · ') }}</span>
+                  <span v-if="card.race.existingRaceId && !card.createdId" class="tag warn">库中已有 #{{ card.race.existingRaceId }}</span>
+                  <span v-if="card.createdId" class="tag success">{{ card.duplicate ? '已在库中' : '已入库' }} #{{ card.createdId }}</span>
+                </div>
+                <Button v-if="!card.createdId" size="small" type="primary" :loading="card.creating" :disabled="!configured" @click="createFromCard(card)">确认入库</Button>
               </div>
             </div>
-            <div v-for="(card, j) in entry.cards ?? []" :key="j" class="chat-race">
-              <div>
-                <strong>{{ card.race.fields.name || '未命名赛事' }}</strong>
-                <span class="chat-race-meta">{{ [card.race.fields.raceDate, card.race.fields.province, card.race.fields.city].filter(Boolean).join(' · ') }}</span>
-                <span v-if="card.race.existingRaceId && !card.createdId" class="tag warn">库中已有 #{{ card.race.existingRaceId }}</span>
-                <span v-if="card.createdId" class="tag success">{{ card.duplicate ? '已在库中' : '已入库' }} #{{ card.createdId }}</span>
-              </div>
-              <Button v-if="!card.createdId" size="small" type="primary" :loading="card.creating" :disabled="!configured" @click="createFromCard(card)">确认入库</Button>
-            </div>
-          </div>
-        </section>
+          </template>
+        </div>
       </template>
 
       <!-- 操作日志 -->
@@ -480,7 +544,8 @@ onMounted(() => {
       </section>
 
       <!-- 输入区 -->
-      <div v-if="activeTab !== 'complete'" class="composer panel">
+      <div v-if="activeTab !== 'complete'" class="composer">
+        <span class="composer-mode">{{ activeTab === 'search' ? '智能检索' : 'AI 对话' }}</span>
         <Input.TextArea v-if="activeTab === 'search'" v-model:value="prompt" :rows="2" :disabled="searching" class="composer-input"
           placeholder="请输入您的问题，例如：查询 2027 年北京马拉松的赛事信息…"
           @keydown.enter.exact.prevent="runSearch" />
@@ -527,109 +592,172 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.ai-workspace{display:grid;grid-template-columns:220px minmax(0,1fr);gap:18px;align-items:start}
-.ai-workspace.has-task{grid-template-columns:220px minmax(0,1fr) 320px}
-.session-panel{padding:16px 12px;position:sticky;top:16px}
-.new-session{height:42px;border-radius:10px;font-weight:600;background:#178a4c;border-color:#178a4c;color:#fff}.new-session:hover{background:#146c3d!important;border-color:#146c3d!important;color:#fff!important}
-.session-nav{display:flex;flex-direction:column;gap:4px;margin:16px 0;padding-bottom:14px;border-bottom:1px solid var(--border)}
-.session-nav button{display:flex;align-items:center;gap:10px;background:none;border:none;cursor:pointer;text-align:left;padding:9px 10px;border-radius:8px;color:var(--text);font-size:14px}
+.ai-workspace{display:grid;grid-template-columns:228px minmax(0,1fr);gap:20px;align-items:start}
+.ai-workspace.has-task{grid-template-columns:228px minmax(0,1fr) 324px}
+/* 左会话 */
+.session-panel{padding:16px 12px;position:sticky;top:16px;border-radius:16px}
+.new-session{height:42px;border-radius:11px;font-weight:600;background:#178a4c;border-color:#178a4c;color:#fff;box-shadow:0 6px 16px #178a4c2e}
+.new-session:hover{background:#146c3d!important;border-color:#146c3d!important;color:#fff!important}
+.session-nav{display:flex;flex-direction:column;gap:3px;margin:16px 0;padding-bottom:14px;border-bottom:1px solid var(--border)}
+.session-nav button{display:flex;align-items:center;gap:10px;background:none;border:none;cursor:pointer;text-align:left;padding:9px 11px;border-radius:9px;color:var(--text);font-size:14px;transition:background .15s}
 .session-nav button svg{width:17px;height:17px;color:var(--muted)}
-.session-nav button:hover,.session-nav button.on{background:var(--green-soft);color:var(--green)}
+.session-nav button:hover{background:var(--soft)}
+.session-nav button.on{background:var(--green-soft);color:var(--green);font-weight:600}
 .session-nav button.on svg{color:var(--green)}
-.session-title{font-size:12px;color:var(--muted);padding:2px 10px 8px}
+.session-title{font-size:12px;color:var(--muted);padding:2px 11px 8px;letter-spacing:.4px}
 .session-list{display:flex;flex-direction:column;gap:2px;max-height:46vh;overflow:auto}
-.session-item{display:flex;align-items:center;border-radius:8px}
+.session-item{display:flex;align-items:center;border-radius:9px}
+.session-item:hover{background:var(--soft)}
 .session-item.on{background:var(--green-soft)}
-.session-open{flex:1;display:flex;align-items:center;gap:8px;background:none;border:none;cursor:pointer;text-align:left;padding:8px 10px;color:var(--text);font-size:13px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.session-open{flex:1;display:flex;align-items:center;gap:8px;background:none;border:none;cursor:pointer;text-align:left;padding:8px 11px;color:var(--text);font-size:13px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .session-open .dot{width:7px;height:7px;border-radius:50%;background:var(--border);flex-shrink:0}
 .session-item.on .dot{background:var(--green)}
-.session-remove{background:none;border:none;cursor:pointer;color:var(--muted);padding:4px 8px}
-.session-empty{font-size:12px;padding:4px 10px}
-.chat-main{min-width:0}
-.ai-heading{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:16px}
-.ai-heading h1{margin:0;font-size:26px}
+.session-remove{background:none;border:none;cursor:pointer;color:var(--muted);padding:4px 8px;opacity:0}
+.session-item:hover .session-remove{opacity:1}
+.session-empty{font-size:12px;padding:4px 11px;color:var(--muted);line-height:1.6}
+/* 中间列：对话阅读宽度居中，宽屏不拉散 */
+.chat-main{min-width:0;width:100%;max-width:940px;margin:0 auto}
+.ai-heading{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:4px 0 18px}
+.ai-heading h1{margin:0;font-size:27px;letter-spacing:.2px}
 .ai-heading h1 span{color:var(--green)}
-.ai-heading p{font-size:13px;margin-top:2px}
-.quick-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:18px}
-.quick-card{display:flex;flex-direction:column;align-items:flex-start;gap:5px;text-align:left;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px;cursor:pointer;box-shadow:var(--shadow)}
-.quick-card svg{width:22px;height:22px;color:var(--green)}
+.ai-heading p{font-size:13px;margin-top:3px;color:var(--muted)}
+.page-alert{margin-bottom:16px;border-radius:12px}
+.quick-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:22px}
+.quick-card{display:flex;flex-direction:column;align-items:flex-start;gap:7px;text-align:left;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:17px;cursor:pointer;box-shadow:var(--shadow);transition:transform .16s,border-color .16s,box-shadow .16s}
+.quick-card:hover{transform:translateY(-2px);border-color:#178a4c66;box-shadow:0 10px 24px #14532d14}
+.quick-card.on{border-color:var(--green);background:var(--green-soft)}
+.quick-icon{display:grid;place-items:center;width:38px;height:38px;border-radius:11px;background:var(--green-soft);color:var(--green)}
+.quick-icon svg{width:20px;height:20px}
 .quick-card strong{font-size:15px;color:var(--text)}
-.quick-card small{font-size:12px;color:var(--muted);line-height:1.5}
-.quick-card:hover,.quick-card.on{border-color:var(--green);background:var(--green-soft)}
-.section{padding:20px 22px;margin-bottom:18px}
-.steps{list-style:none;margin:14px 0 0;padding:0;display:flex;flex-direction:column;gap:10px;font-size:14px}
-.steps li{display:flex;align-items:center;gap:10px;color:var(--muted)}
+.quick-card small{font-size:12px;color:var(--muted);line-height:1.55}
+/* 消息流 */
+.msg-row{display:flex;gap:13px;margin-bottom:26px;align-items:flex-start}
+.msg-row.user{justify-content:flex-end}
+.avatar{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;flex-shrink:0}
+.avatar svg{width:19px;height:19px}
+.ai-avatar{background:linear-gradient(145deg,#1da35a,#0f6b3a);color:#fff;box-shadow:0 6px 14px #178a4c33}
+.ai-avatar.big{width:56px;height:56px}
+.ai-avatar.big svg{width:29px;height:29px}
+.user-avatar{background:var(--soft);border:1px solid var(--border);color:var(--muted)}
+.msg-body{flex:1;min-width:0;padding-top:3px}
+.user-body{flex:0 1 auto;display:flex;justify-content:flex-end}
+.msg-name{font-size:13px;font-weight:650;margin-bottom:7px;display:flex;align-items:center;gap:9px}
+.user-bubble{background:var(--green-soft);color:var(--text);padding:12px 17px;border-radius:18px 18px 5px 18px;font-size:14.5px;line-height:1.65;max-width:640px;overflow-wrap:anywhere;white-space:pre-wrap}
+.msg-text{font-size:14px}
+.thinking{display:inline-flex;gap:4px}
+.thinking i{width:6px;height:6px;border-radius:50%;background:var(--green);animation:blink 1.2s infinite}
+.thinking i:nth-child(2){animation-delay:.2s}.thinking i:nth-child(3){animation-delay:.4s}
+@keyframes blink{0%,80%,100%{opacity:.25;transform:translateY(0)}40%{opacity:1;transform:translateY(-2px)}}
+/* Markdown 回应 */
+.md{font-size:14.5px;line-height:1.75;color:var(--text);overflow-wrap:anywhere}
+.md :deep(p){margin:0 0 10px;color:var(--text)}
+.md :deep(p:last-child){margin-bottom:0}
+.md :deep(h3),.md :deep(h4),.md :deep(h5){margin:16px 0 8px;font-size:15.5px}
+.md :deep(ul){margin:4px 0 12px;padding-left:20px}
+.md :deep(li){margin:3px 0}
+.md :deep(code){background:var(--soft);border:1px solid var(--border);border-radius:6px;padding:1px 6px;font-size:13px}
+.md :deep(pre){background:var(--soft);border:1px solid var(--border);border-radius:12px;padding:14px 16px;overflow:auto;margin:10px 0}
+.md :deep(pre code){background:none;border:none;padding:0}
+.md :deep(.md-table-wrap){overflow:auto;border:1px solid var(--border);border-radius:12px;margin:10px 0}
+.md :deep(table){border-collapse:collapse;width:100%;font-size:13.5px}
+.md :deep(th){background:var(--soft);text-align:left;padding:9px 13px;border-bottom:1px solid var(--border);white-space:nowrap}
+.md :deep(td){padding:9px 13px;border-bottom:1px solid var(--border)}
+.md :deep(tr:last-child td){border-bottom:none}
+/* 步骤指示器：竖线串联 */
+.steps{list-style:none;margin:16px 0 0;padding:0;display:flex;flex-direction:column;font-size:14px}
+.steps li{position:relative;display:flex;align-items:center;gap:12px;color:var(--muted);padding:0 0 16px}
+.steps li:last-child{padding-bottom:2px}
+.steps li::before{content:'';position:absolute;left:10px;top:24px;bottom:0;width:2px;background:var(--border)}
+.steps li:last-child::before{display:none}
 .steps li.done{color:var(--text)}
+.steps li.done::before{background:var(--green)}
 .steps li.active{color:var(--green);font-weight:600}
-.step-dot{width:20px;height:20px;border-radius:50%;border:2px solid var(--border);display:grid;place-items:center;flex-shrink:0}
+.step-dot{width:22px;height:22px;border-radius:50%;border:2px solid var(--border);background:var(--surface);display:grid;place-items:center;flex-shrink:0;z-index:1}
 .step-dot svg{width:12px;height:12px}
 .steps li.done .step-dot{background:var(--green);border-color:var(--green);color:#fff}
-.steps li.active .step-dot{border-color:var(--green);box-shadow:inset 0 0 0 3px var(--surface);background:var(--green)}
+.steps li.active .step-dot{border-color:var(--green);background:var(--green);box-shadow:0 0 0 5px var(--green-soft)}
+/* 欢迎态 */
+.welcome{text-align:center;padding:34px 20px 8px}
+.welcome .avatar{margin:0 auto 16px}
+.welcome h2{font-size:21px;margin:0 0 8px}
+.welcome p{color:var(--muted);font-size:13.5px;max-width:560px;margin:0 auto;line-height:1.7}
+.welcome-prompts{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:20px}
+.welcome-prompts button{background:var(--surface);border:1px solid var(--border);border-radius:99px;padding:8px 16px;cursor:pointer;color:var(--text);font-size:13px;transition:border-color .15s,background .15s}
+.welcome-prompts button:hover{border-color:var(--green);background:var(--green-soft);color:var(--green)}
+/* 结果与确认卡 */
+.section{padding:20px 22px;margin-bottom:18px;border-radius:16px}
 .examples{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px;font-size:13px;color:var(--muted)}
-.examples button{background:var(--green-soft);color:var(--green);border:none;border-radius:99px;padding:4px 12px;cursor:pointer;font-size:13px}
+.examples button{background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:99px;padding:5px 13px;cursor:pointer;font-size:13px}
+.examples button:hover{border-color:var(--green);color:var(--green);background:var(--green-soft)}
 .examples button:disabled{opacity:.55;cursor:wait}
-.counts{display:flex;gap:28px;flex-wrap:wrap;font-size:14px;color:var(--muted)}
-.counts strong{color:var(--text);font-size:18px;margin-left:4px}
-.result-message{margin-top:12px;font-size:13px}
+.counts{display:flex;gap:30px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.counts strong{color:var(--text);font-size:19px;margin-left:5px}
+.result-message{margin-top:12px;font-size:13px;color:var(--muted);line-height:1.65}
+.race-card{transition:border-color .15s,box-shadow .15s}
+.race-card:hover{border-color:#178a4c55;box-shadow:0 10px 26px #14532d12}
 .race-card-head{display:flex;gap:14px;align-items:flex-start}
 .race-card-head h2{font-size:17px;margin:0 0 4px}
-.race-card-head p{font-size:13px}
+.race-card-head p{font-size:13px;color:var(--muted)}
 .race-card-head>.tag{margin-left:auto;flex-shrink:0}
-.card-alert{margin-top:14px}
-.field-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px 22px;margin-top:16px}
+.card-alert{margin-top:14px;border-radius:11px}
+.field-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:15px 24px;margin-top:17px;padding-top:16px;border-top:1px solid var(--border)}
 .field-item{display:flex;flex-direction:column;gap:2px;min-width:0}
 .field-item small{color:var(--muted);font-size:12px}
-.field-value{font-size:14px;overflow-wrap:anywhere}
+.field-value{font-size:14px;font-weight:550;overflow-wrap:anywhere}
 .field-source{display:flex;gap:10px;font-size:12px;color:var(--muted)}
-.card-actions{display:flex;gap:10px;justify-content:flex-end;align-items:center;margin-top:18px;flex-wrap:wrap}
+.card-actions{display:flex;gap:10px;justify-content:flex-end;align-items:center;margin-top:17px;flex-wrap:wrap}
 .empty{color:var(--muted);font-size:13px;text-align:center;padding:22px 10px}
 .complete-row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
 .race-select{flex:1;min-width:280px}
 .chat-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
-.chat-entry{margin-bottom:16px}
-.chat-bubble{max-width:82%;padding:12px 16px;border-radius:14px;background:var(--soft);border:1px solid var(--border)}
-.chat-entry.user{display:flex;flex-direction:column;align-items:flex-end}
-.chat-entry.user .chat-bubble{background:var(--green-soft);border-color:transparent}
-.chat-bubble small{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
-.chat-bubble p{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text);font-size:14px}
-.assistant-bubble{max-width:100%}
-.chat-proposal{margin-top:12px;padding:16px;border:1px solid var(--border);border-radius:12px}
-.chat-race{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:10px;padding:12px 16px;border:1px solid var(--border);border-radius:12px;flex-wrap:wrap}
-.chat-race-meta{color:var(--muted);font-size:13px;margin:0 10px}
-.composer{display:flex;gap:12px;align-items:flex-end;padding:14px;border-radius:16px}
+.confirm-card{margin-top:14px;border:1px solid var(--border);border-radius:14px;padding:16px 18px;background:var(--surface);box-shadow:var(--shadow)}
+.confirm-head{display:flex;align-items:center;gap:9px;margin-bottom:12px}
+.confirm-head svg{width:17px;height:17px;color:var(--green)}
+.confirm-head strong{font-size:14.5px}
+.confirm-head span{font-size:12px;color:var(--muted)}
+.chat-race{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:12px;padding:14px 17px;border:1px solid var(--border);border-radius:14px;background:var(--surface);flex-wrap:wrap;box-shadow:var(--shadow)}
+.chat-race-main{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+.chat-race-meta{color:var(--muted);font-size:13px}
+/* 输入框：悬浮大圆角，聚焦品牌绿光环 */
+.composer{position:sticky;bottom:18px;display:flex;gap:12px;align-items:flex-end;padding:13px 13px 13px 18px;border-radius:20px;background:var(--surface);border:1px solid var(--border);box-shadow:0 14px 38px #14532d1c;transition:border-color .16s,box-shadow .16s;margin-top:8px}
+.composer:focus-within{border-color:var(--green);box-shadow:0 14px 38px #178a4c26,0 0 0 4px var(--green-soft)}
+.composer-mode{align-self:flex-start;flex-shrink:0;font-size:12px;font-weight:600;color:var(--green);background:var(--green-soft);border-radius:99px;padding:4px 11px;margin-top:4px}
 .composer-input{flex:1}
-.composer :deep(textarea){border:none;box-shadow:none!important;resize:none;font-size:14px}
-.send-button{display:inline-flex;align-items:center;gap:7px;border-radius:10px;background:#178a4c;border-color:#178a4c;color:#fff}.send-button:hover{background:#146c3d!important;border-color:#146c3d!important;color:#fff!important}
+.composer :deep(textarea){border:none;box-shadow:none!important;resize:none;font-size:14.5px;line-height:1.6;padding:5px 0;background:transparent}
+.send-button{display:inline-flex;align-items:center;gap:7px;border-radius:13px;height:44px;padding:0 20px;background:#178a4c;border-color:#178a4c;color:#fff;font-weight:600;box-shadow:0 7px 17px #178a4c30}
+.send-button:hover{background:#146c3d!important;border-color:#146c3d!important;color:#fff!important}
+.send-button:disabled{box-shadow:none}
 .send-button svg{width:16px;height:16px}
-.composer-hint{font-size:12px;margin-top:10px}
-.task-panel{padding:18px;position:sticky;top:16px}
+.composer-hint{font-size:12px;margin-top:11px;text-align:center;color:var(--muted)}
+/* 右任务面板 */
+.task-panel{padding:19px;position:sticky;top:16px;border-radius:16px}
 .task-head{display:flex;justify-content:space-between;align-items:center}
 .task-head h2{font-size:17px;margin:0}
-.task-panel h3{font-size:14px;margin:20px 0 10px}
+.task-panel h3{font-size:14px;margin:21px 0 11px}
 .task-stats{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}
-.task-stats>div{border:1px solid var(--border);border-radius:12px;padding:14px;background:var(--soft);display:flex;flex-direction:column;gap:2px}
+.task-stats>div{border:1px solid var(--border);border-radius:13px;padding:14px;background:var(--soft);display:flex;flex-direction:column;gap:2px}
 .task-stats svg{width:20px;height:20px;color:var(--green)}
 .task-stats strong{font-size:22px;line-height:1.2}
 .task-stats small{color:var(--muted);font-size:12px}
-.source-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;font-size:13px}
+.source-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:9px;font-size:13px}
 .source-list li{display:flex;gap:8px;align-items:center;min-width:0}
 .source-list a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.preview-list{display:flex;flex-direction:column;gap:10px;font-size:13px}
+.preview-list{display:flex;flex-direction:column;gap:11px;font-size:13px}
 .preview-row{display:grid;grid-template-columns:76px minmax(0,1fr) auto;gap:10px;align-items:center}
 .preview-row span{color:var(--muted)}
 .preview-row strong{font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.preview-row em{font-style:normal;font-size:12px;padding:2px 8px;border-radius:99px}
+.preview-row em{font-style:normal;font-size:12px;padding:2px 9px;border-radius:99px}
 .preview-row em.confirmed{background:var(--green-soft);color:var(--green)}
 .preview-row em.pending{background:#fff4e0;color:#b45309}
 .preview-row em.missing{background:var(--soft);color:var(--muted)}
 .preview-row em.conflict{background:#fdecec;color:#b91c1c}
 :root[data-theme=dark] .preview-row em.pending{background:#3a2c14;color:#fbbf24}
 :root[data-theme=dark] .preview-row em.conflict{background:#3a1a1a;color:#f87171}
-.task-detail-link{display:block;text-align:center;margin-top:20px;padding:10px;border:1px solid var(--green);border-radius:10px;color:var(--green);font-weight:600}
+.task-detail-link{display:block;text-align:center;margin-top:21px;padding:11px;border:1px solid var(--green);border-radius:11px;color:var(--green);font-weight:600}
 .task-detail-link:hover{text-decoration:none;background:var(--green-soft)}
 .log-change,.log-detail{overflow-wrap:anywhere;font-size:13px}
 .muted{color:var(--muted)}.small{font-size:12px}
-@media(max-width:1280px){.ai-workspace.has-task{grid-template-columns:200px minmax(0,1fr) 280px}.quick-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:980px){.ai-workspace,.ai-workspace.has-task{grid-template-columns:minmax(0,1fr)}.session-panel,.task-panel{position:static}.session-list{max-height:180px}}
-@media(max-width:640px){.quick-grid{grid-template-columns:minmax(0,1fr)}.chat-bubble{max-width:100%}.section{padding:16px}.composer{flex-direction:column;align-items:stretch}}
+@media(max-width:1280px){.ai-workspace.has-task{grid-template-columns:205px minmax(0,1fr) 288px}.quick-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:980px){.ai-workspace,.ai-workspace.has-task{grid-template-columns:minmax(0,1fr)}.session-panel,.task-panel{position:static}.session-list{max-height:180px}.chat-main{max-width:none}}
+@media(max-width:640px){.quick-grid{grid-template-columns:minmax(0,1fr)}.section{padding:16px}.composer{flex-wrap:wrap}.composer-mode{display:none}.user-bubble{max-width:100%}}
 </style>
