@@ -137,7 +137,7 @@ public class AiRaceService {
 
     // ================= 自然语言找赛事 =================
 
-    public SearchOutcome search(String prompt) {
+    public SearchOutcome search(String prompt, String modelOverride) {
         if (prompt == null || prompt.isBlank()) throw new ApiException(400, "请先描述要找的赛事");
         String ask = prompt.trim();
         JsonNode intentNode = model.chatJson(List.of(
@@ -146,7 +146,7 @@ public class AiRaceService {
                 + "\"type\":\"全程/半程/10公里或null\",\"queries\":[\"中文搜索词1\",\"搜索词2\"]}。"
                 + "queries 给 2-4 条适合搜索引擎的中文查询词，包含年份/地区/马拉松/官方/报名等关键词，"
                 + "优先能找到组委会官网、田协、政府体育局的查询词。今天是 " + today() + "。"),
-            Message.user(ask)));
+            Message.user(ask)), modelOverride);
         Map<String, Object> intent = new LinkedHashMap<>();
         List<String> queries = new ArrayList<>();
         if (intentNode != null && intentNode.isObject()) {
@@ -181,7 +181,7 @@ public class AiRaceService {
                 + "\"fieldSources\":{\"字段\":{\"sourceUrl\":\"来源URL\",\"confidence\":\"官方确认/多源一致/单一可靠/非官方/冲突/暂无\"}},"
                 + "\"conflicts\":[\"冲突说明\"],\"announced\":是否已有官方公告确认该届次}]}。"
                 + "只收录与需求匹配的赛事；同一城市同一年多场不同赛事分别列出，不要合并；同一场不要重复。"),
-            Message.user("管理员需求：" + ask + "\n解析意图：" + intent + "\n\n联网来源：\n" + bundle)));
+            Message.user("管理员需求：" + ask + "\n解析意图：" + intent + "\n\n联网来源：\n" + bundle)), modelOverride);
 
         List<RaceService.Race> existing = races.adminList(null);
         List<Candidate> candidates = new ArrayList<>();
@@ -229,7 +229,7 @@ public class AiRaceService {
 
     // ================= 单场补全：生成方案 =================
 
-    public CompleteOutcome complete(long raceId, long actor) {
+    public CompleteOutcome complete(long raceId, long actor, String modelOverride) {
         Map<String, Object> row = raceRow(raceId);
         Map<String, String> current = rowFields(row);
         String name = current.getOrDefault("name", "");
@@ -272,7 +272,7 @@ public class AiRaceService {
                     + "\"conflicts\":[\"与现有数据或来源之间的冲突说明\"]}。"
                     + "只提取这一场赛事（注意年份/届次不要串到其他年份）；来源里没有的字段不要输出。"),
                 Message.user("现有赛事数据：" + current + "\n规则检索已解析字段（可作参考，仍以来源为准）："
-                    + ruleFields + "\n\n联网来源：\n" + bundle)));
+                    + ruleFields + "\n\n联网来源：\n" + bundle)), modelOverride);
             Map<String, String> raw = rawFields(extracted == null ? null : extracted.get("fields"));
             // 规则字段兜底：模型没给、规则解析到的字段补上（可信度按单一可靠）。
             Map<String, FieldSource> mergedSources = new LinkedHashMap<>(
@@ -449,14 +449,14 @@ public class AiRaceService {
 
     // ================= 对话 =================
 
-    public ChatOutcome chat(List<Message> messages, long actor) {
+    public ChatOutcome chat(List<Message> messages, long actor, String modelOverride) {
         if (messages == null || messages.isEmpty()) throw new ApiException(400, "请先输入问题");
         List<Message> context = AiModelService.truncate(messages, 12, 24000);
         if (context.isEmpty()) throw new ApiException(400, "请先输入问题");
         List<Message> prompt = new ArrayList<>();
         prompt.add(Message.system(chatSystemPrompt()));
         prompt.addAll(context);
-        JsonNode decision = model.chatJson(prompt);
+        JsonNode decision = model.chatJson(prompt, modelOverride);
         String reply = decision == null ? "" : decision.path("reply").asText("").trim();
         String action = decision == null ? "none" : decision.path("action").asText("none").trim();
         JsonNode params = decision == null ? null : decision.get("params");
@@ -486,13 +486,13 @@ public class AiRaceService {
                 if (raceId == null)
                     return new ChatOutcome(joinReply(reply, "请告诉我要补全的赛事名称或 ID，我再生成补全方案。"),
                         "none", Map.of(), null, null);
-                CompleteOutcome proposal = complete(raceId, actor);
+                CompleteOutcome proposal = complete(raceId, actor, modelOverride);
                 return new ChatOutcome(joinReply(reply, proposal.message()), "complete",
                     Map.of("raceId", raceId), proposal, null);
             }
             case "search" -> {
                 String searchPrompt = textOrNull(params == null ? null : params.get("prompt"));
-                SearchOutcome outcome = search(searchPrompt == null ? lastUser : searchPrompt);
+                SearchOutcome outcome = search(searchPrompt == null ? lastUser : searchPrompt, modelOverride);
                 return new ChatOutcome(joinReply(reply, outcome.message()), "search",
                     Map.of("total", outcome.total(), "newCount", outcome.newCount(),
                         "existingCount", outcome.existingCount()), null, outcome);

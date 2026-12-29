@@ -51,7 +51,11 @@ public class AiModelService {
     public interface Transport {
         Response send(Request request) throws Exception;
     }
-    public record Request(String url, Map<String, String> headers, String body, int timeoutSeconds) {}
+    public record Request(String method, String url, Map<String, String> headers, String body, int timeoutSeconds) {
+        public Request(String url, Map<String, String> headers, String body, int timeoutSeconds) {
+            this("POST", url, headers, body, timeoutSeconds);
+        }
+    }
     public record Response(int status, String body) {}
 
     private final Supplier<Config> configSupplier;
@@ -71,7 +75,12 @@ public class AiModelService {
 
     /** 对话返回纯文本；json=true 时要求模型只输出 JSON（OpenAI 形式带 response_format，中转站不支持时自动降级重试）。 */
     public String chat(List<Message> messages, boolean jsonMode) {
-        Config config = configSupplier.get();
+        return chat(messages, jsonMode, null);
+    }
+
+    /** modelOverride 非空时本次调用改用该模型（聊天窗口切换），空则用系统配置的默认模型。 */
+    public String chat(List<Message> messages, boolean jsonMode, String modelOverride) {
+        Config config = effectiveConfig(modelOverride);
         if (config == null || !config.configured())
             throw new ApiException(503, "AI 模型未配置（"
                 + (config == null ? "尚未填写接口地址、API Key 与模型名称" : config.missingReason())
@@ -124,6 +133,77 @@ public class AiModelService {
         }
         throw new ApiException(502, "AI 模型请求失败（已重试 " + config.maxRetries() + " 次）："
             + classify(lastError, config));
+    }
+
+    private Config effectiveConfig(String modelOverride) {
+        Config config = configSupplier.get();
+        if (config == null || modelOverride == null || modelOverride.isBlank()) return config;
+        String model = modelOverride.trim();
+        if (model.length() > 100) throw new ApiException(400, "模型名称最多 100 字");
+        return new Config(config.format(), config.baseUrl(), config.apiKey(), model,
+            config.timeoutSeconds(), config.maxRetries(), config.temperature());
+    }
+
+    /** 中转站模型列表：models 为模型 id，defaultModel 为系统配置的默认模型。 */
+    public record ModelList(List<String> models, String defaultModel, String endpoint) {}
+
+    /**
+     * 用已保存的接口地址与 Key 拉中转站 GET /v1/models（OpenAI 与 Anthropic 形式都试此路径，
+     * Anthropic 官方与多数中转站均支持）。不要求已填默认模型；失败明确报错，不返回空列表冒充成功。
+     */
+    public ModelList listModels() {
+        Config config = configSupplier.get();
+        if (config == null || config.baseUrl() == null || config.baseUrl().isBlank()
+                || config.apiKey() == null || config.apiKey().isBlank())
+            throw new ApiException(503, "AI 模型未配置完整（"
+                + (config == null ? "尚未填写接口地址与 API Key"
+                    : config.baseUrl() == null || config.baseUrl().isBlank() ? "尚未填写接口地址" : "尚未填写 API Key")
+                + "），请先在系统配置的「AI 模型」里填写并保存后再拉取模型");
+        String url = AiModelSettingsService.normalizeBase(config.baseUrl()) + "/v1/models";
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("Authorization", "Bearer " + config.apiKey());
+        if (AiModelSettingsService.FORMAT_ANTHROPIC.equals(config.format())) {
+            headers.put("x-api-key", config.apiKey());
+            headers.put("anthropic-version", "2023-06-01");
+        }
+        Response response;
+        try {
+            response = transport.send(new Request("GET", url, headers, null,
+                Math.min(30, Math.max(5, config.timeoutSeconds()))));
+        } catch (Exception error) {
+            throw new ApiException(502, "拉取模型列表失败：" + classify(error, config));
+        }
+        if (response.status() < 200 || response.status() >= 300) {
+            String detail = errorDetail(response.body(), json);
+            throw new ApiException(502, "拉取模型列表失败：中转站返回 HTTP " + response.status()
+                + (detail.isBlank() ? "" : "：" + detail) + httpHint(response.status())
+                + "（请求地址 " + url + "）。也可直接手动填写模型名");
+        }
+        List<String> models = parseModelList(response.body(), json);
+        if (models.isEmpty())
+            throw new ApiException(502, "中转站模型列表为空或格式无法识别（请求地址 " + url
+                + "，返回摘要：" + abbreviate(stripTags(response.body()), 120) + "）。也可直接手动填写模型名");
+        return new ModelList(models, config.model() == null ? "" : config.model(), url);
+    }
+
+    /** 解析 /v1/models：标准 data[].id，兼容 models[] 字符串/对象与顶层数组。 */
+    static List<String> parseModelList(String body, ObjectMapper json) {
+        List<String> models = new ArrayList<>();
+        if (body == null || body.isBlank()) return models;
+        JsonNode root;
+        try { root = json.readTree(body); } catch (Exception error) { return models; }
+        JsonNode array = root.isArray() ? root
+            : root.path("data").isArray() ? root.path("data")
+            : root.path("models").isArray() ? root.path("models") : null;
+        if (array == null) return models;
+        for (JsonNode item : array) {
+            String id = item.isTextual() ? item.asText()
+                : item.path("id").isTextual() ? item.path("id").asText()
+                : item.path("name").asText("");
+            id = id == null ? "" : id.trim();
+            if (!id.isBlank() && !models.contains(id)) models.add(id);
+        }
+        return models;
     }
 
     /** 可选请求字段开关：中转站不支持时逐项关闭。 */
@@ -223,7 +303,11 @@ public class AiModelService {
 
     /** 对话并把返回解析为 JSON（容忍代码块包裹）；解析失败明确报错，不猜。 */
     public JsonNode chatJson(List<Message> messages) {
-        String text = chat(messages, true);
+        return chatJson(messages, null);
+    }
+
+    public JsonNode chatJson(List<Message> messages, String modelOverride) {
+        String text = chat(messages, true, modelOverride);
         String extracted = extractJson(text);
         if (extracted == null)
             throw new ApiException(502, "AI 模型未返回可解析的 JSON，请重试（返回开头："
@@ -436,8 +520,10 @@ public class AiModelService {
                 // 部分中转站/CDN 拦截 Java 默认 UA（403/握手异常），带浏览器 UA。
                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36");
             request.headers().forEach(builder::header);
-            HttpResponse<String> response = client.send(
-                builder.POST(HttpRequest.BodyPublishers.ofString(request.body(), StandardCharsets.UTF_8)).build(),
+            if ("GET".equalsIgnoreCase(request.method())) builder.GET();
+            else builder.POST(HttpRequest.BodyPublishers.ofString(
+                request.body() == null ? "" : request.body(), StandardCharsets.UTF_8));
+            HttpResponse<String> response = client.send(builder.build(),
                 HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             return new Response(response.statusCode(), response.body());
         }

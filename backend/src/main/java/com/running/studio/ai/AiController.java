@@ -37,20 +37,31 @@ public class AiController {
                                  @Size(max = 500) String apiKey, Boolean clearKey,
                                  @Size(max = 100) String model, Integer timeoutSeconds,
                                  Integer maxRetries, Double temperature, long revision) {}
-    public record SearchInput(@Size(max = 500) String prompt) {}
-    public record CompleteInput(Long raceId) {}
+    public record SearchInput(@Size(max = 500) String prompt, @Size(max = 100) String model) {}
+    public record CompleteInput(Long raceId, @Size(max = 100) String model) {}
     public record ApplyInput(@Size(max = 64) String token, @Size(max = 64) String proposalToken,
                              List<String> fields) {
         String effectiveToken() { return token != null && !token.isBlank() ? token : proposalToken; }
     }
     public record CreateInput(Map<String, String> fields) {}
-    public record ChatInput(List<Message> messages) {}
+    public record ChatInput(List<Message> messages, @Size(max = 100) String model) {}
 
     private StudioPrincipal admin(Authentication auth, String permission) {
         if (auth == null || !(auth.getPrincipal() instanceof StudioPrincipal actor))
             throw new ApiException(401, "请先登录");
         AdminService.require(actor, permission);
         return actor;
+    }
+
+    /** 任一权限即可（模型列表：系统配置页与 AI 助手聊天窗口共用）。 */
+    private StudioPrincipal adminAny(Authentication auth, String... permissions) {
+        if (auth == null || !(auth.getPrincipal() instanceof StudioPrincipal actor))
+            throw new ApiException(401, "请先登录");
+        for (String permission : permissions) {
+            try { AdminService.require(actor, permission); return actor; }
+            catch (ApiException ignored) { /* 继续试下一个权限 */ }
+        }
+        throw new ApiException(403, "没有此管理操作的权限");
     }
 
     @GetMapping("/api/admin/settings/ai-model")
@@ -76,12 +87,19 @@ public class AiController {
         return ApiResponse.success(modelService.testConnection());
     }
 
+    /** 拉取中转站模型列表（用已保存地址/Key 调 /v1/models），供配置页与聊天窗口切换选择。 */
+    @GetMapping({"/api/admin/settings/ai-model/models", "/api/admin/ai-race/models"})
+    public ApiResponse<AiModelService.ModelList> models(Authentication auth) {
+        adminAny(auth, "settings:read", "race:admin");
+        return ApiResponse.success(modelService.listModels());
+    }
+
     /** 自然语言找赛事：联网检索+模型提取，返回候选（含来源/可信度/是否已入库），不直接入库。 */
     @PostMapping("/api/admin/ai-race/search")
     public ApiResponse<AiRaceService.SearchOutcome> search(
             Authentication auth, @Valid @RequestBody SearchInput input) {
         admin(auth, "race:admin");
-        return ApiResponse.success(aiRace.search(input == null ? null : input.prompt()));
+        return ApiResponse.success(aiRace.search(input == null ? null : input.prompt(), input == null ? null : input.model()));
     }
 
     /** 单场补全：生成对比方案（token），管理员勾选字段后调 apply。 */
@@ -90,7 +108,7 @@ public class AiController {
             Authentication auth, @RequestBody CompleteInput input) {
         StudioPrincipal actor = admin(auth, "race:admin");
         if (input == null || input.raceId() == null) throw new ApiException(400, "请选择要补全的赛事");
-        return ApiResponse.success(aiRace.complete(input.raceId(), actor.getId()));
+        return ApiResponse.success(aiRace.complete(input.raceId(), actor.getId(), input.model()));
     }
 
     /** 应用补全方案中勾选的字段（重复提交返回 alreadyApplied，不重复写入）。 */
@@ -115,7 +133,7 @@ public class AiController {
     public ApiResponse<AiRaceService.ChatOutcome> chat(
             Authentication auth, @RequestBody ChatInput input) {
         StudioPrincipal actor = admin(auth, "race:admin");
-        return ApiResponse.success(aiRace.chat(input == null ? null : input.messages(), actor.getId()));
+        return ApiResponse.success(aiRace.chat(input == null ? null : input.messages(), actor.getId(), input == null ? null : input.model()));
     }
 
     @GetMapping("/api/admin/ai-race/logs")

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,onActivated,onMounted,reactive,ref, watch} from 'vue';
-import {Alert,Button,Input,InputNumber,message as toast,Select,Spin,Switch} from 'ant-design-vue';
+import {Alert,AutoComplete,Button,Input,InputNumber,message as toast,Select,Spin,Switch} from 'ant-design-vue';
 import {imageGenApi,type ImageGenSettings} from '../../api/imagegen';
 import {aiRaceApi,type AiModelFormat,type AiModelSettings} from '../../api/aiRace';
 import {useRoute} from 'vue-router';
@@ -47,10 +47,12 @@ async function saveAi(){if(!aiSaved.value||aiSaving.value)return;aiSaving.value=
 async function clearAiKey(){if(!aiSaved.value||aiSaving.value)return;aiSaving.value=true;try{acceptAi(await imageGenApi.saveSettings({baseUrl:aiForm.baseUrl.trim(),apiKey:'',clearKey:true,model:aiForm.model.trim(),size:aiForm.size.trim(),quality:aiForm.quality,revision:aiSaved.value.revision}));toast.success('AI 生图 Key 已清除');}catch(cause){toast.error(errorMessage(cause));}finally{aiSaving.value=false;}}
 
 // ---- AI 模型（AI 赛事助手等功能共用，Key 加密保存不回显） ----
-const modelSaved=ref<AiModelSettings>();const modelLoading=ref(false);const modelSaving=ref(false);const modelTesting=ref(false);const modelTestResult=ref<import('../../api/aiRace').AiModelTestResult>();
+const modelSaved=ref<AiModelSettings>();const modelLoading=ref(false);const modelSaving=ref(false);const modelTesting=ref(false);const modelPulling=ref(false);const pulledModels=ref<string[]>([]);const modelTestResult=ref<import('../../api/aiRace').AiModelTestResult>();
 const modelForm=reactive({format:'OPENAI' as AiModelFormat,baseUrl:'',apiKey:'',model:'',timeoutSeconds:120 as number|undefined,maxRetries:2 as number|undefined,temperature:0.2 as number|undefined});
 const modelFormatOptions=[{value:'OPENAI',label:'OpenAI 兼容接口'},{value:'ANTHROPIC',label:'Anthropic 接口'}];
 const modelDirty=computed(()=>!!modelSaved.value&&(modelForm.format!==modelSaved.value.format||modelForm.baseUrl!==modelSaved.value.baseUrl||!!modelForm.apiKey||modelForm.model!==modelSaved.value.model||modelForm.timeoutSeconds!==modelSaved.value.timeoutSeconds||modelForm.maxRetries!==modelSaved.value.maxRetries||modelForm.temperature!==modelSaved.value.temperature));
+const pulledModelOptions=computed(()=>pulledModels.value.map(id=>({value:id,label:id+(id===modelSaved.value?.model?'（当前默认）':'')})));
+async function pullModels(){if(modelPulling.value)return;if(modelDirty.value){toast.warning('有未保存的修改，请先保存配置再拉取模型（拉取用已保存的地址与 Key）');return;}modelPulling.value=true;try{const result=await aiRaceApi.modelList();pulledModels.value=result.models;toast.success('已拉取 '+result.models.length+' 个模型，点模型名下拉选择，或继续手动填写');}catch(cause){toast.error(errorMessage(cause),6);}finally{modelPulling.value=false;}}
 function acceptModel(value:AiModelSettings){modelSaved.value=value;modelForm.format=value.format;modelForm.baseUrl=value.baseUrl;modelForm.apiKey='';modelForm.model=value.model;modelForm.timeoutSeconds=value.timeoutSeconds;modelForm.maxRetries=value.maxRetries;modelForm.temperature=value.temperature;}
 async function loadModel(){if(modelLoading.value)return;modelLoading.value=true;try{acceptModel(await aiRaceApi.modelSettings());}catch(cause){toast.error(errorMessage(cause));}finally{modelLoading.value=false;}}
 function modelPayload(clearKey=false){return{format:modelForm.format,baseUrl:modelForm.baseUrl.trim(),apiKey:clearKey?'':modelForm.apiKey.trim(),clearKey,model:modelForm.model.trim(),timeoutSeconds:modelForm.timeoutSeconds??120,maxRetries:modelForm.maxRetries??2,temperature:modelForm.temperature??0.2,revision:modelSaved.value!.revision};}
@@ -107,7 +109,7 @@ watch(publicOriginMsg,v=>{if(v){toast.success(v);publicOriginMsg.value='';}});
       <div class="settings-row"><div><strong>接口形式</strong><p>按服务商提供的协议选择，换服务商时改这里与地址、模型名即可</p></div><Select class="settings-input" v-model:value="modelForm.format" aria-label="AI 模型接口形式" :options="modelFormatOptions" :disabled="!canWrite||modelSaving"/></div>
       <div class="settings-row"><div><strong>API 地址</strong><p>{{modelForm.format==='ANTHROPIC'?'Anthropic 接口地址，如 https://api.anthropic.com':'中转站地址原样填写：根地址或带 /v1 均可，如 https://relay.example.com 或 https://relay.example.com/v1；https 更安全，中转站只给 http 也可填'}}</p></div><Input class="settings-input" v-model:value="modelForm.baseUrl" :disabled="!canWrite||modelSaving" :placeholder="modelForm.format==='ANTHROPIC'?'https://api.anthropic.com':'https://api.openai.com/v1'"/></div>
       <div class="settings-row"><div><strong>Key</strong><p>{{modelSaved?.configured?'已配置，留空保留；填写新 Key 则替换':'填写服务商提供的 Key 后 AI 功能才能使用'}}</p></div><Input.Password class="settings-input" v-model:value="modelForm.apiKey" :disabled="!canWrite||modelSaving" autocomplete="new-password" :placeholder="modelSaved?.configured?'已配置，留空保留':'填写模型 Key'"/></div>
-      <div class="settings-row"><div><strong>模型名</strong><p>服务商模型名，如 gpt-4o、claude-sonnet-4-5</p></div><Input class="settings-input" v-model:value="modelForm.model" :disabled="!canWrite||modelSaving" placeholder="填写模型名"/></div>
+      <div class="settings-row"><div><strong>默认模型</strong><p>服务商模型名，如 gpt-4o、claude-sonnet-4-5；可手动填写，或先保存地址与 Key 后点「拉取模型」下拉选择。AI 助手聊天窗口可临时切换，不改这里的默认</p></div><div class="model-picker"><AutoComplete class="model-picker-input" :dropdown-match-select-width="false" popup-class-name="model-dropdown" v-model:value="modelForm.model" :options="pulledModelOptions" :disabled="!canWrite||modelSaving" placeholder="填写或选择模型名" :filter-option="(input:string,option:any)=>String(option?.value??'').toLowerCase().includes(input.toLowerCase())"/><Button :loading="modelPulling" :disabled="!canWrite||modelSaving||modelLoading" @click="pullModels">拉取模型</Button></div></div>
       <div class="settings-row"><div><strong>超时（秒）</strong><p>单次模型调用最长等待，联网检索较慢，建议 120 秒</p></div><div class="downloads-limit"><InputNumber v-model:value="modelForm.timeoutSeconds" aria-label="AI 模型超时秒数" :min="5" :max="600" :precision="0" :disabled="!canWrite||modelSaving"/><span>秒</span></div></div>
       <div class="settings-row"><div><strong>失败重试</strong><p>调用失败时自动重试次数，0 表示不重试</p></div><div class="downloads-limit"><InputNumber v-model:value="modelForm.maxRetries" aria-label="AI 模型失败重试次数" :min="0" :max="10" :precision="0" :disabled="!canWrite||modelSaving"/><span>次</span></div></div>
       <div class="settings-row"><div><strong>温度</strong><p>0–2，越低回答越稳定；赛事数据核对建议 0.2</p></div><div class="downloads-limit"><InputNumber v-model:value="modelForm.temperature" aria-label="AI 模型温度" :min="0" :max="2" :step="0.1" :disabled="!canWrite||modelSaving"/></div></div>
@@ -179,6 +181,7 @@ watch(publicOriginMsg,v=>{if(v){toast.success(v);publicOriginMsg.value='';}});
 .settings-row strong{font-size:14px}
 .settings-row p{font-size:12px;color:var(--muted);margin-top:3px}
 .settings-input{width:380px;max-width:46%;flex-shrink:0}
+.model-picker{display:flex;gap:8px;width:380px;max-width:46%;flex-shrink:0}.model-picker-input{flex:1;min-width:0}.model-picker-input :deep(.ant-input){min-height:38px}
 .settings-input :deep(.ant-input){min-height:38px}
 .settings-guide-toggle{background:none;border:none;cursor:pointer;color:var(--blue-text);font-size:13px;padding:14px 0 4px;border-top:1px solid var(--border);width:100%;text-align:left}
 .settings-guide{padding:4px 0 10px;font-size:12px;color:var(--muted)}
@@ -191,5 +194,6 @@ watch(publicOriginMsg,v=>{if(v){toast.success(v);publicOriginMsg.value='';}});
 .settings-placeholder p{font-size:13px;color:var(--muted)}
 .downloads-limit{display:flex;gap:10px;align-items:center;color:var(--muted);font-size:13px;flex-shrink:0}
 .downloads-limit :deep(.ant-input-number){width:130px}
-@media(max-width:850px){.settings-layout{grid-template-columns:1fr}.settings-nav{border-right:none;border-bottom:1px solid var(--border);flex-direction:row;flex-wrap:wrap}.settings-tab{width:auto}.settings-card{padding:20px}.settings-row{flex-direction:column;align-items:flex-start;gap:12px}.settings-input{width:100%;max-width:100%}}
+@media(max-width:850px){.model-picker{width:100%;max-width:100%}.settings-layout{grid-template-columns:1fr}.settings-nav{border-right:none;border-bottom:1px solid var(--border);flex-direction:row;flex-wrap:wrap}.settings-tab{width:auto}.settings-card{padding:20px}.settings-row{flex-direction:column;align-items:flex-start;gap:12px}.settings-input{width:100%;max-width:100%}}
+:global(.model-dropdown){min-width:340px;max-width:90vw}
 </style>

@@ -21,9 +21,40 @@ const configured = computed(() => model.value?.configured === true);
 async function loadModel() {
   if (modelLoading.value) return;
   modelLoading.value = true; modelError.value = '';
-  try { model.value = await aiRaceApi.modelSettings(); }
+  try { model.value = await aiRaceApi.modelSettings();
+    if (!selectedModel.value) {
+      let stored = '';
+      try { stored = localStorage.getItem(SELECTED_MODEL_KEY) || ''; } catch { /* 忽略 */ }
+      selectedModel.value = stored || model.value.model || '';
+    } }
   catch (e) { modelError.value = errorMessage(e); }
   finally { modelLoading.value = false; }
+}
+
+// ---- 模型切换：默认取系统配置，聊天窗口可切换并记住（localStorage） ----
+const SELECTED_MODEL_KEY = 'paochong-ai-selected-model';
+const selectedModel = ref('');
+const pulledModels = ref<string[]>([]);
+const modelsPulling = ref(false);
+const modelOptions = computed(() => {
+  const ids = [...pulledModels.value];
+  for (const id of [model.value?.model, selectedModel.value])
+    if (id && !ids.includes(id)) ids.unshift(id);
+  return ids.map(id => ({ value: id, label: id + (id === model.value?.model ? '（默认）' : '') }));
+});
+function chooseModel(id: string) {
+  selectedModel.value = id || '';
+  try { localStorage.setItem(SELECTED_MODEL_KEY, selectedModel.value); } catch { /* 忽略 */ }
+}
+async function pullModels(force = false) {
+  if (modelsPulling.value || (!force && pulledModels.value.length)) return;
+  modelsPulling.value = true;
+  try {
+    const result = await aiRaceApi.modelList();
+    pulledModels.value = result.models;
+    if (force) toast.success('已拉取 ' + result.models.length + ' 个模型');
+  } catch (e) { toast.error(errorMessage(e), 6); }
+  finally { modelsPulling.value = false; }
 }
 
 // ---- 真实等待计时：只显示已用秒数，不造假进度 ----
@@ -60,7 +91,7 @@ async function runSearch() {
   searching.value = true; searchResult.value = undefined; searchCards.value = [];
   searchElapsed.start();
   try {
-    const result = await aiRaceApi.search(text);
+    const result = await aiRaceApi.search(text, selectedModel.value || undefined);
     searchResult.value = result;
     searchCards.value = result.races.map(race => ({ race, creating: false, createdId: null, duplicate: false }));
     if (!result.races.length) toast.warning(result.message || '未识别到赛事，可换个说法再试', 6);
@@ -115,7 +146,7 @@ async function runComplete() {
   completing.value = true; proposal.value = undefined; proposalSelected.value = []; appliedDone.value = false;
   completeElapsed.start();
   try {
-    const result = await aiRaceApi.complete(selectedRaceId.value);
+    const result = await aiRaceApi.complete(selectedRaceId.value, selectedModel.value || undefined);
     proposal.value = result;
     proposalSelected.value = result.rows.filter(isTrustedRow).map(r => r.field);
     if (!result.rows.length) toast.warning(result.message || '没有查到可补全的字段', 6);
@@ -157,7 +188,7 @@ async function sendChat() {
   chatting.value = true; chatElapsed.start();
   try {
     const history: AiChatMessage[] = chatEntries.value.map(e => ({ role: e.role, content: e.content }));
-    const result = await aiRaceApi.chat(history);
+    const result = await aiRaceApi.chat(history, selectedModel.value || undefined);
     const entry: ChatEntry = { role: 'assistant', content: result.reply || '（无回复内容）', selected: [] };
     if (result.proposalToken && result.rows?.length) {
       entry.proposalToken = result.proposalToken;
@@ -375,7 +406,7 @@ onMounted(() => {
           <p>懂赛事、懂数据，让赛事管理更简单。所有写入都需管理员确认。</p>
         </div>
         <span v-if="model" class="tag" :class="configured ? 'success' : 'warn'">
-          {{ configured ? '模型已配置' + (model.model ? ' · ' + model.model : '') : '模型未配置' }}
+          {{ configured ? '模型已配置' + (selectedModel ? ' · 当前 ' + selectedModel : model.model ? ' · ' + model.model : '') : '模型未配置' }}
         </span>
       </div>
 
@@ -462,6 +493,12 @@ onMounted(() => {
               placeholder="选择或搜索要补全的赛事（名称 / 日期 / 城市）"
               :options="raceOptions" :loading="racesLoading" :disabled="completing"
               :filter-option="(input: string, option: any) => String(option?.label ?? '').includes(input)" />
+            <Select class="model-switch" :dropdown-match-select-width="false" popup-class-name="model-dropdown" :value="selectedModel || undefined" show-search placeholder="选择模型"
+              :options="modelOptions" :loading="modelsPulling" :disabled="completing"
+              :filter-option="(input: string, option: any) => String(option?.value ?? '').toLowerCase().includes(input.toLowerCase())"
+              @dropdown-visible-change="(open: boolean) => { if (open) pullModels(); }"
+              @change="(v: any) => chooseModel(String(v ?? ''))" />
+            <Button :loading="modelsPulling" title="重新拉取中转站模型列表" @click="pullModels(true)">拉取模型</Button>
             <Button :loading="racesLoading" @click="loadRaces">刷新赛事列表</Button>
             <Button type="primary" :loading="completing" :disabled="!configured || !selectedRaceId" @click="runComplete">AI 补全</Button>
           </div>
@@ -546,6 +583,12 @@ onMounted(() => {
       <!-- 输入区 -->
       <div v-if="activeTab !== 'complete'" class="composer">
         <span class="composer-mode">{{ activeTab === 'search' ? '智能检索' : 'AI 对话' }}</span>
+        <Select class="model-switch composer-model" :dropdown-match-select-width="false" popup-class-name="model-dropdown" :value="selectedModel || undefined" show-search placeholder="选择模型"
+          :options="modelOptions" :loading="modelsPulling"
+          :disabled="activeTab === 'search' ? searching : chatting"
+          :filter-option="(input: string, option: any) => String(option?.value ?? '').toLowerCase().includes(input.toLowerCase())"
+          @dropdown-visible-change="(open: boolean) => { if (open) pullModels(); }"
+          @change="(v: any) => chooseModel(String(v ?? ''))" />
         <Input.TextArea v-if="activeTab === 'search'" v-model:value="prompt" :rows="2" :disabled="searching" class="composer-input"
           placeholder="请输入您的问题，例如：查询 2027 年北京马拉松的赛事信息…"
           @keydown.enter.exact.prevent="runSearch" />
@@ -721,6 +764,7 @@ onMounted(() => {
 /* 输入框：悬浮大圆角，聚焦品牌绿光环 */
 .composer{position:sticky;bottom:18px;display:flex;gap:12px;align-items:flex-end;padding:13px 13px 13px 18px;border-radius:20px;background:var(--surface);border:1px solid var(--border);box-shadow:0 14px 38px #14532d1c;transition:border-color .16s,box-shadow .16s;margin-top:8px}
 .composer:focus-within{border-color:var(--green);box-shadow:0 14px 38px #178a4c26,0 0 0 4px var(--green-soft)}
+.model-switch{width:210px;flex-shrink:0}.composer-model{align-self:flex-start;margin-top:1px}.composer-model :deep(.ant-select-selector){border-radius:99px!important;background:var(--green-soft)!important;border-color:transparent!important;color:var(--green);font-weight:600;font-size:12.5px}
 .composer-mode{align-self:flex-start;flex-shrink:0;font-size:12px;font-weight:600;color:var(--green);background:var(--green-soft);border-radius:99px;padding:4px 11px;margin-top:4px}
 .composer-input{flex:1}
 .composer :deep(textarea){border:none;box-shadow:none!important;resize:none;font-size:14.5px;line-height:1.6;padding:5px 0;background:transparent}
@@ -759,5 +803,6 @@ onMounted(() => {
 .muted{color:var(--muted)}.small{font-size:12px}
 @media(max-width:1280px){.ai-workspace.has-task{grid-template-columns:205px minmax(0,1fr) 288px}.quick-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:980px){.ai-workspace,.ai-workspace.has-task{grid-template-columns:minmax(0,1fr)}.session-panel,.task-panel{position:static}.session-list{max-height:180px}.chat-main{max-width:none}}
-@media(max-width:640px){.quick-grid{grid-template-columns:minmax(0,1fr)}.section{padding:16px}.composer{flex-wrap:wrap}.composer-mode{display:none}.user-bubble{max-width:100%}}
+@media(max-width:640px){.quick-grid{grid-template-columns:minmax(0,1fr)}.section{padding:16px}.composer{flex-wrap:wrap}.composer-mode{display:none}.model-switch{width:100%}.user-bubble{max-width:100%}}
+:global(.model-dropdown){min-width:340px;max-width:90vw}
 </style>
