@@ -39,6 +39,8 @@ const CATEGORY_COLORS: Record<string, string> = {
   '复古纪念': 'orange', '卡通趣味': 'magenta', '动漫风格': 'purple', '山野探索': 'lime', '通用': 'geekblue',
 };
 const page = ref(1); const pageSize = ref(9);
+const selectedKeys = ref<number[]>([]);
+const rowSelection = computed(() => ({ selectedRowKeys: selectedKeys.value, onChange: (keys: (string|number)[]) => { selectedKeys.value = keys.map(Number); } }));
 const pagedList = computed(() => list.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value));
 async function drawThumbs() {
   await nextTick();
@@ -72,7 +74,7 @@ async function load() {
     if (categoryFilter.value) params.category = categoryFilter.value;
     if (statusFilter.value) params.enabled = statusFilter.value;
     list.value = await posterApi.adminList(params);
-    page.value = 1;
+    page.value = 1; selectedKeys.value = [];
     await drawThumbs();
   } catch (e) { message.error(errorMessage(e)); }
   finally { loading.value = false; }
@@ -143,6 +145,20 @@ async function copy(t: PosterTemplate) { try { await posterApi.copy(t.id); messa
 function remove(t: PosterTemplate) {
   Modal.confirm({ title: '删除海报模板', content: `确定删除「${t.name}」？背景文件会保留，不影响其他模板。`, okText: '删除', okType: 'danger',
     onOk: async () => { await posterApi.remove(t.id); message.success('已删除'); await load(); } });
+}
+function removeSelected() {
+  if (!selectedKeys.value.length) return;
+  Modal.confirm({ title: '批量删除海报模板', content: `确定删除选中的 ${selectedKeys.value.length} 个模板？背景文件会保留，不影响其他模板。`, okText: '删除', okType: 'danger',
+    onOk: async () => {
+      let ok = 0; const failed: string[] = [];
+      for (const id of selectedKeys.value) {
+        try { await posterApi.remove(id); ok++; } catch (e) { failed.push(errorMessage(e)); }
+      }
+      selectedKeys.value = [];
+      if (ok) message.success(`已删除 ${ok} 个模板`);
+      if (failed.length) message.error(`${failed.length} 个删除失败：${failed[0]}`);
+      await load();
+    } });
 }
 async function toggle(t: PosterTemplate, enabled: boolean) {
   try { await posterApi.setEnabled(t.id, enabled); t.enabled = enabled; } catch (e) { message.error(errorMessage(e)); }
@@ -367,11 +383,12 @@ const boxStyle = (el: PosterElement) => ({
           :options="[{ value: 'true', label: '已启用' }, { value: 'false', label: '已停用' }]" @change="load" />
         <Button @click="load">查询</Button>
         <span style="flex:1"></span>
+        <Button danger :disabled="!selectedKeys.length" @click="removeSelected">批量删除{{ selectedKeys.length ? `（${selectedKeys.length}）` : '' }}</Button>
         <Button @click="openImport('list')">导入 JSON</Button>
         <Button type="primary" @click="startCreate">新增模板</Button>
       </div>
       <Spin :spinning="loading">
-        <Table class="poster-table" :data-source="pagedList" :columns="columns" row-key="id" :pagination="false" size="small">
+        <Table class="poster-table" :data-source="pagedList" :columns="columns" row-key="id" :pagination="false" size="small" :row-selection="rowSelection">
           <template #bodyCell="{ column, record }">
             <template v-if="column.key === 'preview'">
               <canvas :ref="(el: any) => { if (el) thumbRefs.set(record.id, el); }" width="1080" height="1440" class="thumb"></canvas>
