@@ -1,4 +1,13 @@
 import { get, send } from './client';
+import posterMaleBg from '../assets/images/poster-male.svg';
+import posterFemaleBg from '../assets/images/poster-female.svg';
+import posterCartoonBg from '../assets/images/poster-cartoon.svg';
+
+/** 预置模板背景（前端内置资源，config 里以 preset:xxx 引用）。 */
+export const POSTER_PRESET_BACKGROUNDS: Record<string, string> = {
+  'preset:poster-male': posterMaleBg, 'preset:poster-female': posterFemaleBg, 'preset:poster-cartoon': posterCartoonBg,
+};
+export const resolvePosterBg = (url?: string) => (url && POSTER_PRESET_BACKGROUNDS[url]) || url;
 
 export interface PosterElement {
   elementId: string; elementType: 'DATA' | 'TEXT' | 'ROUTE' | 'LINE';
@@ -7,7 +16,8 @@ export interface PosterElement {
   fontSize: number; fontFamily: string; fontWeight: string; color: string;
   textAlign: 'left' | 'center' | 'right'; opacity: number; zIndex: number;
   showLabel?: boolean; label?: string; labelSize?: number; labelColor?: string;
-  showUnit?: boolean; unitSize?: number; lineWidth?: number;
+  showUnit?: boolean; unitSize?: number; unitColor?: string; lineWidth?: number;
+  fontStyle?: 'normal' | 'italic'; letterSpacing?: number; textShadow?: boolean;
   visible?: boolean; locked?: boolean;
 }
 export interface PosterBackground { type: 'gradient' | 'image'; from?: string; to?: string; angle?: number; url?: string; overlay?: number; }
@@ -31,6 +41,24 @@ export const POSTER_FIELDS: { code: string; label: string; unit: string }[] = [
   { code: 'sportDate', label: '运动日期', unit: '' }, { code: 'nickname', label: '用户昵称', unit: '' },
   { code: 'activityName', label: '运动名称', unit: '' },
 ];
+/** 美观字体预设：一键套用到选中元素（粗斜数字/标签小字/单位小字等组合）。 */
+export interface PosterFontPreset { code: string; name: string; desc: string;
+  apply: Partial<PosterElement>; }
+export const POSTER_FONT_PRESETS: PosterFontPreset[] = [
+  { code: 'sport-italic', name: '运动粗斜', desc: '超大粗斜数字+荧光绿单位',
+    apply: { fontFamily: 'sans', fontWeight: 'bold', fontStyle: 'italic', color: '#FFFFFF', textShadow: true, unitColor: '#A6FF00', labelColor: '#E8F5E9' } },
+  { code: 'clean-bold', name: '清爽粗体', desc: '白色粗体+浅绿标签',
+    apply: { fontFamily: 'sans', fontWeight: 'bold', fontStyle: 'normal', color: '#FFFFFF', textShadow: true, unitColor: '#CDE8D2', labelColor: '#CDE8D2' } },
+  { code: 'lime-accent', name: '荧光点缀', desc: '荧光绿数字+白单位',
+    apply: { fontFamily: 'sans', fontWeight: 'bold', fontStyle: 'italic', color: '#A6FF00', textShadow: true, unitColor: '#FFFFFF', labelColor: '#FFFFFF' } },
+  { code: 'elegant-serif', name: '优雅衬线', desc: '衬线标题感+暖白',
+    apply: { fontFamily: 'serif', fontWeight: 'bold', fontStyle: 'normal', color: '#FFF7ED', textShadow: true, unitColor: '#FFC46B', labelColor: '#FFE3C2' } },
+  { code: 'minimal-dark', name: '极简深色', desc: '深色文字配浅背景',
+    apply: { fontFamily: 'sans', fontWeight: 'bold', fontStyle: 'normal', color: '#1d2b1d', textShadow: false, unitColor: '#2e7d46', labelColor: '#5a6b5a' } },
+  { code: 'tech-mono', name: '科技等宽', desc: '等宽数字+荧光绿',
+    apply: { fontFamily: 'mono', fontWeight: 'bold', fontStyle: 'normal', color: '#39FF6A', textShadow: true, unitColor: '#9FD8C9', labelColor: '#9FD8C9' } },
+];
+
 export const fieldLabel = (code?: string) => POSTER_FIELDS.find(f => f.code === code)?.label ?? code ?? '';
 
 export const posterApi = {
@@ -82,7 +110,7 @@ export async function renderPoster(canvas: HTMLCanvasElement, config: PosterConf
   const ctx = canvas.getContext('2d'); if (!ctx) return;
   const bg = config.background;
   // 背景
-  const imgSrc = backgroundOverride || (bg.type === 'image' ? bg.url : undefined);
+  const imgSrc = backgroundOverride || (bg.type === 'image' ? resolvePosterBg(bg.url) : undefined);
   const img = imgSrc ? await loadImage(imgSrc) : null;
   if (img) {
     const scale = Math.max(W / img.naturalWidth, H / img.naturalHeight);
@@ -99,6 +127,14 @@ export async function renderPoster(canvas: HTMLCanvasElement, config: PosterConf
     const rg = ctx.createRadialGradient(W * 0.85, H * 0.12, 40, W * 0.85, H * 0.12, W * 0.75);
     rg.addColorStop(0, 'rgba(255,255,255,0.22)'); rg.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
+  }
+  if (img) { // 图片背景底部渐暗，保证数据区可读（参考图版式）
+    const shade = ctx.createLinearGradient(0, H * 0.42, 0, H);
+    shade.addColorStop(0, 'rgba(0,0,0,0)'); shade.addColorStop(0.55, 'rgba(0,0,0,0.42)'); shade.addColorStop(1, 'rgba(0,0,0,0.78)');
+    ctx.fillStyle = shade; ctx.fillRect(0, 0, W, H);
+    const topShade = ctx.createLinearGradient(0, 0, 0, H * 0.22);
+    topShade.addColorStop(0, 'rgba(0,0,0,0.45)'); topShade.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = topShade; ctx.fillRect(0, 0, W, H * 0.22);
   }
   if (bg.overlay && bg.overlay > 0) { ctx.fillStyle = `rgba(0,0,0,${Math.min(bg.overlay, 0.8)})`; ctx.fillRect(0, 0, W, H); }
 
@@ -126,6 +162,9 @@ export async function renderPoster(canvas: HTMLCanvasElement, config: PosterConf
 
 function drawText(ctx: CanvasRenderingContext2D, el: PosterElement, value: string, unit: string) {
   const family = FONT_STACK[el.fontFamily] ?? FONT_STACK.sans;
+  const style = el.fontStyle === 'italic' ? 'italic ' : '';
+  if (el.textShadow) { ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = 10; ctx.shadowOffsetY = 3; }
+  try { (ctx as any).letterSpacing = `${el.letterSpacing ?? 0}px`; } catch { /* 老浏览器忽略 */ }
   let y = el.y;
   if (el.showLabel && el.label) {
     ctx.fillStyle = el.labelColor || el.color;
@@ -136,7 +175,7 @@ function drawText(ctx: CanvasRenderingContext2D, el: PosterElement, value: strin
     y += (el.labelSize ?? 26) + 10;
   }
   ctx.fillStyle = el.color; ctx.textBaseline = 'top';
-  ctx.font = `${el.fontWeight || 'normal'} ${el.fontSize}px ${family}`;
+  ctx.font = `${style}${el.fontWeight || 'normal'} ${el.fontSize}px ${family}`;
   const valueW = ctx.measureText(value).width;
   ctx.font = `normal ${el.unitSize ?? Math.round(el.fontSize * 0.4)}px ${family}`;
   const unitW = unit ? ctx.measureText(' ' + unit).width : 0;
@@ -145,10 +184,11 @@ function drawText(ctx: CanvasRenderingContext2D, el: PosterElement, value: strin
   if (el.textAlign === 'center') startX = el.x + (el.width - total) / 2;
   if (el.textAlign === 'right') startX = el.x + el.width - total;
   ctx.textAlign = 'left';
-  ctx.font = `${el.fontWeight || 'normal'} ${el.fontSize}px ${family}`;
+  ctx.font = `${style}${el.fontWeight || 'normal'} ${el.fontSize}px ${family}`;
   ctx.fillText(value, startX, y);
   if (unit) {
-    ctx.font = `normal ${el.unitSize ?? Math.round(el.fontSize * 0.4)}px ${family}`;
+    ctx.fillStyle = el.unitColor || el.color;
+    ctx.font = `${style}bold ${el.unitSize ?? Math.round(el.fontSize * 0.4)}px ${family}`;
     ctx.fillText(' ' + unit, startX + valueW, y + el.fontSize - (el.unitSize ?? Math.round(el.fontSize * 0.4)));
   }
 }
@@ -235,7 +275,7 @@ export function parsePosterImport(text: string): PosterImportResult {
   const height = num(cfgRaw.height ?? tpl.height, 1440, 320, 4000);
   const bgRaw = cfgRaw.background ?? {};
   let background: PosterBackground;
-  if (bgRaw.type === 'image' && typeof bgRaw.url === 'string' && /^\/api\/generated-images\/[0-9a-fA-F-]{36}\.jpg$/.test(bgRaw.url)) {
+  if (bgRaw.type === 'image' && typeof bgRaw.url === 'string' && (/^\/api\/generated-images\/[0-9a-fA-F-]{36}\.jpg$/.test(bgRaw.url) || bgRaw.url in POSTER_PRESET_BACKGROUNDS)) {
     background = { type: 'image', url: bgRaw.url, overlay: num(bgRaw.overlay, 0.25, 0, 0.8) };
     warnings.push('背景图引用的是本系统已上传图片，换环境导入前需先上传背景图再改 url');
   } else {
@@ -270,6 +310,9 @@ export function parsePosterImport(text: string): PosterImportResult {
       labelColor: color(e.labelColor, '#E8F5E9', warnings, `元素 ${id} 标签`),
       showUnit: e.showUnit !== false, unitSize: num(e.unitSize, 28, 10, 200),
       lineWidth: num(e.lineWidth, 6, 1, 40),
+      unitColor: e.unitColor ? color(e.unitColor, '#A6FF00', warnings, `元素 ${id} 单位`) : undefined,
+      fontStyle: e.fontStyle === 'italic' ? 'italic' : 'normal',
+      letterSpacing: num(e.letterSpacing, 0, -5, 30), textShadow: e.textShadow === true,
     };
     if (type === 'DATA') {
       if (!fieldCodes.has(e.fieldCode)) throw new Error(`元素 ${id} 的 fieldCode「${e.fieldCode}」不支持，见字段编码表`);

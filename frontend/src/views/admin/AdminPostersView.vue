@@ -2,9 +2,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Alert, Button, Empty, Input, InputNumber, Modal, Select, Slider, Spin, Switch, Table, Tag, message } from 'ant-design-vue';
 import { posterApi, parseConfig, renderPoster, mockPosterData, newElement, buildPosterExport, parsePosterImport,
-  POSTER_CATEGORIES, POSTER_FIELDS, fieldLabel,
+  POSTER_CATEGORIES, POSTER_FIELDS, POSTER_FONT_PRESETS, fieldLabel,
   type PosterConfig, type PosterElement, type PosterImportResult, type PosterTemplate } from '../../api/poster';
 import { errorMessage } from '../../api/client';
+import { imageGenApi, waitImageJob } from '../../api/imagegen';
 import StudioIcon from '../../components/StudioIcon.vue';
 import type { StudioIconName } from '../../types/icon';
 
@@ -114,7 +115,7 @@ async function save() {
   try {
     const body = { code: form.code, name: form.name, category: form.category, description: form.description,
       width: config.value.width, height: config.value.height,
-      backgroundUrl: config.value.background.type === 'image' ? config.value.background.url : null,
+      backgroundUrl: config.value.background.type === 'image' && config.value.background.url && !config.value.background.url.startsWith('preset:') ? config.value.background.url : null,
       coverUrl: null, configJson: JSON.stringify(config.value), sortOrder: form.sortOrder, enabled: form.enabled };
     if (form.id) await posterApi.update(form.id, body); else form.id = await posterApi.create(body);
     markSaved();
@@ -147,6 +148,33 @@ async function uploadBg(event: Event) {
     } catch (e) { message.error(errorMessage(e)); }
   };
   reader.readAsDataURL(file);
+}
+const aiBgPrompt = ref(''); const aiBgBusy = ref(false); const aiBgElapsed = ref(0);
+const AI_BG_STYLES = [
+  { name: '男跑者城市日出', prompt: '专业运动海报背景：男跑者在城市江边跑道迎着日出奔跑，城市天际线与大桥，电影感逆光，左上与下三分之一留暗色空位' },
+  { name: '女跑者背影', prompt: '专业运动海报背景：女跑者背影在林荫公园跑道奔向日出城市天际线，暖金色光线，下三分之一暗色路面留空' },
+  { name: '卡通跑虫', prompt: '卡通海报背景：可爱绿色毛毛虫吉祥物与女跑者在湖边跑道奔跑，蓝天白云城市远景，下三分之一深绿暗色留空' },
+  { name: '山野自然', prompt: '自然摄影海报背景：山野森林日出云海，跑者在山径上，下方暗色留空' },
+  { name: '科技荧光', prompt: '科技运动海报背景：深蓝夜色城市，荧光绿轨迹光线与 HUD 元素，下方暗色留空' },
+];
+async function generateAiBg() {
+  const base = aiBgPrompt.value.trim();
+  if (!base) { message.warning('先输入背景描述或点一个风格'); return; }
+  aiBgBusy.value = true; aiBgElapsed.value = 0;
+  try {
+    const prompt = base + '。竖版 3:4 海报背景图，不要任何文字、字母、数字、标志、水印，主体在上半部分，下三分之一较暗留空放数据。';
+    const job = await imageGenApi.submitSingle(prompt);
+    const done = await waitImageJob(job.id, seconds => { aiBgElapsed.value = seconds; });
+    if (done.status !== 'SUCCEEDED' || !done.imageUrls?.length) throw new Error(done.message || 'AI 生图失败');
+    config.value.background = { type: 'image', url: done.imageUrls[0], overlay: config.value.background.overlay ?? 0.15 };
+    message.success('AI 背景已生成，记得保存模板');
+  } catch (e) { message.error(errorMessage(e)); }
+  finally { aiBgBusy.value = false; }
+}
+function applyFontPreset(preset: (typeof POSTER_FONT_PRESETS)[number]) {
+  if (!selected.value) { message.warning('先选中一个文字或数据元素'); return; }
+  Object.assign(selected.value, preset.apply);
+  message.success('已套用「' + preset.name + '」');
 }
 function addField(code: string) { const el = newElement('DATA', code); config.value.elements.push(el); selectedId.value = el.elementId; }
 function addElement(type: PosterElement['elementType']) { const el = newElement(type); config.value.elements.push(el); selectedId.value = el.elementId; }
@@ -392,6 +420,16 @@ const boxStyle = (el: PosterElement) => ({
                 </div>
                 <label class="upload-card"><StudioIcon name="image" />上传背景图片
                   <input type="file" accept="image/jpeg,image/png,image/webp" hidden @change="uploadBg"></label>
+                <div class="ai-bg">
+                  <h5>AI 生成背景</h5>
+                  <div class="chip-row">
+                    <button v-for="st in AI_BG_STYLES" :key="st.name" class="chip" @click="aiBgPrompt = st.prompt">{{ st.name }}</button>
+                  </div>
+                  <Input.TextArea v-model:value="aiBgPrompt" :rows="3" placeholder="描述想要的背景，如：海边日出跑道，主体在上方，下方留暗" />
+                  <Button type="primary" block :loading="aiBgBusy" @click="generateAiBg">
+                    {{ aiBgBusy ? `AI 生成中…已等待 ${aiBgElapsed} 秒` : 'AI 生成无字背景' }}</Button>
+                  <p class="hint">用系统配置里的 AI 生图服务生成，自动要求无文字、下方留暗；生成后点保存模板。</p>
+                </div>
                 <template v-if="config.background.type === 'gradient'">
                   <div class="row">
                     <label>起始色<input type="color" v-model="config.background.from"></label>
@@ -520,6 +558,14 @@ const boxStyle = (el: PosterElement) => ({
                       :options="[{ value: 'normal', label: '常规' }, { value: 'bold', label: '加粗' }]" /></label>
                     <label>字体颜色<span class="color-field"><input type="color" v-model="selected.color"><Input v-model:value="selected.color" /></span></label>
                   </div>
+                  <label>字体预设
+                    <span class="chip-row">
+                      <button v-for="fp in POSTER_FONT_PRESETS" :key="fp.code" class="chip" :title="fp.desc" @click="applyFontPreset(fp)">{{ fp.name }}</button>
+                    </span></label>
+                  <div class="row">
+                    <label>斜体<Switch :checked="selected.fontStyle === 'italic'" @change="(v: any) => selected && (selected.fontStyle = v ? 'italic' : 'normal')" /></label>
+                    <label>文字阴影<Switch v-model:checked="selected.textShadow" /></label>
+                  </div>
                   <label>对齐方式
                     <span class="seg">
                       <button v-for="a in [{ v: 'left', t: '左' }, { v: 'center', t: '中' }, { v: 'right', t: '右' }]" :key="a.v"
@@ -535,6 +581,7 @@ const boxStyle = (el: PosterElement) => ({
                     <label>标签字号<InputNumber v-model:value="selected.labelSize" /></label>
                     <label>标签颜色<input type="color" v-model="selected.labelColor"></label>
                     <label>单位字号<InputNumber v-model:value="selected.unitSize" /></label>
+                    <label>单位颜色<input type="color" v-model="selected.unitColor"></label>
                   </div>
                 </template>
                 <template v-if="selected.elementType === 'ROUTE' || selected.elementType === 'LINE'">
@@ -742,4 +789,9 @@ input[type=color]{width:52px;height:32px;border:1px solid var(--border);border-r
 @media(max-width:900px){.studio{height:auto;min-height:0}.studio-body{flex-direction:column}
   .side.left,.side.right{width:100%;border:0}.canvas-area{min-height:520px}.collapse-btn{display:none}
   .studio-top{flex-wrap:wrap;height:auto;padding:8px 10px}}
+.ai-bg{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.ai-bg h5{margin:4px 0 0;font-size:13px}
+.chip-row{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid #d9e2d9;background:#f6faf6;border-radius:999px;padding:3px 10px;font-size:12px;cursor:pointer}
+.chip:hover{border-color:#2e7d46;color:#2e7d46}
 </style>
