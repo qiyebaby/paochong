@@ -23,6 +23,9 @@ import ActivitySeriesChart from './ActivitySeriesChart.vue';
 import {fitSeries,gapPaceSeconds,lapSeries,seriesFor,sampleSourceLabel,bestPaceOf,type ActivitySamples} from './overview-data';
 import ActivityEditor from './ActivityEditor.vue';
 import ActivityRaceTagModal from './ActivityRaceTagModal.vue';
+import SharePosterModal from './SharePosterModal.vue';
+import type {PosterData} from '../../api/poster';
+import {useAuthStore} from '../../stores/auth';
 import {activityTabTitle} from './tab-title';
 import {closeWorkspaceTab} from '../../router/tab-navigation';
 import {clubApi,sharedDetailApi,type SharedFullDetail} from '../../api/club';
@@ -32,7 +35,7 @@ const shared=ref<SharedFullDetail>();
 const ownGpsMode=ref<string>('DEFAULT');
 const sharing=computed(()=>shared.value?.sharing??{detail:true,heartRate:true,dynamics:true,gps:true,gpsDisplayMode:ownGpsMode.value});
 const backPath=computed(()=>{const from=routeQuery.query.from;return typeof from==='string'&&from.startsWith('/')?from:(props.ownerId?'/profile/friend/'+props.ownerId:'/activities');});
-const backLabel=computed(()=>backPath.value.startsWith('/club/')?'返回跑团':props.ownerId?'返回跑友主页':'返回列表'); const tabs = useTabsStore(); const data = ref<Activity>(); const summary = ref<CorosSummary>({}); const loading = ref(false); const error = ref(''); const editorOpen = ref(false); const raceTagOpen = ref(false); const raceTagEligible = ref(false); const deleteOpen = ref(false); const removing = ref(false); let request = 0; let active = false;
+const backLabel=computed(()=>backPath.value.startsWith('/club/')?'返回跑团':props.ownerId?'返回跑友主页':'返回列表'); const tabs = useTabsStore(); const data = ref<Activity>(); const summary = ref<CorosSummary>({}); const loading = ref(false); const error = ref(''); const editorOpen = ref(false); const posterOpen = ref(false); const authStore = useAuthStore(); const raceTagOpen = ref(false); const raceTagEligible = ref(false); const deleteOpen = ref(false); const removing = ref(false); let request = 0; let active = false;
 const detail=ref<CorosDetail>();const route=ref<ActivityRoute>();const samples=ref<ActivitySamples>();const extraError=ref('');const selectedTab=ref('overview');let timer:ReturnType<typeof setInterval>|undefined;
 const sampled=computed(()=>fitSeries(samples.value)),laps=computed(()=>lapSeries(detail.value));const paceSeries=computed(()=>seriesFor('pace',sampled.value,laps.value,samples.value?.source)),heartSeries=computed(()=>seriesFor('heartRate',sampled.value,laps.value,samples.value?.source));const sampleSource=computed(()=>sampleSourceLabel(samples.value?.source));const bestPace=computed(()=>bestPaceOf(paceSeries.value.points)??samples.value?.bestPaceSeconds??null);
 // 等强/调整配速：高驰 summary 已有则保持；佳明 FIT 无此字段，按采样坡度 Minetti 模型计算补齐
@@ -75,6 +78,36 @@ const dynamicsExtra = computed(() => {
     };
 });
 const averagePace = computed(() => { const row = display.value; if (!row || !['OUTDOOR_RUN', 'INDOOR_RUN', 'TRAIL_RUN'].includes(row.sportType) || row.distanceM == null || row.distanceM <= 0) return summary.value.deviceAveragePaceSeconds ?? null; const seconds = row.durationS; return seconds != null && seconds > 0 ? seconds * 1000 / row.distanceM : summary.value.deviceAveragePaceSeconds ?? null; }); // 平均配速按总用时，与列表同口径；移动/调整配速单独展示
+
+const posterData = computed<PosterData>(() => {
+  const d: any = display.value ?? {}; const s: any = effectiveSummary.value ?? {};
+  const num = (v: any, digits = 0) => v == null || !Number.isFinite(Number(v)) ? null : Number(v).toFixed(digits);
+  const pace = (sec: any) => sec == null || !(sec > 0) ? null : Math.floor(sec / 60) + "'" + String(Math.round(sec % 60)).padStart(2, '0') + '"';
+  const dur = (sec: any) => { if (sec == null || !(sec > 0)) return null; const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), ss = Math.round(sec % 60);
+    return (h > 0 ? h + ':' + String(m).padStart(2, '0') : String(m)) + ':' + String(ss).padStart(2, '0'); };
+  const item = (value: string | null, unit = '') => value == null ? null : { value, unit };
+  const date = d.startTime ? new Date(d.startTime) : null;
+  const dateText = date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' }).split('/').join('-') : null;
+  return { route: route.value?.segments ?? [], values: {
+    distance: item(d.distanceM == null ? null : (d.distanceM / 1000).toFixed(2), 'km'),
+    duration: item(dur(d.durationS)), avgPace: item(pace(averagePace.value), '/km'),
+    bestPace: item(pace(bestPace.value), '/km'),
+    avgHeartRate: item(num(d.averageHeartRate), 'bpm'), maxHeartRate: item(num(d.maxHeartRate ?? samples.value?.maxHeartRate), 'bpm'),
+    avgCadence: item(num(d.averageCadence), 'spm'), avgStride: item(num(s.averageStrideLengthM, 2), 'm'),
+    calories: item(num(d.calories), 'kcal'), elevationGain: item(num(d.totalAscent), 'm'),
+    elevationLoss: item(num(s.totalDescentM), 'm'), avgPower: item(num(s.averagePowerW), 'W'),
+    movingPace: item(pace(s.movingAveragePaceSeconds ?? (d.movingDurationS && d.distanceM ? d.movingDurationS * 1000 / d.distanceM : null)), '/km'),
+    location: item(d.raceName ?? null), sportDate: item(dateText),
+    nickname: item((authStore as any).status?.user?.nickname ?? null), activityName: item(d.activityName ?? null),
+  } };
+});
+const posterFileLabel = computed(() => {
+  const d: any = display.value ?? {};
+  const km = d.distanceM == null ? '' : (d.distanceM / 1000).toFixed(2) + 'km_';
+  const date = d.startTime ? String(d.startTime).slice(0, 10).split('-').join('') : '';
+  return '跑虫_运动分享_' + km + date + '.png';
+});
+
 async function load(quiet=false){
     const id=props.id;const generation=++request;if(!quiet)loading.value=true;error.value='';
     try{
@@ -122,7 +155,7 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);wa
         <Spin :spinning="loading"><template v-if="display">
                 <p v-if="sharedMode&&shared&&!sharing.detail" class="shared-owner">对方未开放详细指标，仅显示基础数据</p><ActivityOverviewHeader :activity="display" :average-pace="averagePace"/>
                 <Tabs v-model:active-key="selectedTab" class="activity-overview-tabs" :destroy-inactive-tab-pane="true">
-                    <template #rightExtra><div class="detail-tab-actions"><Button size="small" @click="router.push(backPath)">{{backLabel}}</Button><Button v-if="!sharedMode&&(raceTagEligible||display.raceEventId!=null)" size="small" @click="raceTagOpen=true">{{display.raceEventId!=null?'赛事标注':'标注赛事'}}</Button><Button v-if="!sharedMode&&display.editable" size="small" @click="editorOpen=true">编辑</Button><Button v-if="!sharedMode" size="small" danger @click="deleteOpen=true">删除</Button></div></template>
+                    <template #rightExtra><div class="detail-tab-actions"><Button size="small" @click="router.push(backPath)">{{backLabel}}</Button><Button v-if="!sharedMode&&(raceTagEligible||display.raceEventId!=null)" size="small" @click="raceTagOpen=true">{{display.raceEventId!=null?'赛事标注':'标注赛事'}}</Button><Button v-if="!sharedMode" size="small" @click="posterOpen=true"><StudioIcon name="share"/>分享海报</Button><Button v-if="!sharedMode&&display.editable" size="small" @click="editorOpen=true">编辑</Button><Button v-if="!sharedMode" size="small" danger @click="deleteOpen=true">删除</Button></div></template>
                     <Tabs.TabPane key="overview"><template #tab><span class="detail-tab-label"><StudioIcon name="dashboard"/>运动概览</span></template><ActivityOverview :activity="display" :summary="effectiveSummary" :average-pace="averagePace" :detail="detail" :route="route" :samples="samples" :loading="loading" :route-error="extraError" :hide-heart-chart="sharedMode&&!sharing.heartRate" :hide-pace-chart="sharedMode&&!sharing.detail" :gps-display-mode="sharing.gpsDisplayMode"/></Tabs.TabPane>
                     <Tabs.TabPane v-if="!sharedMode||sharing.detail" key="laps"><template #tab><span class="detail-tab-label"><StudioIcon name="list"/>分圈详情</span></template><ActivityLapSegments :samples="samples?.samples" :detail="detail" :fit-laps="samples?.laps"/></Tabs.TabPane>
                     <Tabs.TabPane v-if="!sharedMode||sharing.detail&&sharing.heartRate" key="zones"><template #tab><span class="detail-tab-label"><StudioIcon name="zones"/>跑步分区</span></template><ActivityHeartZones :activity-id="String(props.id)" :zones="sharedMode?shared?.heartRateZones:undefined" :owner-nickname="sharedMode&&!shared?.self?shared?.ownerNickname:undefined"/></Tabs.TabPane>
@@ -136,6 +169,7 @@ onMounted(start);onActivated(start);onDeactivated(stop);onBeforeUnmount(stop);wa
             </template>
             <Empty v-else-if="!loading" :image="Empty.PRESENTED_IMAGE_SIMPLE" description="运动记录不存在或暂时无法读取" />
         </Spin>
+        <SharePosterModal v-model:open="posterOpen" :data="posterData" :file-label="posterFileLabel" />
         <ActivityEditor v-model:open="editorOpen" :activity="data" @saved="saved" />
         <ActivityRaceTagModal v-model:open="raceTagOpen" :activity="data" @saved="saved" />
         <Modal v-model:open="deleteOpen" title="删除运动记录" ok-text="删除" cancel-text="取消" :confirm-loading="removing"

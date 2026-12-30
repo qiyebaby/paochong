@@ -14,6 +14,7 @@ const paths: Record<string, string> = {
   zones:'M4 6h16M4 12h11M4 18h6',
   users:'M16 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 20v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8',
   user:'M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
+  image:'M4 5h16v14H4zM4 16l5-5 3 3 3-3 5 5M9 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3',share:'M12 3v12m0-12L8 7m4-4 4 4M5 13v8h14v-8',
   server: 'M3 3h18v7H3zM3 14h18v7H3zM7 6h.1M7 17h.1',
 };
 </script>
