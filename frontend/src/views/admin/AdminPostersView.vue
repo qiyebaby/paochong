@@ -358,7 +358,7 @@ const boxStyle = (el: PosterElement) => ({
 });
 </script>
 <template>
-  <div class="poster-admin">
+  <div class="poster-admin" :class="{ list: !editing }">
     <template v-if="!editing">
       <div class="toolbar">
         <Input v-model:value="keyword" placeholder="按名称/编号搜索" style="width:220px" allow-clear @press-enter="load" />
@@ -371,7 +371,7 @@ const boxStyle = (el: PosterElement) => ({
         <Button type="primary" @click="startCreate">新增模板</Button>
       </div>
       <Spin :spinning="loading">
-        <Table :data-source="pagedList" :columns="columns" row-key="id" :pagination="false">
+        <Table class="poster-table" :data-source="pagedList" :columns="columns" row-key="id" :pagination="false" size="small">
           <template #bodyCell="{ column, record }">
             <template v-if="column.key === 'preview'">
               <canvas :ref="(el: any) => { if (el) thumbRefs.set(record.id, el); }" width="1080" height="1440" class="thumb"></canvas>
@@ -395,10 +395,10 @@ const boxStyle = (el: PosterElement) => ({
             </template>
           </template>
         </Table>
-        <div v-if="list.length" class="poster-admin-pager">
-          <span>共 {{ list.length }} 个模板</span>
+        <div v-if="list.length" class="records-pagination poster-admin-pager">
           <Pagination v-model:current="page" v-model:page-size="pageSize" :total="list.length"
-            :page-size-options="['10', '20', '50']" show-size-changer size="small" />
+            :show-total="(total: number, range: [number, number]) => total ? '共 ' + total + ' 个模板 · 当前 ' + range[0] + '–' + range[1] + ' 个' : '共 0 个模板'"
+            show-size-changer show-quick-jumper :page-size-options="['10', '20', '50']" />
         </div>
         <Empty v-if="!loading && !list.length" description="暂无海报模板" />
       </Spin>
@@ -688,8 +688,21 @@ const boxStyle = (el: PosterElement) => ({
   </div>
 </template>
 <style scoped>
-.poster-admin{padding:4px}.toolbar{display:flex;gap:10px;align-items:center;margin-bottom:14px;flex-wrap:wrap}
-.thumb{width:54px;height:72px;border-radius:6px;border:1px solid var(--border);display:block}
+.poster-admin{padding:4px}.toolbar{display:flex;gap:10px;align-items:center;margin-bottom:10px;flex-wrap:wrap;flex-shrink:0}
+.poster-admin.list{display:flex;flex-direction:column;height:calc(100dvh - 196px);min-height:480px}
+.poster-admin.list :deep(.ant-spin-nested-loading){flex:1;min-height:0}
+.poster-admin.list :deep(.ant-spin-container){height:100%;display:flex;flex-direction:column}
+.poster-table{flex:1;min-height:0;overflow:auto}
+.poster-table.ant-table-wrapper :deep(.ant-table.ant-table-small .ant-table-thead>tr>th){padding:7px 10px}
+.poster-table.ant-table-wrapper :deep(.ant-table.ant-table-small .ant-table-tbody>tr>td){padding:3px 10px}
+.poster-table :deep(.tpl-name){line-height:18px}.poster-table :deep(.tpl-code){line-height:15px;font-size:11px;color:var(--muted)}
+.poster-admin-pager{flex-shrink:0;border-top:1px solid var(--border);padding:6px 3px 0;margin-top:8px;color:var(--text)}
+.poster-admin-pager :deep(.ant-pagination){display:flex;align-items:center;flex-wrap:wrap;gap:3px}
+.poster-admin-pager :deep(.ant-pagination-total-text){margin-right:auto;font-size:13px}
+.poster-admin-pager :deep(.ant-pagination-item){border-radius:6px}
+.poster-admin-pager :deep(.ant-pagination-item-active){background:var(--blue-soft,#e8f5e9);border-color:var(--accent,#16a34a)}
+.poster-admin-pager :deep(.ant-pagination-item-active a){color:var(--blue-text,#15803d)}
+.thumb{width:30px;height:40px;border-radius:6px;border:1px solid var(--border);display:block}
 .hint{color:var(--muted);font-size:12px;margin:6px 0 0;line-height:1.7}
 .row{display:flex;gap:10px;align-items:flex-end}
 .row label,.form-col label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);flex:1;min-width:0}
