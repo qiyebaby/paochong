@@ -75,7 +75,7 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
 
 /** 按模板 JSON 坐标绘制海报到 canvas（原始像素），预览与导出同一路径，保证一致。 */
 export async function renderPoster(canvas: HTMLCanvasElement, config: PosterConfig, data: PosterData,
-                                   backgroundOverride?: string | null): Promise<void> {
+                                   backgroundOverride?: string | null, showBrand = true): Promise<void> {
   const W = config.width, H = config.height;
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d'); if (!ctx) return;
@@ -101,7 +101,8 @@ export async function renderPoster(canvas: HTMLCanvasElement, config: PosterConf
   }
   if (bg.overlay && bg.overlay > 0) { ctx.fillStyle = `rgba(0,0,0,${Math.min(bg.overlay, 0.8)})`; ctx.fillRect(0, 0, W, H); }
 
-  const elements = [...config.elements].sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0));
+  const isBrand = (el: PosterElement) => el.elementId === 'brand' || el.elementId === 'slogan' || /跑虫|PAOCHONG/i.test(el.text ?? '');
+  const elements = [...config.elements].filter(el => showBrand || !isBrand(el)).sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0));
   for (const el of elements) {
     ctx.save();
     ctx.globalAlpha = el.opacity ?? 1;
@@ -114,6 +115,11 @@ export async function renderPoster(canvas: HTMLCanvasElement, config: PosterConf
       // 缺失字段自动隐藏，不显示 null/0
     }
     ctx.restore();
+  }
+  if (showBrand && !config.elements.some(isBrand)) {
+    ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = 8;
+    ctx.fillStyle = '#FFFFFF'; ctx.font = `bold 34px ${FONT_STACK.sans}`;
+    ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText('跑虫 PAOCHONG', 80, 70); ctx.restore();
   }
 }
 

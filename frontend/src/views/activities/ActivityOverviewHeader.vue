@@ -12,7 +12,7 @@ import {distance,duration,pace,sport} from './format';
 import StudioIcon from '../../components/StudioIcon.vue';
 import SourceBrand from '../../components/SourceBrand.vue';
 import ActivityRaceBadge from './ActivityRaceBadge.vue';
-const props=defineProps<{activity:Activity;averagePace:number|null|undefined}>();
+const props=defineProps<{activity:Activity;averagePace:number|null|undefined;showShare?:boolean}>();const emit=defineEmits<{share:[]}>();
 const auth=useAuthStore();const themeStore=useThemeStore();
 const runner=computed(()=>themeStore.theme==='dark'?(auth.gender==='FEMALE'?femaleRunnerDark:maleRunnerDark):(auth.gender==='FEMALE'?femaleRunner:maleRunner));
 const runnerEdge=computed(()=>themeStore.theme==='dark'?(auth.gender==='FEMALE'?'#0b0d11':'#0f1415'):(auth.gender==='FEMALE'?'#fdfdfd':'#fefefe'));
@@ -28,7 +28,7 @@ const elapsed=computed(()=>duration(props.activity.durationS).replace(/^00:/,'')
  <section class="overview-hero" :style="{'--hero-edge':runnerEdge}" aria-label="本次运动核心指标">
   <div class="hero-art" :style="{backgroundImage:'url('+runner+')'}" aria-hidden="true"/>
   <div class="hero-content">
-   <header class="hero-meta"><time :datetime="activity.startTime">{{started}}</time><SourceBrand :provider="activity.providerCode" :label="activity.sourceLabel" compact class="hero-source-brand"/><span class="hero-source" :title="source">{{source}}</span><span v-if="training" class="hero-training" :title="training">{{training}}</span><ActivityRaceBadge v-if="activity.raceEventId != null" :activity="activity"/></header>
+   <header class="hero-meta"><time :datetime="activity.startTime">{{started}}</time><SourceBrand :provider="activity.providerCode" :label="activity.sourceLabel" compact class="hero-source-brand"/><span class="hero-source" :title="source">{{source}}</span><span v-if="training" class="hero-training" :title="training">{{training}}</span><ActivityRaceBadge v-if="activity.raceEventId != null" :activity="activity"/><button v-if="showShare" type="button" class="hero-share" title="分享海报" aria-label="分享海报" @click="emit('share')"><StudioIcon name="share"/></button></header>
    <div class="hero-main">
     <div class="hero-primary"><div class="hero-metric"><span>运动距离</span><strong>{{distance(activity.distanceM)}}<small>km</small></strong></div><div class="hero-metric"><span>总用时</span><strong>{{elapsed}}</strong></div><div class="hero-metric"><span>平均配速</span><strong>{{pace(averagePace).replace('/km','')}}<small v-if="averagePace!=null">/km</small></strong></div></div>
     <div v-if="activity.averageHeartRate!=null||activity.averageCadence!=null||activity.totalAscent!=null||activity.calories!=null" class="hero-secondary"><div v-if="activity.averageHeartRate!=null"><span class="hero-label"><StudioIcon name="heart" class="icon-heart"/>平均心率</span><b>{{Math.round(activity.averageHeartRate)}} <small>bpm</small></b></div><div v-if="activity.averageCadence!=null"><span class="hero-label"><StudioIcon name="footprints" class="icon-cadence"/>平均步频</span><b>{{Math.round(activity.averageCadence)}} <small>spm</small></b></div><div v-if="activity.totalAscent!=null"><span class="hero-label"><StudioIcon name="mountain" class="icon-ascent"/>累计爬升</span><b>{{Math.round(activity.totalAscent)}} <small>m</small></b></div><div v-if="activity.calories!=null"><span class="hero-label"><StudioIcon name="flame" class="icon-cal"/>卡路里</span><b>{{Math.round(activity.calories)}} <small>kcal</small></b></div></div>
@@ -74,3 +74,5 @@ const elapsed=computed(()=>duration(props.activity.durationS).replace(/^00:/,'')
 <style scoped>
 .hero-source-brand{flex-shrink:0}.hero-meta :deep(.source-brand-mark){width:46px;height:28px;padding:3px}.hero-meta :deep(.source-brand-mark.garmin){padding:2px}.hero-meta :deep(.source-brand-mark.huawei){padding:1px}.hero-meta :deep(.source-brand-mark.manual),.hero-meta :deep(.source-brand-mark.fit_file),.hero-meta :deep(.source-brand-mark.local_import){width:30px}
 </style>
+
+<style scoped>.hero-share{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:1px solid var(--hero-line);border-radius:8px;background:transparent;color:var(--hero-ink);cursor:pointer;flex-shrink:0}.hero-share:hover{border-color:#36a174;color:#36a174}.hero-share svg{width:16px;height:16px}</style>
