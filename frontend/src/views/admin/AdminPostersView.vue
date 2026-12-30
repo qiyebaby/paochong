@@ -625,9 +625,18 @@ const boxStyle = (el: PosterElement) => ({
                 <template v-if="selected.elementType === 'ROUTE' || selected.elementType === 'LINE'">
                   <h5>{{ selected.elementType === 'ROUTE' ? '轨迹样式' : '线条样式' }}</h5>
                   <div class="grid2">
-                    <label>颜色<span class="color-field"><input type="color" v-model="selected.color"><Input v-model:value="selected.color" /></span></label>
+                    <label>{{ selected.elementType === 'ROUTE' ? '默认颜色' : '颜色' }}<span class="color-field"><input type="color" v-model="selected.color"><Input v-model:value="selected.color" /></span></label>
                     <label>线宽<InputNumber v-model:value="selected.lineWidth" :min="1" :max="30" /></label>
                   </div>
+                  <template v-if="selected.elementType === 'ROUTE'">
+                    <div class="row"><label>配速动态颜色<Switch :checked="selected.routeColorMode === 'pace'"
+                      @change="(v: any) => selected && (selected.routeColorMode = v ? 'pace' : 'solid')" /></label></div>
+                    <p class="hint" style="margin:0">默认关闭用默认颜色；开启后按配速快慢分段着色（类似运动详情），无配速数据时回退默认颜色。</p>
+                    <div v-if="selected.routeColorMode === 'pace'" class="grid2">
+                      <label>较快颜色<span class="color-field"><input type="color" v-model="selected.routeFastColor"><Input v-model:value="selected.routeFastColor" /></span></label>
+                      <label>较慢颜色<span class="color-field"><input type="color" v-model="selected.routeSlowColor"><Input v-model:value="selected.routeSlowColor" /></span></label>
+                    </div>
+                  </template>
                 </template>
                 <h5>外观</h5>
                 <label class="slider-label">透明度 {{ Math.round((selected.opacity ?? 1) * 100) }}%

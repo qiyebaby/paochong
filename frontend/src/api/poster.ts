@@ -19,6 +19,7 @@ export interface PosterElement {
   showUnit?: boolean; unitSize?: number; unitColor?: string; lineWidth?: number;
   fontStyle?: 'normal' | 'italic'; letterSpacing?: number; textShadow?: boolean;
   visible?: boolean; locked?: boolean;
+  routeColorMode?: 'solid' | 'pace'; routeFastColor?: string; routeSlowColor?: string;
 }
 export interface PosterBackground { type: 'gradient' | 'image'; from?: string; to?: string; angle?: number; url?: string; overlay?: number; }
 export interface PosterConfig { width: number; height: number; background: PosterBackground; elements: PosterElement[]; }
@@ -27,7 +28,8 @@ export interface PosterTemplate {
   width: number; height: number; backgroundUrl?: string; coverUrl?: string;
   configJson: string; sortOrder: number; enabled: boolean; createdAt?: string; updatedAt?: string;
 }
-export interface PosterData { values: Record<string, { value: string; unit: string } | null>; route: { latitude: number; longitude: number }[][]; }
+export interface PosterRoutePoint { latitude: number; longitude: number; paceSeconds?: number | null; }
+export interface PosterData { values: Record<string, { value: string; unit: string } | null>; route: PosterRoutePoint[][]; }
 
 export const POSTER_CATEGORIES = ['专业运动', '自然摄影', '卡通趣味', '极简风格', '科技运动', '动漫风格', '山野探索', '复古纪念', '通用'];
 export const POSTER_FIELDS: { code: string; label: string; unit: string }[] = [
@@ -82,8 +84,8 @@ export function parseConfig(t: PosterTemplate): PosterConfig {
 
 export function mockPosterData(): PosterData {
   const v = (value: string, unit = '') => ({ value, unit });
-  const route: { latitude: number; longitude: number }[] = [];
-  for (let i = 0; i <= 60; i++) { const a = i / 60 * Math.PI * 2; route.push({ latitude: 22.54 + Math.sin(a) * 0.02 + Math.sin(a * 3) * 0.004, longitude: 114.05 + Math.cos(a) * 0.03 }); }
+  const route: PosterRoutePoint[] = [];
+  for (let i = 0; i <= 60; i++) { const a = i / 60 * Math.PI * 2; route.push({ latitude: 22.54 + Math.sin(a) * 0.02 + Math.sin(a * 3) * 0.004, longitude: 114.05 + Math.cos(a) * 0.03, paceSeconds: 300 + Math.sin(a * 2) * 55 }); }
   return { route: [route], values: {
     distance: v('18.11', 'km'), duration: v('1:32:45'), avgPace: v('5\'07"', '/km'), bestPace: v('4\'38"', '/km'),
     avgHeartRate: v('152', 'bpm'), maxHeartRate: v('178', 'bpm'), avgCadence: v('182', 'spm'), avgStride: v('1.08', 'm'),
@@ -193,7 +195,7 @@ function drawText(ctx: CanvasRenderingContext2D, el: PosterElement, value: strin
   }
 }
 
-function drawRoute(ctx: CanvasRenderingContext2D, el: PosterElement, segments: { latitude: number; longitude: number }[][]) {
+function drawRoute(ctx: CanvasRenderingContext2D, el: PosterElement, segments: PosterRoutePoint[][]) {
   const pts = segments.flat();
   if (pts.length < 2) return;
   const lats = pts.map(p => p.latitude), lngs = pts.map(p => p.longitude);
@@ -202,14 +204,33 @@ function drawRoute(ctx: CanvasRenderingContext2D, el: PosterElement, segments: {
   const pad = 24;
   const scale = Math.min((el.width - pad * 2) / lngSpan, (el.height - pad * 2) / latSpan);
   const offX = el.x + (el.width - lngSpan * scale) / 2, offY = el.y + (el.height - latSpan * scale) / 2;
-  const xy = (p: { latitude: number; longitude: number }) => [offX + (p.longitude - minLng) * scale, offY + (maxLat - p.latitude) * scale] as const;
-  ctx.strokeStyle = el.color; ctx.lineWidth = el.lineWidth ?? 6; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  const xy = (p: PosterRoutePoint) => [offX + (p.longitude - minLng) * scale, offY + (maxLat - p.latitude) * scale] as const;
+  ctx.lineWidth = el.lineWidth ?? 6; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   ctx.shadowColor = el.color; ctx.shadowBlur = 12;
-  for (const seg of segments) {
-    if (seg.length < 2) continue;
-    ctx.beginPath();
-    seg.forEach((p, i) => { const [x, y] = xy(p); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
-    ctx.stroke();
+  // 配速动态颜色（默认关）：与运动详情同口径，10%~90% 分位、快蓝→慢橙六档；无配速数据回退默认色
+  const paces = pts.map(p => p.paceSeconds).filter((v): v is number => v != null && v > 0 && v <= 3600).sort((a, b) => a - b);
+  const paceMode = el.routeColorMode === 'pace' && paces.length > 2;
+  if (paceMode) {
+    const low = paces[Math.floor(paces.length * 0.1)] ?? paces[0], high = paces[Math.floor(paces.length * 0.9)] ?? low + 1;
+    const stops = [el.routeFastColor || '#2589ed', '#31b2dd', '#43bca6', '#80c876', '#d4c958', el.routeSlowColor || '#ed9a42'];
+    const colorOf = (pace?: number | null) => pace == null || !(pace > 0) ? el.color
+      : stops[Math.max(0, Math.min(5, Math.floor((pace - low) / Math.max(1, high - low) * 5)))]!;
+    for (const seg of segments) {
+      for (let i = 1; i < seg.length; i++) {
+        const c = colorOf(seg[i].paceSeconds ?? seg[i - 1].paceSeconds);
+        ctx.strokeStyle = c; ctx.shadowColor = c;
+        const [x1, y1] = xy(seg[i - 1]), [x2, y2] = xy(seg[i]);
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      }
+    }
+  } else {
+    ctx.strokeStyle = el.color;
+    for (const seg of segments) {
+      if (seg.length < 2) continue;
+      ctx.beginPath();
+      seg.forEach((p, i) => { const [x, y] = xy(p); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+      ctx.stroke();
+    }
   }
   ctx.shadowBlur = 0;
   const [sx, sy] = xy(pts[0]); const [ex, ey] = xy(pts[pts.length - 1]);
@@ -226,6 +247,7 @@ export function newElement(type: PosterElement['elementType'], fieldCode?: strin
     fontSize: 56, fontFamily: 'sans', fontWeight: 'bold', color: '#FFFFFF', textAlign: 'left',
     opacity: 1, zIndex: 2, showLabel: type === 'DATA', label: fieldLabel(fieldCode), labelSize: 26,
     labelColor: '#E8F5E9', showUnit: true, unitSize: 28, lineWidth: 6,
+    routeColorMode: 'solid', routeFastColor: '#2589ed', routeSlowColor: '#ed9a42',
   };
 }
 
@@ -313,6 +335,9 @@ export function parsePosterImport(text: string): PosterImportResult {
       unitColor: e.unitColor ? color(e.unitColor, '#A6FF00', warnings, `元素 ${id} 单位`) : undefined,
       fontStyle: e.fontStyle === 'italic' ? 'italic' : 'normal',
       letterSpacing: num(e.letterSpacing, 0, -5, 30), textShadow: e.textShadow === true,
+      routeColorMode: e.routeColorMode === 'pace' ? 'pace' : 'solid',
+      routeFastColor: e.routeFastColor ? color(e.routeFastColor, '#2589ed', warnings, `元素 ${id} 较快`) : '#2589ed',
+      routeSlowColor: e.routeSlowColor ? color(e.routeSlowColor, '#ed9a42', warnings, `元素 ${id} 较慢`) : '#ed9a42',
     };
     if (type === 'DATA') {
       if (!fieldCodes.has(e.fieldCode)) throw new Error(`元素 ${id} 的 fieldCode「${e.fieldCode}」不支持，见字段编码表`);
