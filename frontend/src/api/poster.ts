@@ -187,3 +187,107 @@ export function newElement(type: PosterElement['elementType'], fieldCode?: strin
     labelColor: '#E8F5E9', showUnit: true, unitSize: 28, lineWidth: 6,
   };
 }
+
+/** 模板 JSON 导出格式（给 AI 生成/跨环境迁移用），导入兼容裸 config 与 configJson 字符串。 */
+export interface PosterTemplateExport {
+  version: 1; type: 'paochong-poster-template';
+  template: { code: string; name: string; category: string; description: string;
+    width: number; height: number; sortOrder: number; enabled: boolean; config: PosterConfig };
+}
+export interface PosterImportResult {
+  code: string; name: string; category: string; description: string;
+  sortOrder: number; enabled: boolean; config: PosterConfig; warnings: string[];
+}
+
+export function buildPosterExport(t: { code: string; name: string; category?: string; description?: string;
+  sortOrder?: number; enabled?: boolean }, config: PosterConfig): PosterTemplateExport {
+  return { version: 1, type: 'paochong-poster-template', template: {
+    code: t.code, name: t.name, category: t.category || '专业运动', description: t.description || '',
+    width: config.width, height: config.height, sortOrder: t.sortOrder ?? 0, enabled: t.enabled ?? true, config } };
+}
+
+const num = (v: unknown, def: number, min: number, max: number) => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n * 100) / 100)) : def;
+};
+const color = (v: unknown, def: string, warnings: string[], what: string) => {
+  if (typeof v === 'string' && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(v.trim())) return v.trim();
+  if (v != null && v !== '') warnings.push(`${what}颜色「${String(v)}」不合法，已用默认 ${def}`);
+  return def;
+};
+
+/** 解析并规范化导入 JSON：补默认值、校验字段编码/元素类型，问题收集为 warnings，硬错误抛异常。 */
+export function parsePosterImport(text: string): PosterImportResult {
+  let raw: any;
+  try { raw = JSON.parse(text); } catch { throw new Error('不是合法 JSON，请检查括号和逗号'); }
+  if (!raw || typeof raw !== 'object') throw new Error('JSON 顶层必须是对象');
+  const warnings: string[] = [];
+  const tpl = (raw.template && typeof raw.template === 'object') ? raw.template : raw;
+  let cfgRaw: any = tpl.config ?? raw.config;
+  if (!cfgRaw && typeof tpl.configJson === 'string') { try { cfgRaw = JSON.parse(tpl.configJson); } catch { throw new Error('configJson 不是合法 JSON'); } }
+  if (!cfgRaw && Array.isArray(tpl.elements)) cfgRaw = tpl;
+  if (!cfgRaw || !Array.isArray(cfgRaw.elements)) throw new Error('缺少 config.elements 数组，无法导入');
+  if (cfgRaw.elements.length === 0) throw new Error('elements 为空，海报没有任何元素');
+  if (cfgRaw.elements.length > 100) throw new Error('元素超过 100 个');
+
+  const width = num(cfgRaw.width ?? tpl.width, 1080, 320, 3000);
+  const height = num(cfgRaw.height ?? tpl.height, 1440, 320, 4000);
+  const bgRaw = cfgRaw.background ?? {};
+  let background: PosterBackground;
+  if (bgRaw.type === 'image' && typeof bgRaw.url === 'string' && /^\/api\/generated-images\/[0-9a-fA-F-]{36}\.jpg$/.test(bgRaw.url)) {
+    background = { type: 'image', url: bgRaw.url, overlay: num(bgRaw.overlay, 0.25, 0, 0.8) };
+    warnings.push('背景图引用的是本系统已上传图片，换环境导入前需先上传背景图再改 url');
+  } else {
+    if (bgRaw.type === 'image') warnings.push('背景图 url 不是本系统上传路径，已改用渐变背景，导入后可在编辑器上传背景图');
+    background = { type: 'gradient', from: color(bgRaw.from, '#123524', warnings, '背景起始'),
+      to: color(bgRaw.to, '#2e7d46', warnings, '背景结束'), angle: num(bgRaw.angle, 150, 0, 360),
+      overlay: num(bgRaw.overlay, 0.2, 0, 0.8) };
+  }
+
+  const fieldCodes = new Set(POSTER_FIELDS.map(f => f.code));
+  const seen = new Set<string>();
+  const elements: PosterElement[] = cfgRaw.elements.map((e: any, i: number) => {
+    if (!e || typeof e !== 'object') throw new Error(`第 ${i + 1} 个元素不是对象`);
+    const type = String(e.elementType || 'TEXT').toUpperCase();
+    if (!['DATA', 'TEXT', 'ROUTE', 'LINE'].includes(type)) throw new Error(`第 ${i + 1} 个元素类型「${e.elementType}」不支持，只支持 DATA/TEXT/ROUTE/LINE`);
+    let id = typeof e.elementId === 'string' && e.elementId ? e.elementId : `${type.toLowerCase()}_${i + 1}`;
+    if (seen.has(id)) { warnings.push(`元素 id「${id}」重复，已自动改名`); id = `${id}_${i + 1}`; }
+    seen.add(id);
+    const el: PosterElement = {
+      elementId: id, elementType: type as PosterElement['elementType'],
+      x: num(e.x, 80, -width, width * 2), y: num(e.y, 100, -height, height * 2),
+      width: num(e.width, 600, 10, width * 2), height: num(e.height, 110, 2, height * 2),
+      fontSize: num(e.fontSize, 56, 10, 400),
+      fontFamily: ['sans', 'serif', 'mono'].includes(e.fontFamily) ? e.fontFamily : 'sans',
+      fontWeight: e.fontWeight === 'bold' || e.fontWeight === 'normal' ? e.fontWeight : 'bold',
+      color: color(e.color, '#FFFFFF', warnings, `元素 ${id} `),
+      textAlign: ['left', 'center', 'right'].includes(e.textAlign) ? e.textAlign : 'left',
+      opacity: num(e.opacity, 1, 0.05, 1), zIndex: num(e.zIndex, 2, -10, 99),
+      showLabel: e.showLabel !== false, label: typeof e.label === 'string' ? e.label.slice(0, 30) : '',
+      labelSize: num(e.labelSize, 26, 10, 120),
+      labelColor: color(e.labelColor, '#E8F5E9', warnings, `元素 ${id} 标签`),
+      showUnit: e.showUnit !== false, unitSize: num(e.unitSize, 28, 10, 200),
+      lineWidth: num(e.lineWidth, 6, 1, 40),
+    };
+    if (type === 'DATA') {
+      if (!fieldCodes.has(e.fieldCode)) throw new Error(`元素 ${id} 的 fieldCode「${e.fieldCode}」不支持，见字段编码表`);
+      el.fieldCode = e.fieldCode;
+      if (!el.label) el.label = fieldLabel(e.fieldCode);
+    }
+    if (type === 'TEXT') el.text = typeof e.text === 'string' ? e.text.slice(0, 200) : '';
+    if (el.x < 0 || el.y < 0 || el.x > width || el.y > height) warnings.push(`元素 ${id} 位置 (${el.x},${el.y}) 超出画布，可能看不见`);
+    return el;
+  });
+
+  const codeRaw = typeof tpl.code === 'string' ? tpl.code.trim() : '';
+  const code = /^[A-Za-z0-9_-]{1,64}$/.test(codeRaw) ? codeRaw : 'poster-import-' + Date.now().toString(36);
+  if (code !== codeRaw) warnings.push('模板编码缺失或不合法，已自动生成，导入前可修改');
+  const category = POSTER_CATEGORIES.includes(tpl.category) ? tpl.category : '专业运动';
+  if (tpl.category && category !== tpl.category) warnings.push(`分类「${tpl.category}」不在现有分类中，已归入专业运动`);
+  return {
+    code, name: (typeof tpl.name === 'string' && tpl.name.trim() ? tpl.name.trim() : '导入的海报模板').slice(0, 100),
+    category, description: typeof tpl.description === 'string' ? tpl.description.slice(0, 500) : '',
+    sortOrder: num(tpl.sortOrder, 99, 0, 9999), enabled: tpl.enabled !== false,
+    config: { width, height, background, elements }, warnings,
+  };
+}
