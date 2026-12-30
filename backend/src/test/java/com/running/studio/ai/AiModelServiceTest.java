@@ -430,4 +430,66 @@ class AiModelServiceTest {
         assertFalse(json.readTree(sent.get(0).body()).has("temperature"),
             "温度配置为空时请求不带 temperature");
     }
+
+    @Test void sseCompletedWithoutDeltaAggregatesFinalText() {
+        // Clark 实测：event: response... SSE 无 output_text.delta 时曾整包当 JSON 爆 Unrecognized token 'event'
+        String body = "event: response.created\n"
+            + "data: {\"type\":\"response.created\",\"response\":{\"id\":\"r1\",\"output\":[]}}\n\n"
+            + "event: response.output_item.done\n"
+            + "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"web_search_call\",\"action\":{\"type\":\"search\",\"query\":\"2025 横琴马拉松\"}}}\n\n"
+            + "event: response.completed\n"
+            + "data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"{\\\"ok\\\":true}\"}]}]}}\n\n"
+            + "data: [DONE]\n";
+        assertEquals("{\"ok\":true}", AiModelService.parseResponse("RESPONSES", body, json));
+        assertTrue(AiModelService.isSse(body));
+        assertTrue(AiModelService.isSse("anything", Map.of("Content-Type", "text/event-stream; charset=utf-8")));
+        // 只有过程事件：返回 null 交调用方重试，不抛 JsonParseException
+        assertNull(AiModelService.parseResponse("RESPONSES",
+            "event: response.created\ndata: {\"type\":\"response.created\"}\n\n", json));
+    }
+
+    @Test void sseFunctionCallArgumentsDeltaAggregates() {
+        String body = "event: response.output_item.added\n"
+            + "data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"function_call\",\"id\":\"fc1\",\"name\":\"list_races\",\"arguments\":\"\"}}\n\n"
+            + "data: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc1\",\"delta\":\"{\"}\n\n"
+            + "data: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc1\",\"delta\":\"\\\"year\\\":2025}\"}\n\n";
+        var calls = AiModelService.parseToolCalls(body, json);
+        assertEquals(1, calls.size());
+        assertEquals("list_races", calls.get(0).name());
+        assertEquals("{\"year\":2025}", calls.get(0).arguments());
+    }
+
+    @Test void retries408AndEmptyContent() {
+        List<Request> sent = new ArrayList<>();
+        AiModelService service = new AiModelService(
+            () -> new Config("RESPONSES", "https://relay.example.com", "sk-test", "gpt-x", 30, 0, null), json,
+            request -> {
+                sent.add(request);
+                if (sent.size() == 1) return new Response(408, "Error request, response status: 408");
+                if (sent.size() == 2) return new Response(200,
+                    "event: response.created\ndata: {\"type\":\"response.created\"}\n\n");
+                return new Response(200,
+                    "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\ndata: [DONE]\n");
+            });
+        assertEquals("ok", service.chat(List.of(Message.user("hi")), false),
+            "408 退避重试、空内容再重试一次");
+        assertEquals(3, sent.size());
+    }
+
+    @Test void agentRetries429() throws Exception {
+        List<Request> sent = new ArrayList<>();
+        AiModelService service = new AiModelService(
+            () -> new Config("RESPONSES", "https://relay.example.com", "sk-test", "gpt-x", 30, 0, null), json,
+            request -> {
+                sent.add(request);
+                if (sent.size() == 1) return new Response(429,
+                    "{\"error\":{\"message\":\"rate_limit_exceeded\"}}");
+                return new Response(200,
+                    "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\ndata: [DONE]\n");
+            });
+        var tools = json.createArrayNode();
+        tools.addObject().put("type", "function").put("name", "list_races");
+        assertEquals("ok", service.chatAgent(List.of(Message.user("hi")), tools, null).text());
+        assertEquals(2, sent.size(), "Agent 429 应退避重试");
+    }
 }

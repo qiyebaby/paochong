@@ -142,7 +142,8 @@ public class AiModelService {
                 + (config == null ? "尚未填写接口地址、API Key 与模型名称" : config.missingReason())
                 + "），请先在系统配置的「AI 模型」里填写后再用");
         Options options = initialOptions(config, jsonMode, wantWebSearch);
-        int maxAttempts = config.maxRetries() + 1;
+        int maxAttempts = Math.max(2, config.maxRetries() + 1); // 408/429/空内容至少退避重试一次
+        boolean emptyRetried = false;
         Exception lastError = null;
         for (int attempt = 1; attempt <= maxAttempts; ) {
             Request request = buildRequest(config, messages, options, MAX_TOKENS, json);
@@ -161,9 +162,16 @@ public class AiModelService {
             }
             int status = response.status();
             if (status >= 200 && status < 300) {
-                String text = parseResponse(config.format(), response.body(), json);
+                String text = parseResponse(config.format(), response.body(), json, response.headers());
+                if ((text == null || text.isBlank()) && !emptyRetried) {
+                    // 模型未返回内容（或 SSE 只有过程事件）：退避重试一次，不直接失败。
+                    emptyRetried = true;
+                    log.warn("AI 模型返回内容为空，退避重试一次。返回摘要：{}", streamSummary(response.body()));
+                    sleepBeforeRetry(attempt, attempt + 1);
+                    continue;
+                }
                 if (text == null || text.isBlank())
-                    throw new ApiException(502, "中转站返回 HTTP " + status + " 但模型内容为空"
+                    throw new ApiException(502, "中转站返回 HTTP " + status + " 但模型内容为空（已重试一次）"
                         + "\n请求地址：" + request.url() + "\n模型：" + config.model()
                         + "\n中转返回原文：" + redact(response.body(), config));
                 List<WebEvent> events = parseWebEvents(response.body(), json);
@@ -190,7 +198,7 @@ public class AiModelService {
                     + "\n说明：请求已到达中转站，但该账号分组下没有此模型的可用渠道，"
                     + "请在聊天窗口换一个模型，或到中转站后台给该 Key 换分组/开通此模型渠道。");
             }
-            if ((status >= 500 || status == 429) && attempt < maxAttempts) {
+            if ((status >= 500 || status == 429 || status == 408) && attempt < maxAttempts) {
                 log.warn("AI 模型接口返回 HTTP {}（第 {}/{} 次），重试中", status, attempt, maxAttempts);
                 sleepBeforeRetry(attempt, maxAttempts);
                 attempt++;
@@ -459,7 +467,7 @@ public class AiModelService {
             }
             long elapsed = System.currentTimeMillis() - began;
             if (response.status() >= 200 && response.status() < 300) {
-                String text = parseResponse(config.format(), response.body(), json);
+                String text = parseResponse(config.format(), response.body(), json, response.headers());
                 return new TestResult(text != null && !text.isBlank(), response.status(), elapsed,
                     endpoint, config.format(), config.model(),
                     text != null && !text.isBlank()
@@ -503,7 +511,8 @@ public class AiModelService {
         return switch (status) {
             case 401, 403 -> "。多为 Key 无效/无权限，或接口形式选错（OpenAI 兼容与 Anthropic 不要混选）";
             case 404 -> "。多为接口地址路径不对：地址填中转站根地址或带 /v1 均可，不要带其他路径；或模型名不存在";
-            case 429 -> "。中转站限流或额度不足，稍后再试";
+            case 429 -> "。中转站限流或额度不足，已自动退避重试仍失败，稍后再试";
+            case 408 -> "。中转站响应超时，已自动退避重试仍失败，稍后再试或换节点";
             default -> status >= 500 ? "。中转站服务异常，稍后再试或换节点" : "";
         };
     }
@@ -753,6 +762,9 @@ public class AiModelService {
             return new AgentReply(plain.text(), List.of(), true, plain.webSearchUsed(), plain.citations());
         }
         Options options = initialOptions(config, false, true);
+        int maxAttempts = Math.max(2, config.maxRetries() + 1);
+        int attempt = 1;
+        boolean emptyRetried = false;
         while (true) {
             Request request = buildRequest(config, messages, options, MAX_TOKENS, json, tools);
             Response response;
@@ -767,7 +779,13 @@ public class AiModelService {
             if (status >= 200 && status < 300) {
                 List<ToolCall> calls = parseToolCalls(response.body(), json);
                 String text = null;
-                try { text = parseResponse(config.format(), response.body(), json); } catch (Exception ignored) {}
+                try { text = parseResponse(config.format(), response.body(), json, response.headers()); } catch (Exception ignored) {}
+                if ((text == null || text.isBlank()) && calls.isEmpty() && !emptyRetried) {
+                    emptyRetried = true;
+                    log.warn("Agent 模型未返回内容，退避重试一次。返回摘要：{}", streamSummary(response.body()));
+                    sleepBeforeRetry(1, 2);
+                    continue;
+                }
                 if (onEvent != null) parseWebEvents(response.body(), json).forEach(onEvent);
                 return new AgentReply(text, calls, false, options.webSearch(),
                     parseCitations(response.body(), json));
@@ -799,6 +817,12 @@ public class AiModelService {
                 log.warn("中转不支持 function calling（{}），降级 JSON 工具协议", detail);
                 return new AgentReply(null, List.of(), true);
             }
+            if ((status >= 500 || status == 429 || status == 408) && attempt < maxAttempts) {
+                log.warn("Agent 接口返回 HTTP {}（第 {}/{} 次），退避重试中", status, attempt, maxAttempts);
+                sleepBeforeRetry(attempt, maxAttempts);
+                attempt++;
+                continue;
+            }
             throw new ApiException(502, "中转站返回 HTTP " + status
                 + "\n请求地址：" + request.url() + "\n模型：" + config.model()
                 + "\n中转返回原文：" + redact(response.body(), config) + httpHint(status));
@@ -808,25 +832,34 @@ public class AiModelService {
     /** 解析 Responses function_call：SSE 的 output_item.done / response.completed 与非流式 output 数组。 */
     static List<ToolCall> parseToolCalls(String body, ObjectMapper json) {
         Map<String, ToolCall> calls = new LinkedHashMap<>();
-        if (body == null || body.isBlank()) return List.of();
-        List<JsonNode> nodes = new ArrayList<>();
-        if (body.contains("data:") && !body.trim().startsWith("{")) {
-            for (String line : body.split("\\R")) {
-                String data = line.trim();
-                if (!data.startsWith("data:")) continue;
-                data = data.substring(5).trim();
-                if (data.isEmpty() || "[DONE]".equals(data)) continue;
-                try { nodes.add(json.readTree(data)); } catch (Exception ignored) {}
-            }
-        } else {
-            try { nodes.add(json.readTree(body)); } catch (Exception ignored) {}
-        }
-        for (JsonNode node : nodes) {
+        Map<String, String> namesByItem = new LinkedHashMap<>();
+        Map<String, StringBuilder> argsByItem = new LinkedHashMap<>();
+        for (JsonNode node : responseNodes(body, json)) {
             collectToolCall(node.path("item"), calls);
             collectToolCall(node, calls);
             for (JsonNode item : node.path("response").path("output")) collectToolCall(item, calls);
             for (JsonNode item : node.path("output")) collectToolCall(item, calls);
+            // 流式 function_call：added 带 name，arguments.delta 逐段拼接，done 带完整 arguments。
+            JsonNode item = node.path("item");
+            if ("function_call".equals(item.path("type").asText()) && !item.path("name").asText("").isBlank())
+                namesByItem.put(item.path("id").asText(item.path("call_id").asText("")), item.path("name").asText());
+            String type = node.path("type").asText("");
+            if ("response.function_call_arguments.delta".equals(type))
+                argsByItem.computeIfAbsent(node.path("item_id").asText(""), k -> new StringBuilder())
+                    .append(node.path("delta").asText(""));
+            if ("response.function_call_arguments.done".equals(type)) {
+                String id = node.path("item_id").asText("");
+                String name = namesByItem.getOrDefault(id, node.path("name").asText(""));
+                if (!name.isBlank())
+                    calls.put(id.isBlank() ? name : id,
+                        new ToolCall(name, node.path("arguments").asText("{}")));
+            }
         }
+        argsByItem.forEach((id, args) -> {
+            String name = namesByItem.get(id);
+            if (name != null && (calls.get(id) == null || "{}".equals(calls.get(id).arguments())))
+                calls.put(id, new ToolCall(name, args.isEmpty() ? "{}" : args.toString()));
+        });
         return List.copyOf(calls.values());
     }
 
@@ -835,7 +868,10 @@ public class AiModelService {
         String name = item.path("name").asText("");
         if (name.isBlank()) return;
         String key = item.path("call_id").asText(item.path("id").asText(name));
-        calls.put(key, new ToolCall(name, item.path("arguments").asText("{}")));
+        String args = item.path("arguments").asText("");
+        // added 事件 arguments 为空占位，不覆盖后续 delta 聚合结果
+        if (!args.isBlank() || !calls.containsKey(key))
+            calls.put(key, new ToolCall(name, args.isBlank() ? "{}" : args));
     }
 
     /** 解析 web_search_call（流式 output_item 与非流式 output 数组）：搜索关键词 / 打开页面 URL，去重保序。 */
@@ -891,17 +927,48 @@ public class AiModelService {
             }
     }
 
-    /** 响应节点拆分：SSE 逐 data 行解析，非流式整包一个节点。 */
+    /** 是否 SSE：先看 Content-Type，再看内容头（event:/data:/注释行），不靠 stream 参数猜。 */
+    static boolean isSse(String body, Map<String, String> headers) {
+        if (headers != null) for (Map.Entry<String, String> e : headers.entrySet())
+            if (e.getKey() != null && e.getKey().equalsIgnoreCase("content-type")
+                    && e.getValue() != null && e.getValue().toLowerCase().contains("text/event-stream"))
+                return true;
+        if (body == null || body.isBlank()) return false;
+        String t = body.stripLeading();
+        if (t.startsWith("event:") || t.startsWith("data:") || t.startsWith(":")
+                || t.startsWith("id:") || t.startsWith("retry:")) return true;
+        return body.contains("\nevent:") && body.contains("\ndata:");
+    }
+
+    static boolean isSse(String body) { return isSse(body, null); }
+
+    /** SSE data 载荷拆分：逐 data 行（中转常无空行分隔事件），[DONE] 跳过。 */
+    static List<String> ssePayloads(String body) {
+        List<String> payloads = new ArrayList<>();
+        if (body == null) return payloads;
+        for (String line : body.split("\\R", -1)) {
+            if (!line.startsWith("data:")) continue;
+            String data = line.substring(5);
+            if (data.startsWith(" ")) data = data.substring(1);
+            if (!data.isBlank() && !"[DONE]".equals(data.trim())) payloads.add(data);
+        }
+        return payloads;
+    }
+
+    /** 响应节点拆分：SSE 逐 data 解析（绝不整包当 JSON），单行解析失败才按多行 data 拼接重试。 */
     private static List<JsonNode> responseNodes(String body, ObjectMapper json) {
+        return responseNodes(body, json, null);
+    }
+
+    private static List<JsonNode> responseNodes(String body, ObjectMapper json, Map<String, String> headers) {
         List<JsonNode> nodes = new ArrayList<>();
         if (body == null || body.isBlank()) return nodes;
-        if (body.contains("data:") && !body.trim().startsWith("{")) {
-            for (String line : body.split("\\R")) {
-                String data = line.trim();
-                if (!data.startsWith("data:")) continue;
-                data = data.substring(5).trim();
-                if (data.isEmpty() || "[DONE]".equals(data)) continue;
-                try { nodes.add(json.readTree(data)); } catch (Exception ignored) {}
+        if (isSse(body, headers)) {
+            String buffer = null;
+            for (String data : ssePayloads(body)) {
+                String candidate = buffer == null ? data : buffer + "\n" + data;
+                try { nodes.add(json.readTree(candidate)); buffer = null; }
+                catch (Exception ignored) { buffer = candidate; }
             }
         } else {
             try { nodes.add(json.readTree(body)); } catch (Exception ignored) {}
@@ -1012,28 +1079,36 @@ public class AiModelService {
     // ---- 响应解析（静态可测） ----
 
     static String parseResponse(String format, String body, ObjectMapper json) {
+        return parseResponse(format, body, json, null);
+    }
+
+    static String parseResponse(String format, String body, ObjectMapper json, Map<String, String> headers) {
         if (body == null || body.isBlank()) return null;
-        // 流式请求回 SSE：逐行取 data: 里的增量文本拼接。
-        if (body.contains("data:") && !body.trim().startsWith("{")) {
-            StringBuilder sse = new StringBuilder();
-            for (String line : body.split("\\R")) {
-                String data = line.trim();
-                if (!data.startsWith("data:")) continue;
-                data = data.substring(5).trim();
-                if (data.isEmpty() || "[DONE]".equals(data)) continue;
-                try {
-                    JsonNode node = json.readTree(data);
-                    sse.append(node.path("choices").path(0).path("delta").path("content").asText(""));
-                    sse.append(node.path("choices").path(0).path("message").path("content").asText(""));
-                    sse.append(node.path("delta").path("text").asText(""));
-                    // Responses API 流式事件与 Anthropic content_block_delta。
-                    if ("response.output_text.delta".equals(node.path("type").asText()))
-                        sse.append(node.path("delta").asText(""));
-                    if (node.path("output_text").isTextual() && sse.isEmpty())
-                        sse.append(node.path("output_text").asText(""));
-                } catch (Exception ignored) { /* 单行坏数据跳过 */ }
+        // SSE 统一聚合：增量 delta 拼接优先；无增量时取 done/completed 的完整文本。
+        // 只有过程事件（web_search/function_call）时返回 null 交调用方重试，绝不整包当 JSON 解析。
+        if (isSse(body, headers)) {
+            StringBuilder delta = new StringBuilder();
+            String finalText = null;
+            for (JsonNode node : responseNodes(body, json, headers)) {
+                String type = node.path("type").asText("");
+                if ("response.output_text.delta".equals(type)) delta.append(node.path("delta").asText(""));
+                else if ("content_block_delta".equals(type)) delta.append(node.path("delta").path("text").asText(""));
+                else {
+                    delta.append(node.path("choices").path(0).path("delta").path("content").asText(""));
+                    delta.append(node.path("choices").path(0).path("message").path("content").asText(""));
+                    if (node.path("delta").isObject()) delta.append(node.path("delta").path("text").asText(""));
+                }
+                if ("response.output_text.done".equals(type) && node.path("text").isTextual())
+                    finalText = node.path("text").asText();
+                String fromNode = textFromNode(format, node);
+                if (fromNode != null && !fromNode.isBlank()) finalText = fromNode;
+                String fromItem = textFromNode(format, node.path("item"));
+                if (fromItem != null && !fromItem.isBlank()) finalText = fromItem;
+                String fromResponse = textFromNode(format, node.path("response"));
+                if (fromResponse != null && !fromResponse.isBlank()) finalText = fromResponse;
             }
-            if (!sse.isEmpty()) return sse.toString();
+            if (!delta.isEmpty()) return delta.toString();
+            return finalText;
         }
         JsonNode root;
         try { root = json.readTree(body); }
@@ -1041,6 +1116,12 @@ public class AiModelService {
             throw new ApiException(502, "AI 模型返回内容无法解析\n异常原文："
                 + exceptionChain(error) + "\n中转返回原文：" + body);
         }
+        return textFromNode(format, root);
+    }
+
+    /** 从完整响应节点提取文本：Anthropic content[]、Responses output_text/output[]、OpenAI choices。 */
+    private static String textFromNode(String format, JsonNode root) {
+        if (root == null || root.isMissingNode() || !root.isObject()) return null;
         if (AiModelSettingsService.FORMAT_ANTHROPIC.equals(format)) {
             JsonNode content = root.path("content");
             if (content.isArray()) {
@@ -1048,7 +1129,7 @@ public class AiModelService {
                 for (JsonNode part : content)
                     if ("text".equals(part.path("type").asText()) || part.has("text"))
                         text.append(part.path("text").asText(""));
-                return text.toString();
+                return text.isEmpty() ? null : text.toString();
             }
             return null;
         }
@@ -1062,6 +1143,13 @@ public class AiModelService {
                     if (part.path("text").isTextual()) text.append(part.path("text").asText());
             if (!text.isEmpty()) return text.toString();
         }
+        // message item 本身（output_item.done 的 item）
+        if ("message".equals(root.path("type").asText()) && root.path("content").isArray()) {
+            StringBuilder text = new StringBuilder();
+            for (JsonNode part : root.path("content"))
+                if (part.path("text").isTextual()) text.append(part.path("text").asText());
+            if (!text.isEmpty()) return text.toString();
+        }
         JsonNode message = root.path("choices").path(0).path("message");
         JsonNode content = message.path("content");
         if (content.isTextual() && !content.asText().isBlank()) return content.asText();
@@ -1071,7 +1159,7 @@ public class AiModelService {
         if (content.isArray()) {
             StringBuilder text = new StringBuilder();
             for (JsonNode part : content) text.append(part.path("text").asText(""));
-            return text.toString();
+            return text.isEmpty() ? null : text.toString();
         }
         return null;
     }
@@ -1109,6 +1197,16 @@ public class AiModelService {
 
     private static String errorDetail(String body, ObjectMapper json) {
         if (body == null || body.isBlank()) return "";
+        if (isSse(body)) {
+            for (JsonNode node : responseNodes(body, json)) {
+                String message = node.path("error").path("message").asText("");
+                if (message.isBlank()) message = node.path("response").path("error").path("message").asText("");
+                if (message.isBlank() && "error".equals(node.path("type").asText()))
+                    message = node.path("message").asText("");
+                if (!message.isBlank()) return message;
+            }
+            return body;
+        }
         try {
             JsonNode root = json.readTree(body);
             String message = root.path("error").path("message").asText("");

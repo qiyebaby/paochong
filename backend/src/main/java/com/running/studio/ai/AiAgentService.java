@@ -162,6 +162,7 @@ public class AiAgentService {
 
         boolean nativeTools = true;
         boolean usedTool = false;
+        java.util.Set<String> failedCalls = new java.util.HashSet<>();
         for (int round = 1; round <= MAX_ROUNDS; round++) {
             if (Thread.currentThread().isInterrupted())
                 throw new ApiException(499, "AI 请求已取消");
@@ -193,7 +194,18 @@ public class AiAgentService {
             }
             for (ToolCall call : calls) {
                 usedTool = true;
-                Object result = executeTool(call, actor, modelOverride, emit);
+                String callKey = call.name() + "|" + String.valueOf(call.arguments()).replaceAll("\\s+", "");
+                Object result;
+                if (failedCalls.contains(callKey)) {
+                    // 同一工具同参数已失败过：不重复调用浪费额度，提示换路径或停止说明。
+                    emit.accept(AgentEvent.of("step", "工具 " + call.name() + " 同参数此前已失败，跳过重复调用"));
+                    result = Map.of("error", "同一工具同参数此前已失败，未重复调用以免浪费额度。"
+                        + "请换一种路径（如先 list_races/race_detail 核对，或缩小范围），"
+                        + "仍不行就停止并向管理员说明失败原因，不要再次调用同一工具。");
+                } else {
+                    result = executeTool(call, actor, modelOverride, emit);
+                    if (isToolFailure(result)) failedCalls.add(callKey);
+                }
                 String resultText = json.writeValueAsString(result);
                 if (resultText.length() > 12000) resultText = resultText.substring(0, 12000) + "…（已截断）";
                 prompt.add(Message.assistant("调用工具 " + call.name() + "，参数 " + call.arguments()));
@@ -214,6 +226,15 @@ public class AiAgentService {
         int chunk = 24;
         for (int i = 0; i < text.length(); i += chunk)
             emit.accept(AgentEvent.of("text", text.substring(i, Math.min(text.length(), i + chunk))));
+    }
+
+    /** 工具结果是否失败：error 字段，或补全全失败（proposals 空且 failures 非空）。 */
+    static boolean isToolFailure(Object result) {
+        if (!(result instanceof Map<?, ?> map)) return false;
+        if (map.containsKey("error")) return true;
+        Object proposals = map.get("proposals"), failures = map.get("failures");
+        return proposals instanceof java.util.Collection<?> p && p.isEmpty()
+            && failures instanceof java.util.Collection<?> f && !f.isEmpty();
     }
 
     private Object executeTool(ToolCall call, long actor, String modelOverride,
