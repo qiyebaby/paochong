@@ -73,7 +73,7 @@ async function download() {
 }
 </script>
 <template>
-  <Modal :open="open" title="分享海报" width="1040px" wrap-class-name="poster-modal-wrap" :style="{ maxWidth: '96vw', top: '12px', paddingBottom: '12px' }" :footer="null" @cancel="emit('update:open', false)">
+  <Modal :open="open" title="分享海报" width="1080px" wrap-class-name="poster-modal-wrap" :style="{ maxWidth: '96vw', top: '12px', paddingBottom: '12px' }" :footer="null" @cancel="emit('update:open', false)">
     <Spin :spinning="loading">
       <Empty v-if="!loading && !templates.length" description="暂无可用海报模板，请管理员在后台添加" />
       <div v-if="templates.length" class="poster-share">
@@ -84,8 +84,12 @@ async function download() {
           </div>
           <div class="poster-grid" :class="{ dense: pageSize === 18 }">
             <button v-for="t in visible" :key="t.id" class="poster-card" :class="{ active: selected?.id === t.id }" @click="choose(t)">
-              <canvas :ref="(el: any) => { if (el) thumbRefs.set(t.id, el); }" width="1080" height="1440"></canvas>
-              <span>{{ t.name }}<em v-if="selected?.id === t.id">默认</em></span><small>{{ t.category }}</small>
+              <span class="poster-thumb">
+                <canvas :ref="(el: any) => { if (el) thumbRefs.set(t.id, el); }" width="1080" height="1440"></canvas>
+                <em v-if="selected?.id === t.id">默认</em>
+                <i v-if="selected?.id === t.id" class="poster-check">✓</i>
+              </span>
+              <span class="poster-meta"><b>{{ t.name }}</b><small>{{ t.category }}</small></span>
             </button>
           </div>
           <div class="records-pagination poster-pager">
@@ -114,21 +118,27 @@ async function download() {
 :global(.poster-modal-wrap .ant-modal-header){flex-shrink:0;margin-bottom:10px}
 :global(.poster-modal-wrap .ant-modal-body){flex:1;min-height:0;overflow:hidden;padding:0}
 :global(.poster-modal-wrap .ant-spin-nested-loading),:global(.poster-modal-wrap .ant-spin-container){height:100%}
-.poster-share{display:flex;gap:0;align-items:stretch;height:min(620px,calc(100dvh - 150px));min-height:420px;border:1px solid var(--border);border-radius:14px;overflow:hidden}
-.poster-left{flex:1;min-width:0;display:flex;flex-direction:column;padding:14px;background:var(--soft,#f7f9f7)}
-.poster-right{width:min(360px,42%);min-width:250px;flex-shrink:0;display:flex;flex-direction:column;padding:14px;background:var(--surface);border-left:1px solid var(--border)}
-.poster-section-title{font-size:14px;font-weight:700;margin-bottom:10px;flex-shrink:0}
-.poster-cats{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;flex-shrink:0}
-.poster-cats::-webkit-scrollbar{display:none}
-.poster-cats button{border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:999px;padding:4px 13px;cursor:pointer;font-size:13px;line-height:20px;white-space:nowrap;flex-shrink:0}
-.poster-cats button.active{background:var(--accent,#16a34a);color:#fff;border-color:transparent}
-.poster-grid{flex:1;min-height:0;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,minmax(0,1fr));gap:10px}
-.poster-grid.dense{grid-template-columns:repeat(6,1fr)}
-.poster-card{border:2px solid var(--border);border-radius:12px;background:var(--surface);padding:5px;cursor:pointer;text-align:left;color:var(--text);min-height:0;display:flex;flex-direction:column;overflow:hidden}
-.poster-card.active{border-color:var(--accent,#16a34a)}
-.poster-card canvas{flex:1;min-height:0;width:auto;max-width:100%;aspect-ratio:3/4;align-self:center;border-radius:8px;display:block}
-.poster-card span{display:block;font-size:13px;line-height:18px;font-weight:600;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.poster-card small{color:var(--muted);font-size:11px;margin-left:6px;font-weight:400}
-.poster-grid.dense .poster-card span{font-size:11px}.poster-grid.dense .poster-card small{display:none}
+.poster-share{display:flex;gap:0;align-items:stretch;height:min(660px,calc(100dvh - 140px));min-height:440px;border:1px solid var(--border);border-radius:16px;overflow:hidden}
+.poster-left{flex:1;min-width:0;display:flex;flex-direction:column;padding:16px 18px;background:var(--soft,#f7f9f7)}
+.poster-right{width:min(370px,40%);min-width:260px;flex-shrink:0;display:flex;flex-direction:column;padding:16px 18px;background:var(--surface);border-left:1px solid var(--border)}
+.poster-section-title{font-size:15px;font-weight:700;margin-bottom:12px;flex-shrink:0;letter-spacing:.02em}
+.poster-cats{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px;flex-shrink:0}
+.poster-cats button{border:1px solid var(--border);background:var(--surface);color:var(--muted);border-radius:999px;padding:4px 13px;cursor:pointer;font-size:13px;line-height:20px;white-space:nowrap;flex-shrink:0;transition:all .15s}
+.poster-cats button:hover{color:var(--accent,#16a34a);border-color:var(--accent,#16a34a)}
+.poster-cats button.active{background:var(--accent,#16a34a);color:#fff;border-color:transparent;font-weight:600}
+.poster-grid{flex:1;min-height:0;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,minmax(0,1fr));gap:14px}
+.poster-grid.dense{grid-template-columns:repeat(6,1fr);gap:10px}
+.poster-card{border:2px solid transparent;border-radius:14px;background:var(--surface);padding:0;cursor:pointer;text-align:left;color:var(--text);min-height:0;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 1px 4px rgba(15,40,25,.08);transition:transform .15s,box-shadow .15s,border-color .15s}
+.poster-card:hover{transform:translateY(-2px);box-shadow:0 6px 16px rgba(15,40,25,.14)}
+.poster-card.active{border-color:var(--accent,#16a34a);box-shadow:0 6px 18px rgba(22,163,74,.22)}
+.poster-thumb{position:relative;flex:1;min-height:0;display:block;overflow:hidden;background:#e8efe9}
+.poster-thumb canvas{width:100%;height:100%;object-fit:cover;object-position:center 38%;display:block}
+.poster-thumb em{position:absolute;top:8px;left:8px;font-style:normal;font-size:11px;font-weight:600;color:#fff;background:var(--accent,#16a34a);border-radius:999px;padding:2px 8px;box-shadow:0 2px 6px rgba(0,0,0,.25)}
+.poster-check{position:absolute;top:8px;right:8px;width:20px;height:20px;border-radius:50%;background:var(--accent,#16a34a);color:#fff;font-style:normal;font-size:12px;line-height:20px;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,.25)}
+.poster-meta{display:flex;align-items:baseline;gap:8px;padding:8px 11px 9px;flex-shrink:0;background:var(--surface)}
+.poster-meta b{font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.poster-meta small{color:var(--muted);font-size:11.5px;white-space:nowrap;margin-left:auto}
+.poster-grid.dense .poster-meta{padding:5px 7px 6px}.poster-grid.dense .poster-meta b{font-size:11px}.poster-grid.dense .poster-meta small{display:none}
 .poster-pager{flex-shrink:0;border-top:1px solid var(--border);padding:6px 3px 0;margin-top:10px;color:var(--text)}
 .poster-pager :deep(.ant-pagination){display:flex;align-items:center;flex-wrap:wrap;gap:3px}
 .poster-pager :deep(.ant-pagination-total-text){margin-right:auto;font-size:13px}
@@ -140,7 +150,6 @@ async function download() {
 .poster-actions>*{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:38px;font-size:14px;border-radius:8px}
 .poster-actions svg{width:17px;height:17px;flex-shrink:0}
 .brand-toggle{border:1px solid var(--border);cursor:pointer;white-space:nowrap}
-.poster-card em{font-style:normal;font-size:11px;color:#fff;background:var(--accent,#16a34a);border-radius:999px;padding:1px 7px;margin-left:6px;vertical-align:1px}
 .bg-upload{border:1px solid var(--border);cursor:pointer;white-space:nowrap}
 .bg-upload:hover,.brand-toggle:hover{border-color:var(--accent,#16a34a);color:var(--accent,#16a34a)}
 .download-btn{font-weight:600}

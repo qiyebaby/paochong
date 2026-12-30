@@ -28,17 +28,17 @@ function markSaved() { savedSnapshot.value = JSON.stringify({ form, config: conf
 const selected = computed(() => config.value.elements.find(e => e.elementId === selectedId.value));
 const layers = computed(() => [...config.value.elements].sort((a, b) => (b.zIndex ?? 0) - (a.zIndex ?? 0)));
 const columns = [
-  { title: '预览', key: 'preview', width: 84 }, { title: '模板名称', key: 'name' },
-  { title: '分类', key: 'category', width: 120 },
-  { title: '尺寸', key: 'size', width: 120 }, { title: '排序', dataIndex: 'sortOrder', width: 70 },
-  { title: '状态', key: 'enabled', width: 110 }, { title: '更新时间', key: 'updatedAt', width: 170 },
-  { title: '操作', key: 'actions', width: 380 },
+  { title: '预览', key: 'preview', width: 84 }, { title: '模板名称', key: 'name', width: 220 },
+  { title: '分类', key: 'category', width: 160 },
+  { title: '尺寸', key: 'size', width: 150 }, { title: '排序', dataIndex: 'sortOrder', width: 100 },
+  { title: '状态', key: 'enabled', width: 140 }, { title: '更新时间', key: 'updatedAt', width: 200 },
+  { title: '操作', key: 'actions', width: 400 },
 ];
 const CATEGORY_COLORS: Record<string, string> = {
   '专业运动': 'green', '自然摄影': 'cyan', '极简风格': 'default', '科技运动': 'blue',
   '复古纪念': 'orange', '卡通趣味': 'magenta', '动漫风格': 'purple', '山野探索': 'lime', '通用': 'geekblue',
 };
-const page = ref(1); const pageSize = ref(10);
+const page = ref(1); const pageSize = ref(9);
 const pagedList = computed(() => list.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value));
 async function drawThumbs() {
   await nextTick();
@@ -385,20 +385,20 @@ const boxStyle = (el: PosterElement) => ({
             <template v-else-if="column.key === 'enabled'">
               <Switch :checked="record.enabled" checked-children="启用" un-checked-children="停用" @change="(v: any) => toggle(record as PosterTemplate, !!v)" />
             </template>
-            <template v-else-if="column.key === 'actions'">
+            <template v-else-if="column.key === 'actions'"><span class="tpl-actions">
               <Button size="small" type="link" @click="startEdit(record as PosterTemplate)">编辑</Button>
               <Button size="small" type="link" @click="startEdit(record as PosterTemplate)">预览</Button>
               <Button size="small" type="link" @click="copy(record as PosterTemplate)">复制</Button>
               <Button size="small" type="link" @click="viewTemplateJson(record as PosterTemplate)">JSON</Button>
               <Button size="small" type="link" @click="exportTemplateJson(record as PosterTemplate)">导出</Button>
-              <Button size="small" type="link" danger @click="remove(record as PosterTemplate)">删除</Button>
+              <Button size="small" type="link" danger @click="remove(record as PosterTemplate)">删除</Button></span>
             </template>
           </template>
         </Table>
         <div v-if="list.length" class="records-pagination poster-admin-pager">
           <Pagination v-model:current="page" v-model:page-size="pageSize" :total="list.length"
             :show-total="(total: number, range: [number, number]) => total ? '共 ' + total + ' 个模板 · 当前 ' + range[0] + '–' + range[1] + ' 个' : '共 0 个模板'"
-            show-size-changer show-quick-jumper :page-size-options="['10', '20', '50']" />
+            show-size-changer show-quick-jumper :page-size-options="['9', '18', '36']" />
         </div>
         <Empty v-if="!loading && !list.length" description="暂无海报模板" />
       </Spin>
@@ -692,17 +692,25 @@ const boxStyle = (el: PosterElement) => ({
 .poster-admin.list{display:flex;flex-direction:column;height:calc(100dvh - 196px);min-height:480px}
 .poster-admin.list :deep(.ant-spin-nested-loading){flex:1;min-height:0}
 .poster-admin.list :deep(.ant-spin-container){height:100%;display:flex;flex-direction:column}
-.poster-table{flex:1;min-height:0;overflow:auto}
-.poster-table.ant-table-wrapper :deep(.ant-table.ant-table-small .ant-table-thead>tr>th){padding:7px 10px}
-.poster-table.ant-table-wrapper :deep(.ant-table.ant-table-small .ant-table-tbody>tr>td){padding:3px 10px}
-.poster-table :deep(.tpl-name){line-height:18px}.poster-table :deep(.tpl-code){line-height:15px;font-size:11px;color:var(--muted)}
+.poster-table{flex:1;min-height:0;overflow:auto;border:1px solid var(--border);border-radius:14px;background:var(--surface)}
+.poster-table.ant-table-wrapper :deep(table){table-layout:fixed;width:100%}
+.poster-table.ant-table-wrapper :deep(.ant-table.ant-table-small .ant-table-thead>tr>th){padding:10px 14px;background:var(--soft,#f7f9f7);font-size:13px;color:var(--muted);border-bottom:1px solid var(--border)}
+.poster-table.ant-table-wrapper :deep(.ant-table.ant-table-small .ant-table-tbody>tr>td){padding:6px 14px;vertical-align:middle}
+.poster-table :deep(.ant-table-tbody>tr:hover>td){background:var(--soft,#f7f9f7)}
+.poster-table :deep(.tpl-name){font-size:14.5px;font-weight:600;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.poster-table :deep(.tpl-code){line-height:16px;font-size:11.5px;color:var(--muted);font-family:ui-monospace,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.poster-table :deep(.tpl-time){color:var(--muted);font-size:13px;white-space:nowrap}
+.tpl-actions{display:inline-flex;gap:2px;flex-wrap:nowrap;white-space:nowrap}
+.tpl-actions :deep(.ant-btn-link){padding:2px 9px;border-radius:999px;font-size:13px}
+.tpl-actions :deep(.ant-btn-link:hover){background:var(--blue-soft,#e8f5e9)}
+.tpl-actions :deep(.ant-btn-dangerous:hover){background:#fef2f2}
 .poster-admin-pager{flex-shrink:0;border-top:1px solid var(--border);padding:6px 3px 0;margin-top:8px;color:var(--text)}
 .poster-admin-pager :deep(.ant-pagination){display:flex;align-items:center;flex-wrap:wrap;gap:3px}
 .poster-admin-pager :deep(.ant-pagination-total-text){margin-right:auto;font-size:13px}
 .poster-admin-pager :deep(.ant-pagination-item){border-radius:6px}
 .poster-admin-pager :deep(.ant-pagination-item-active){background:var(--blue-soft,#e8f5e9);border-color:var(--accent,#16a34a)}
 .poster-admin-pager :deep(.ant-pagination-item-active a){color:var(--blue-text,#15803d)}
-.thumb{width:30px;height:40px;border-radius:6px;border:1px solid var(--border);display:block}
+.thumb{width:36px;height:48px;border-radius:8px;border:1px solid var(--border);display:block;box-shadow:0 2px 6px rgba(15,40,25,.15)}
 .hint{color:var(--muted);font-size:12px;margin:6px 0 0;line-height:1.7}
 .row{display:flex;gap:10px;align-items:flex-end}
 .row label,.form-col label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);flex:1;min-width:0}
