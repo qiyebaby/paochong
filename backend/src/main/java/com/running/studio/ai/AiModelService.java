@@ -561,18 +561,172 @@ public class AiModelService {
 
     private JsonWebResult chatJsonWeb(List<Message> messages, String modelOverride,
                                       boolean wantWebSearch, Consumer<WebEvent> onEvent) {
-        WebChatResult result = chatCore(messages, true, modelOverride, wantWebSearch, onEvent);
-        String text = result.text();
-        String extracted = extractJson(text);
-        if (extracted == null)
-            throw new ApiException(502, "AI 模型未返回可解析的 JSON\n模型返回原文：" + text);
-        try {
-            return new JsonWebResult(json.readTree(extracted), result.webSearchUsed(),
-                result.events(), result.citations());
-        } catch (Exception error) {
-            throw new ApiException(502, "AI 模型返回的 JSON 格式不合法\n异常原文："
-                + exceptionChain(error) + "\n模型返回原文：" + text);
+        // AI 自适配：后端只给目标字段结构与校验规则（在 messages 里），不为每种返回格式写固定解析器。
+        // 返回任意合理格式先宽松提取；解析/结构不合要求时把错误与原文发回 AI，由 AI 自行重整为目标结构，
+        // 最多自修复 3 轮；后端只做最终校验，修不好才具体报错且不写入。
+        List<Message> context = new ArrayList<>(messages);
+        String firstSummary = null;
+        String lastSummary = null;
+        for (int attempt = 1; attempt <= 4; attempt++) {
+            WebChatResult result = chatCore(context, true, modelOverride, wantWebSearch, onEvent);
+            JsonNode node = parseJsonText(result.text(), json);
+            String problem = node == null ? "返回内容无法解析为 JSON"
+                : (!node.isObject() && !node.isArray() ? "返回的 JSON 不是对象/数组结构" : null);
+            if (problem == null)
+                return new JsonWebResult(node, result.webSearchUsed(), result.events(), result.citations());
+            if (firstSummary == null) firstSummary = abbreviate(result.text(), 500);
+            lastSummary = abbreviate(result.text(), 500);
+            if (attempt == 4) break;
+            log.warn("AI 返回结构不合要求（{}），第 {} 次发回 AI 自修复。原文摘要：{}",
+                problem, attempt, abbreviate(result.text(), 300));
+            context.add(Message.assistant(abbreviate(result.text(), 6000)));
+            context.add(Message.user("你上一次的返回有问题：" + problem + "。"
+                + "请你自行把刚才查到的信息重新整理为前面要求的目标字段结构，只输出一个纯 JSON 对象："
+                + "不要 markdown 代码块、不要前后说明、不要 {\"final\":...} 包装、字符串用双引号、"
+                + "不要尾逗号、括号完整闭合；查不到的字段留空，不要编造。"
+                + "不需要重新联网搜索，用你刚才已经查到的内容重整即可；确实没查到就输出空对象 {} 并在字段里留空。"));
         }
+        throw new ApiException(502, "补全/检索失败：AI 已返回内容，但经 3 轮自修复仍无法整理为目标结构"
+            + "（未写入任何数据）"
+            + "\n第一次返回摘要：" + firstSummary
+            + "\n最后一次返回摘要：" + lastSummary);
+    }
+
+    /**
+     * 容错解析模型文本为 JSON：代码块、前后说明、截断、单引号、尾逗号、
+     * 未加引号的键、字符串内裸控制字符、{"final": "...JSON..."} 包装都尽量修复。
+     * 修不好返回 null（调用方重试/具体报错），绝不猜字段值。
+     */
+    static JsonNode parseJsonText(String text, ObjectMapper json) {
+        if (text == null || text.isBlank()) return null;
+        String raw = extractJsonRaw(text);
+        if (raw == null) return null;
+        for (String candidate : repairVariants(raw)) {
+            try {
+                JsonNode node = json.readTree(candidate);
+                return unwrapJson(node, json);
+            } catch (Exception ignored) { /* 试下一种修复 */ }
+        }
+        return null;
+    }
+
+    /** final/result/data 包装：内层是 JSON 文本或对象时解包一层。 */
+    private static JsonNode unwrapJson(JsonNode node, ObjectMapper json) {
+        if (node != null && node.isObject() && node.size() == 1) {
+            for (String key : List.of("final", "result", "data")) {
+                JsonNode inner = node.get(key);
+                if (inner == null) continue;
+                if (inner.isObject() || inner.isArray()) return inner;
+                if (inner.isTextual()) {
+                    JsonNode parsed = parseJsonText(inner.asText(), json);
+                    if (parsed != null) return parsed;
+                }
+            }
+        }
+        return node;
+    }
+
+    /** 提取第一段 JSON 原文：完整配平取到闭合处，截断则取到文本末尾交给修复。 */
+    static String extractJsonRaw(String text) {
+        String complete = extractJson(text);
+        if (complete != null) return complete;
+        if (text == null) return null;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '{' || c == '[') return text.substring(i).trim();
+        }
+        return null;
+    }
+
+    private static List<String> repairVariants(String raw) {
+        List<String> variants = new ArrayList<>();
+        String v1 = raw.replaceAll("(?s)```(?:json)?", "").trim();
+        variants.add(v1);
+        String v2 = closeTruncated(stripTrailingCommas(v1));
+        if (!variants.contains(v2)) variants.add(v2);
+        String v3 = closeTruncated(stripTrailingCommas(singleToDoubleQuotes(v1)));
+        if (!variants.contains(v3)) variants.add(v3);
+        String v4 = closeTruncated(stripTrailingCommas(quoteBareKeys(singleToDoubleQuotes(v1))));
+        if (!variants.contains(v4)) variants.add(v4);
+        String v5 = closeTruncated(stripTrailingCommas(escapeControlChars(v4)));
+        if (!variants.contains(v5)) variants.add(v5);
+        return variants;
+    }
+
+    private static String stripTrailingCommas(String s) {
+        return s.replaceAll(",\\s*([}\\]])", "$1");
+    }
+
+    /** 单引号字符串转双引号（双引号字符串内部不动，内部双引号转义）。 */
+    private static String singleToDoubleQuotes(String s) {
+        StringBuilder out = new StringBuilder();
+        boolean inDouble = false, inSingle = false, escaped = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (escaped) { out.append(c); escaped = false; continue; }
+            if (c == '\\' && (inDouble || inSingle)) { out.append(c); escaped = true; continue; }
+            if (inDouble) {
+                out.append(c);
+                if (c == '"') inDouble = false;
+            } else if (inSingle) {
+                if (c == '\'') { out.append('"'); inSingle = false; }
+                else if (c == '"') out.append("\\\"");
+                else out.append(c);
+            } else if (c == '"') { out.append(c); inDouble = true; }
+            else if (c == '\'') { out.append('"'); inSingle = true; }
+            else out.append(c);
+        }
+        return out.toString();
+    }
+
+    /** 未加引号的键补引号：{name: 1} → {"name": 1}。 */
+    private static String quoteBareKeys(String s) {
+        return s.replaceAll("([{,]\\s*)([A-Za-z_][A-Za-z0-9_]*)(\\s*:)", "$1\"$2\"$3");
+    }
+
+    /** 字符串内裸换行/制表符转义。 */
+    private static String escapeControlChars(String s) {
+        StringBuilder out = new StringBuilder();
+        boolean inString = false, escaped = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (escaped) { out.append(c); escaped = false; continue; }
+            if (c == '\\' && inString) { out.append(c); escaped = true; continue; }
+            if (c == '"') { out.append(c); inString = !inString; continue; }
+            if (inString && c == '\n') out.append("\\n");
+            else if (inString && c == '\r') out.append("\\r");
+            else if (inString && c == '\t') out.append("\\t");
+            else out.append(c);
+        }
+        return out.toString();
+    }
+
+    /** 截断修复：未闭合字符串补引号，未闭合括号按栈逆序补齐，尾部悬空逗号/冒号去掉。 */
+    private static String closeTruncated(String s) {
+        String value = s.trim();
+        java.util.Deque<Character> stack = new java.util.ArrayDeque<>();
+        boolean inString = false, escaped = false;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (inString) {
+                if (escaped) escaped = false;
+                else if (c == '\\') escaped = true;
+                else if (c == '"') inString = false;
+                continue;
+            }
+            if (c == '"') inString = true;
+            else if (c == '{' || c == '[') stack.push(c);
+            else if (c == '}' || c == ']') { if (!stack.isEmpty()) stack.pop(); }
+        }
+        StringBuilder out = new StringBuilder(value);
+        if (inString) out.append('"');
+        // 去掉尾部悬空的逗号/冒号（截断在键值中间时）
+        String tail = out.toString().trim();
+        while (tail.endsWith(",") || tail.endsWith(":"))
+            tail = tail.substring(0, tail.length() - 1).trim();
+        out = new StringBuilder(tail);
+        while (!stack.isEmpty()) out.append(stack.pop() == '{' ? '}' : ']');
+        return out.toString();
     }
 
 
