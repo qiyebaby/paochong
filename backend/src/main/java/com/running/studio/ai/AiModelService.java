@@ -42,6 +42,11 @@ public class AiModelService {
     private static final Logger log = LoggerFactory.getLogger(AiModelService.class);
     static final int MAX_TOKENS = 8192;
 
+    /** 模型发起的工具调用（Responses function calling）。 */
+    public record ToolCall(String name, String arguments) {}
+    /** Agent 一轮回复：文本和/或工具调用；toolsUnsupported=true 表示中转不支持 function calling，调用方降级 JSON 协议。 */
+    public record AgentReply(String text, List<ToolCall> toolCalls, boolean toolsUnsupported) {}
+
     public record Message(String role, String content) {
         public static Message system(String content) { return new Message("system", content); }
         public static Message user(String content) { return new Message("user", content); }
@@ -439,6 +444,74 @@ public class AiModelService {
         }
     }
 
+
+    /**
+     * Agent 一轮：Responses 形式带 function calling 工具定义；中转 400 拒绝 tools 时
+     * 返回 toolsUnsupported 由调用方降级 JSON 工具协议。其他形式直接走普通对话（JSON 协议）。
+     */
+    public AgentReply chatAgent(List<Message> messages, ArrayNode tools, String modelOverride) {
+        Config config = effectiveConfig(modelOverride);
+        if (config == null || !config.configured())
+            throw new ApiException(503, "AI 模型未配置，请先在系统配置的「AI 模型」里填写后再用");
+        if (!AiModelSettingsService.FORMAT_RESPONSES.equals(config.format()) || tools == null || tools.isEmpty())
+            return new AgentReply(chat(messages, false, modelOverride), List.of(), true);
+        Request request = buildRequest(config, messages, new Options(false, true, true), MAX_TOKENS, json, tools);
+        Response response;
+        try { response = sendLogged("Agent", config, request); }
+        catch (Exception error) {
+            throw new ApiException(502, "AI 中转请求异常\n请求地址：" + request.url()
+                + "\n模型：" + config.model() + "\n异常原文：" + redact(exceptionChain(error), config));
+        }
+        int status = response.status();
+        if (status >= 200 && status < 300) {
+            List<ToolCall> calls = parseToolCalls(response.body(), json);
+            String text = null;
+            try { text = parseResponse(config.format(), response.body(), json); } catch (Exception ignored) {}
+            return new AgentReply(text, calls, false);
+        }
+        String detail = errorDetail(response.body(), json);
+        if (status == 400 && detail.toLowerCase().matches(".*(tool|function).*")) {
+            log.warn("中转不支持 function calling（{}），降级 JSON 工具协议", detail);
+            return new AgentReply(null, List.of(), true);
+        }
+        throw new ApiException(502, "中转站返回 HTTP " + status
+            + "\n请求地址：" + request.url() + "\n模型：" + config.model()
+            + "\n中转返回原文：" + redact(response.body(), config) + httpHint(status));
+    }
+
+    /** 解析 Responses function_call：SSE 的 output_item.done / response.completed 与非流式 output 数组。 */
+    static List<ToolCall> parseToolCalls(String body, ObjectMapper json) {
+        Map<String, ToolCall> calls = new LinkedHashMap<>();
+        if (body == null || body.isBlank()) return List.of();
+        List<JsonNode> nodes = new ArrayList<>();
+        if (body.contains("data:") && !body.trim().startsWith("{")) {
+            for (String line : body.split("\\R")) {
+                String data = line.trim();
+                if (!data.startsWith("data:")) continue;
+                data = data.substring(5).trim();
+                if (data.isEmpty() || "[DONE]".equals(data)) continue;
+                try { nodes.add(json.readTree(data)); } catch (Exception ignored) {}
+            }
+        } else {
+            try { nodes.add(json.readTree(body)); } catch (Exception ignored) {}
+        }
+        for (JsonNode node : nodes) {
+            collectToolCall(node.path("item"), calls);
+            collectToolCall(node, calls);
+            for (JsonNode item : node.path("response").path("output")) collectToolCall(item, calls);
+            for (JsonNode item : node.path("output")) collectToolCall(item, calls);
+        }
+        return List.copyOf(calls.values());
+    }
+
+    private static void collectToolCall(JsonNode item, Map<String, ToolCall> calls) {
+        if (item == null || !"function_call".equals(item.path("type").asText())) return;
+        String name = item.path("name").asText("");
+        if (name.isBlank()) return;
+        String key = item.path("call_id").asText(item.path("id").asText(name));
+        calls.put(key, new ToolCall(name, item.path("arguments").asText("{}")));
+    }
+
     // ---- 请求构造（静态可测） ----
 
     static String endpoint(String baseUrl, String format) {
@@ -449,6 +522,10 @@ public class AiModelService {
     }
 
     static Request buildRequest(Config config, List<Message> messages, Options options, int maxTokens, ObjectMapper json) {
+        return buildRequest(config, messages, options, maxTokens, json, null);
+    }
+
+    static Request buildRequest(Config config, List<Message> messages, Options options, int maxTokens, ObjectMapper json, ArrayNode tools) {
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("Content-Type", "application/json");
         headers.put("User-Agent", config.effectiveUserAgent());
@@ -501,6 +578,7 @@ public class AiModelService {
                 };
                 arr.addObject().put("role", role).put("content", m.content());
             }
+            if (tools != null && !tools.isEmpty()) { body.set("tools", tools); body.put("tool_choice", "auto"); }
             if (options.responseFormat())
                 body.putObject("text").putObject("format").put("type", "json_object");
             if (options.maxTokens() && maxTokens < MAX_TOKENS) body.put("max_output_tokens", maxTokens);

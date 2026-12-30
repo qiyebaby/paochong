@@ -129,3 +129,73 @@ export const aiRaceApi = {
     send<AiChatResult>('POST', '/admin/ai-race/chat', { messages, model: model || undefined }, { timeout: AI_TIMEOUT }),
   logs: (limit = 20) => get<AiRaceLog[]>('/admin/ai-race/logs?limit=' + limit),
 };
+
+/** AI 接管 Agent 流式事件（POST /api/admin/ai-race/agent/stream，SSE）。 */
+export interface AiAgentProposal {
+  proposalToken: string; raceId: number; message: string; rows: AiProposalRow[];
+}
+export interface AiAgentEvent {
+  type: 'step' | 'tool' | 'tool_result' | 'text' | 'proposal' | 'search' | 'error' | 'done';
+  text?: string; tool?: string; summary?: string; detail?: string;
+  proposal?: AiAgentProposal; search?: AiSearchResult;
+}
+
+/**
+ * Agent SSE 流式调用：fetch 读取（EventSource 不支持 POST 与 CSRF 头）。
+ * 先取 CSRF 再带 header 发起；事件逐个回调 onEvent，中转慢时靠流式事件保活、不设前端超时。
+ * HTTP 非 2xx 时把状态与响应原文抛出，由界面红色错误卡原样显示。
+ */
+export async function agentStream(
+  messages: AiChatMessage[],
+  model: string | undefined,
+  onEvent: (event: AiAgentEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const csrfRes = await fetch('/api/auth/csrf', { credentials: 'include', headers: { Accept: 'application/json' }, signal });
+  const csrf = await csrfRes.json().catch(() => null) as
+    { code?: number; data?: { token: string; headerName: string } } | null;
+  if (!csrfRes.ok || csrf?.code !== 0 || !csrf.data) throw new Error('无法获取请求校验信息');
+  const res = await fetch('/api/admin/ai-race/agent/stream', {
+    method: 'POST',
+    credentials: 'include',
+    signal,
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      [csrf.data.headerName]: csrf.data.token,
+    },
+    body: JSON.stringify({ messages, model: model || undefined }),
+  });
+  if (res.status === 401) window.dispatchEvent(new Event('studio-session-expired'));
+  if (res.status === 403) window.dispatchEvent(new Event('studio-permissions-changed'));
+  if (!res.ok || !res.body) {
+    const raw = await res.text().catch(() => '');
+    let detail = raw;
+    try { detail = (JSON.parse(raw) as { message?: string }).message || raw; } catch { /* 非 JSON 原样显示 */ }
+    throw new Error(`HTTP ${res.status}${detail ? '：' + detail : ''}`);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  const dispatch = (block: string) => {
+    const data = block.split(/\r?\n/)
+      .filter(line => line.startsWith('data:'))
+      .map(line => line.slice(5).replace(/^ /, ''))
+      .join('\n').trim();
+    if (!data || data === '[DONE]') return;
+    try { onEvent(JSON.parse(data) as AiAgentEvent); } catch { /* 单个事件解析失败不中断整条流 */ }
+  };
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let boundary: number;
+    while ((boundary = buffer.search(/\r?\n\r?\n/)) >= 0) {
+      const block = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary).replace(/^\r?\n\r?\n/, '');
+      if (block.trim()) dispatch(block);
+    }
+  }
+  buffer += decoder.decode();
+  if (buffer.trim()) dispatch(buffer);
+}

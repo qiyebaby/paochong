@@ -4,8 +4,8 @@ import { Alert, Button, Input, Select, Spin, Table, TableColumn, message as toas
 import { errorMessage } from '../../api/client';
 import { raceApi, type Race } from '../../api/race';
 import {
-  AI_RACE_FIELDS, aiRaceApi, aiRaceFieldLabel, formatConfidence, isTrustedRow,
-  type AiChatMessage, type AiCompleteResult, type AiModelSettings, type AiProposalRow,
+  AI_RACE_FIELDS, agentStream, aiRaceApi, aiRaceFieldLabel, formatConfidence, isTrustedRow,
+  type AiAgentEvent, type AiChatMessage, type AiCompleteResult, type AiModelSettings, type AiProposalRow,
   type AiRaceLog, type AiSearchRace, type AiSearchResult,
 } from '../../api/aiRace';
 import AiRaceProposalTable from './AiRaceProposalTable.vue';
@@ -172,13 +172,18 @@ async function applyComplete() {
   finally { applying.value = false; }
 }
 
-// ================= AI 对话 =================
+// ================= AI 对话（Agent SSE 流式：过程行实时追加、回复逐段渲染） =================
+interface ProcessLine {
+  id: string; kind: 'step' | 'tool' | 'tool_result'; text: string; detail?: string;
+}
 interface ChatEntry {
   id: string;
   role: 'user' | 'assistant'; content: string;
   proposalToken?: string | null; rows?: AiProposalRow[]; selected: string[];
   applying?: boolean; applied?: boolean; error?: boolean;
   cards?: SearchCard[];
+  process?: ProcessLine[]; streaming?: boolean;
+  errorText?: string; proposalMessage?: string; searchMessage?: string;
 }
 const chatEntries = ref<ChatEntry[]>([]);
 let entrySeq = 0;
@@ -200,6 +205,8 @@ function isTaskIntent(text: string): boolean {
   return /(补全|补上|完善|检索|查找|搜一下|搜索|查一下|找一下|有哪些|统计|多少场|重复|异常|完整性|缺失|没有.*日期|报名时间|官网)/.test(t)
     || (/(马拉松|半马|全马|赛事)/.test(t) && /(20\d\d|广东|上海|北京|江苏|浙江|福建|山东|四川|湖北|湖南|河南|河北|安徽|江西|陕西|重庆|天津)/.test(t));
 }
+let chatAbort: AbortController | undefined;
+onBeforeUnmount(() => chatAbort?.abort());
 async function sendChat() {
   const text = chatInput.value.trim();
   if (!text || chatting.value) return;
@@ -207,29 +214,58 @@ async function sendChat() {
   chatTaskActive.value = isTaskIntent(text);
   if (chatTaskActive.value) taskPanelClosed.value = false;
   chatEntries.value = [...chatEntries.value, { id: entryId(), role: 'user', content: text, selected: [] }];
+  const history: AiChatMessage[] = chatEntries.value
+    .filter(e => !e.error && !e.errorText && e.content)
+    .map(e => ({ role: e.role, content: e.content }));
+  // 先放一条流式占位回复：过程行与正文都实时追加到它上面，长等待也看得见进度。
+  chatEntries.value = [...chatEntries.value,
+    { id: entryId(), role: 'assistant', content: '', selected: [], process: [], streaming: true }];
+  const entry = chatEntries.value[chatEntries.value.length - 1];
   void scrollChatToBottom();
   chatting.value = true; chatElapsed.start();
-  try {
-    const history: AiChatMessage[] = chatEntries.value.filter(e => !e.error).map(e => ({ role: e.role, content: e.content }));
-    const result = await aiRaceApi.chat(history, selectedModel.value || undefined);
-    const entry: ChatEntry = { id: entryId(), role: 'assistant', content: result.reply || '（无回复内容）', selected: [] };
-    if (result.proposalToken && result.rows?.length) {
-      entry.proposalToken = result.proposalToken;
-      entry.rows = result.rows;
-      entry.selected = result.rows.filter(isTrustedRow).map(r => r.field);
+  chatAbort = new AbortController();
+  const onEvent = (event: AiAgentEvent) => {
+    if (event.type === 'step' || event.type === 'tool' || event.type === 'tool_result') {
+      const label = event.type === 'step'
+        ? (event.text || event.summary || '')
+        : [event.tool, event.summary || event.text].filter(Boolean).join(' — ');
+      if (label) entry.process = [...(entry.process ?? []),
+        { id: entryId(), kind: event.type, text: label, detail: event.detail || undefined }];
+      if (event.type !== 'step' && !chatTaskActive.value) { chatTaskActive.value = true; taskPanelClosed.value = false; }
+    } else if (event.type === 'text') {
+      entry.content += event.text ?? '';
+    } else if (event.type === 'proposal' && event.proposal) {
+      chatTaskActive.value = true; taskPanelClosed.value = false;
+      entry.proposalToken = event.proposal.proposalToken;
+      entry.rows = event.proposal.rows;
+      entry.selected = event.proposal.rows.filter(isTrustedRow).map(r => r.field);
+      entry.proposalMessage = event.proposal.message || undefined;
+    } else if (event.type === 'search' && event.search) {
+      chatTaskActive.value = true; taskPanelClosed.value = false;
+      entry.cards = event.search.races.map(race => ({ race, creating: false, createdId: null, duplicate: false }));
+      entry.searchMessage = event.search.message || undefined;
+    } else if (event.type === 'error') {
+      // 错误原文留在对话里红色显示，不只 toast；已流出的正文/过程行保留。
+      entry.errorText = event.text || event.summary || event.detail || '请求失败';
+      toast.error(entry.errorText, 6);
     }
-    if (result.races?.length)
-      entry.cards = result.races.map(race => ({ race, creating: false, createdId: null, duplicate: false }));
-    chatEntries.value = [...chatEntries.value, entry];
     void scrollChatToBottom();
+  };
+  try {
+    await agentStream(history, selectedModel.value || undefined, onEvent, chatAbort.signal);
+    if (!entry.content && !entry.errorText && !entry.cards?.length && !entry.rows?.length)
+      entry.content = '（无回复内容）';
   } catch (e) {
-    // 失败也作为一条 AI 回复留在对话里，红色显示中转返回的 HTTP 状态/错误原文/地址/模型，不只 toast。
-    const detail = errorMessage(e);
-    chatEntries.value = [...chatEntries.value, { id: entryId(), role: 'assistant', content: detail, selected: [], error: true }];
-    toast.error(detail, 6);
+    if ((e as Error)?.name !== 'AbortError' && !entry.errorText) {
+      entry.errorText = errorMessage(e);
+      toast.error(entry.errorText, 6);
+    }
+  }
+  finally {
+    entry.streaming = false;
+    chatting.value = false; chatTaskActive.value = false; chatElapsed.stop();
     void scrollChatToBottom();
   }
-  finally { chatting.value = false; chatTaskActive.value = false; chatElapsed.stop(); }
 }
 async function applyChatProposal(entry: ChatEntry) {
   if (!entry.proposalToken || !entry.selected.length || entry.applying || entry.applied) return;
@@ -266,7 +302,7 @@ function normalizeEntries(entries: ChatEntry[] | undefined): ChatEntry[] {
   (entries ?? []).forEach((e, i) => {
     const id = e.id || 'legacy-' + i + '-' + e.role;
     if (seen.has(id)) return; // 恢复时按消息 id 去重，避免重复追加渲染
-    seen.add(id); out.push({ ...e, id, selected: e.selected ?? [] });
+    seen.add(id); out.push({ ...e, id, selected: e.selected ?? [], process: e.process ?? [], streaming: false });
   });
   return out;
 }
@@ -285,7 +321,10 @@ function snapshotSession() {
   const title = (chatEntries.value.find(e => e.role === 'user')?.content || prompt.value || '新对话').slice(0, 24);
   const current: AiSession = { id: activeSessionId.value || String(Date.now()), title,
     updatedAt: Date.now(), mode: activeTab.value, prompt: prompt.value,
-    chatEntries: normalizeEntries(JSON.parse(JSON.stringify(chatEntries.value)) as ChatEntry[]) };
+    // 过程行详情截断后落本地，避免长工具输出撑爆 localStorage；页面内仍看完整版。
+    chatEntries: normalizeEntries((JSON.parse(JSON.stringify(chatEntries.value)) as ChatEntry[])
+      .map(e => ({ ...e, process: (e.process ?? []).map(line =>
+        ({ ...line, detail: line.detail ? line.detail.slice(0, 4000) : undefined })) }))) };
   activeSessionId.value = current.id;
   sessions.value = [current, ...sessions.value.filter(s => s.id !== current.id)].slice(0, 30);
   persistSessions();
@@ -586,11 +625,24 @@ onMounted(() => {
           <template v-else>
             <div class="avatar ai-avatar"><StudioIcon name="run" /></div>
             <div class="msg-body">
-              <div class="msg-name">跑虫 AI</div>
-              <div v-if="entry.error" class="error-card"><strong>请求失败</strong><p>{{ entry.content }}</p></div>
-              <div v-else class="md" v-html="renderMarkdown(entry.content)" />
+              <div class="msg-name">跑虫 AI <span v-if="entry.streaming" class="thinking"><i /><i /><i /></span></div>
+              <div v-if="entry.process?.length" class="process-lines">
+                <template v-for="line in entry.process" :key="line.id">
+                  <details v-if="line.detail" class="process-line" :class="line.kind">
+                    <summary><span class="process-mark">{{ line.kind === 'tool' ? '▸' : line.kind === 'tool_result' ? '✓' : '›' }}</span>{{ line.text }}</summary>
+                    <pre>{{ line.detail }}</pre>
+                  </details>
+                  <div v-else class="process-line" :class="line.kind">
+                    <span class="process-mark">{{ line.kind === 'tool' ? '▸' : line.kind === 'tool_result' ? '✓' : '›' }}</span>{{ line.text }}
+                  </div>
+                </template>
+              </div>
+              <div v-if="entry.content && !entry.error" class="md" v-html="renderMarkdown(entry.content)" />
+              <div v-if="entry.error || entry.errorText" class="error-card"><strong>请求失败</strong><p>{{ entry.errorText || entry.content }}</p></div>
+              <p v-if="entry.streaming" class="stream-wait">正在处理，已等待 {{ chatElapsed.seconds }} 秒，中转站较慢时会一直等待，请勿重复提交。</p>
               <div v-if="entry.rows?.length" class="confirm-card">
                 <div class="confirm-head"><StudioIcon name="pen" /><strong>修改确认</strong><span>勾选后应用，未勾选不写入</span></div>
+                <p v-if="entry.proposalMessage" class="result-message">{{ entry.proposalMessage }}</p>
                 <AiRaceProposalTable v-model:selected="entry.selected" :rows="entry.rows" :disabled="entry.applied" />
                 <div class="card-actions">
                   <span v-if="entry.applied" class="tag success">已应用</span>
@@ -599,6 +651,7 @@ onMounted(() => {
                   </Button>
                 </div>
               </div>
+              <p v-if="entry.searchMessage && entry.cards?.length" class="result-message">{{ entry.searchMessage }}</p>
               <div v-for="(card, j) in entry.cards ?? []" :key="j" class="chat-race">
                 <div class="chat-race-main">
                   <strong>{{ card.race.fields.name || '未命名赛事' }}</strong>
@@ -613,8 +666,8 @@ onMounted(() => {
         </div>
       </template>
 
-      <!-- 执行步骤：真实状态（已提交/执行中/待执行），不造假进度 -->
-      <section v-if="busy" class="msg-row assistant">
+      <!-- 执行步骤：检索/补全的真实状态；聊天走流式占位回复内的过程行，不再重复一块 -->
+      <section v-if="searching || completing" class="msg-row assistant">
         <div class="avatar ai-avatar"><StudioIcon name="run" /></div>
         <div class="msg-body">
           <div class="msg-name">跑虫 AI <span class="thinking"><i /><i /><i /></span></div>
@@ -753,6 +806,17 @@ onMounted(() => {
 .msg-name{font-size:13px;font-weight:650;margin-bottom:7px;display:flex;align-items:center;gap:9px}
 .user-bubble{background:var(--green-soft);color:var(--text);padding:12px 17px;border-radius:18px 18px 5px 18px;font-size:14.5px;line-height:1.65;max-width:640px;overflow-wrap:anywhere;white-space:pre-wrap}
 .msg-text{font-size:14px}
+/* Agent 终端式过程行：等宽小字、弱化底色，detail 可折叠展开 */
+.process-lines{background:var(--soft);border:1px solid var(--border);border-radius:11px;padding:9px 13px;margin-bottom:11px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.75;color:var(--muted);overflow-wrap:anywhere}
+.process-line{display:block}
+.process-line.tool{color:var(--text)}
+.process-line.tool_result{color:var(--green)}
+.process-mark{display:inline-block;width:16px;flex-shrink:0}
+details.process-line summary{cursor:pointer;list-style:none}
+details.process-line summary::-webkit-details-marker{display:none}
+details.process-line summary:hover{color:var(--green)}
+details.process-line pre{margin:5px 0 7px 16px;padding:9px 11px;background:var(--surface);border:1px solid var(--border);border-radius:8px;font-size:12px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto;color:var(--text)}
+.stream-wait{font-size:12.5px;color:var(--muted);margin-top:9px}
 .thinking{display:inline-flex;gap:4px}
 .thinking i{width:6px;height:6px;border-radius:50%;background:var(--green);animation:blink 1.2s infinite}
 .thinking i:nth-child(2){animation-delay:.2s}.thinking i:nth-child(3){animation-delay:.4s}
