@@ -138,7 +138,8 @@ public class AiRaceService {
                                List<String> changedFields, String message) {
         @JsonProperty public List<String> appliedFields() { return changedFields; }
     }
-    public record CreateOutcome(boolean created, boolean duplicate, Long raceId, Long existingRaceId,
+    public record CreateOutcome(boolean created, boolean duplicate, boolean updated, Long raceId,
+                                Long existingRaceId, List<String> changedFields,
                                 List<String> notes, String message) {}
     public record ChatOutcome(String reply, String action, Map<String, Object> data,
                               CompleteOutcome proposal, SearchOutcome search) {
@@ -650,9 +651,36 @@ public class AiRaceService {
         if (clean.getOrDefault("name", "").isBlank())
             throw new ApiException(400, "赛事名称必填");
         Long duplicateId = findDuplicateId(races.adminList(null), clean.get("name"), clean.get("raceDate"));
-        if (duplicateId != null)
-            return new CreateOutcome(false, true, duplicateId, duplicateId, validated.notes(),
-                "库中已存在同名同日期赛事（ID " + duplicateId + "），未重复创建；如需补全请对该赛事用 AI 补全");
+        if (duplicateId != null) {
+            // 一键入库已有赛事：自动替换更新查到的可信字段，未查到的不清空
+            Map<String, Object> row = raceRow(duplicateId);
+            Map<String, String> current = rowFields(row);
+            Map<String, String> merged = new LinkedHashMap<>(current);
+            clean.forEach((k, v) -> { if (v != null && !v.isBlank()) merged.put(k, v); });
+            List<String> imageNotes = new ArrayList<>();
+            PreparedImages prep = prepareImages(merged, clean.keySet(), imageNotes);
+            races.adminUpdate(duplicateId, toInput(merged,
+                prep.imageValue() != null ? prep.imageValue() : str(row.get("image_url")),
+                str(row.get("series_key"))));
+            if (clean.containsKey("routeMapUrl"))
+                writeRouteOfficial(duplicateId, merged, prep.routeOfficialValue(), imageNotes);
+            Map<String, String> after = rowFields(raceRow(duplicateId));
+            List<String> changed = new ArrayList<>();
+            for (String field : FIELDS.keySet()) {
+                String oldValue = current.getOrDefault(field, "");
+                String newValue = after.getOrDefault(field, "");
+                if (!oldValue.equals(newValue)) {
+                    changed.add(field);
+                    log(actor, "UPDATE", duplicateId, field, oldValue, newValue,
+                        clean.getOrDefault("sourceUrl", ""), "AI 检索一键入库自动替换");
+                }
+            }
+            List<String> notes = new ArrayList<>(validated.notes()); notes.addAll(imageNotes);
+            return new CreateOutcome(false, true, true, duplicateId, duplicateId, changed, notes,
+                changed.isEmpty() ? "库中已有该赛事（ID " + duplicateId + "），数据一致无变更"
+                    : "库中已有该赛事（ID " + duplicateId + "），已自动替换更新 " + changed.size() + " 个字段"
+                        + (imageNotes.isEmpty() ? "" : "；" + String.join("；", imageNotes)));
+        }
         List<String> imageNotes = new ArrayList<>();
         PreparedImages prep = prepareImages(clean, clean.keySet(), imageNotes);
         long raceId = races.adminCreate(toInput(clean, prep.imageValue(),
@@ -670,7 +698,7 @@ public class AiRaceService {
                 clean.getOrDefault("sourceUrl", ""), "AI 检索候选确认入库（宣传主图）");
         List<String> notes = new ArrayList<>(validated.notes());
         notes.addAll(imageNotes);
-        return new CreateOutcome(true, false, raceId, null, notes,
+        return new CreateOutcome(true, false, false, raceId, null, List.of(), notes,
             "赛事已入库（ID " + raceId + "）"
                 + (imageNotes.isEmpty() ? "" : "；" + String.join("；", imageNotes)));
     }
@@ -1122,10 +1150,10 @@ public class AiRaceService {
         // create：复用入库去重（同核心名同日期已存在则跳过不重复建）
         CreateOutcome created = create(fields, actor);
         if (created.duplicate()) {
-            log(actor, "BATCH_SKIP", created.existingRaceId(), null, null, name, null,
-                "批量入库：库中已存在同名同日期赛事，跳过");
-            return new BatchItemResult(name, "SKIPPED", created.existingRaceId(), List.of(),
-                "库中已存在同名同日期赛事（#" + created.existingRaceId() + "），跳过未重复入库");
+            log(actor, "BATCH_UPDATE", created.existingRaceId(), null, null, name, null,
+                "批量入库：库中已有，自动替换更新");
+            return new BatchItemResult(name, created.changedFields().isEmpty() ? "SKIPPED" : "UPDATED",
+                created.existingRaceId(), created.changedFields(), created.message());
         }
         log(actor, "BATCH_CREATE", created.raceId(), null, null, name, fields.get("sourceUrl"),
             "批量更新清单确认入库");

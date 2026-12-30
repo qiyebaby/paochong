@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
+const router = useRouter();
 import { Alert, Button, Input, Select, Spin, Table, TableColumn, message as toast } from 'ant-design-vue';
 import { errorMessage } from '../../api/client';
 import { raceApi, type Race } from '../../api/race';
@@ -111,9 +113,9 @@ async function createFromCard(card: SearchCard) {
   try {
     const result = await aiRaceApi.create(card.race.fields);
     card.createdId = result.raceId; card.duplicate = result.duplicate;
-    toast.success(result.duplicate
-      ? `库中已有该赛事（#${result.raceId}），未重复入库`
-      : `已入库：${String(card.race.fields.name ?? '赛事')}（#${result.raceId}）`);
+    toast.success(result.message || (result.updated
+      ? `已自动替换更新（#${result.raceId}）`
+      : `已入库：${String(card.race.fields.name ?? '赛事')}（#${result.raceId}）`));
     void loadLogs(); void loadRaces();
   } catch (e) { toast.error(errorMessage(e), 6); }
   finally { card.creating = false; }
@@ -645,7 +647,7 @@ onMounted(() => {
           <section v-for="(card, i) in searchCards" :key="i" class="panel section race-card">
             <div class="race-card-head">
               <div><h2>{{ card.race.fields.name || '未命名赛事' }}</h2><p v-if="card.race.note">{{ card.race.note }}</p></div>
-              <span v-if="card.createdId" class="tag success">{{ card.duplicate ? '已在库中' : '已入库' }} #{{ card.createdId }}</span>
+              <span v-if="card.createdId" class="tag success">{{ card.duplicate ? '已更新替换' : '已入库' }} #{{ card.createdId }}</span>
               <span v-else-if="card.race.existingRaceId" class="tag warn">库中已有 #{{ card.race.existingRaceId }}</span>
               <span v-else class="tag neutral">新赛事</span>
             </div>
@@ -667,9 +669,9 @@ onMounted(() => {
               </div>
             </div>
             <div class="card-actions">
-              <Button v-if="card.race.existingRaceId && !card.createdId" @click="goComplete(card.race.existingRaceId)">去数据补全</Button>
+              <Button v-if="card.createdId" @click="router.push('/races/' + card.createdId)">查看赛事</Button>
               <Button v-if="!card.createdId" type="primary" :loading="card.creating" :disabled="!configured" @click="createFromCard(card)">
-                {{ card.race.existingRaceId ? '仍要确认入库' : '确认入库' }}
+                {{ card.race.existingRaceId ? '一键更新替换' : '一键入库' }}
               </Button>
             </div>
           </section>
@@ -805,9 +807,9 @@ onMounted(() => {
                   <strong>{{ card.race.fields.name || '未命名赛事' }}</strong>
                   <span class="chat-race-meta">{{ [card.race.fields.raceDate, card.race.fields.province, card.race.fields.city, card.race.fields.events].filter(Boolean).join(' · ') }}</span>
                   <span v-if="card.race.existingRaceId && !card.createdId" class="tag warn">库中已有 #{{ card.race.existingRaceId }}</span>
-                  <span v-if="card.createdId" class="tag success">{{ card.duplicate ? '已在库中' : '已入库' }} #{{ card.createdId }}</span>
+                  <span v-if="card.createdId" class="tag success">{{ card.duplicate ? '已更新替换' : '已入库' }} #{{ card.createdId }}</span>
                 </div>
-                <Button v-if="!card.createdId" size="small" type="primary" :loading="card.creating" :disabled="!configured" @click="createFromCard(card)">确认入库</Button>
+                <Button v-if="!card.createdId" size="small" type="primary" :loading="card.creating" :disabled="!configured" @click="createFromCard(card)">一键入库</Button>
               </div>
             </div>
           </template>
