@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import { Alert, Button, Empty, Input, InputNumber, Modal, Select, Slider, Spin, Switch, Table, Tag, message } from 'ant-design-vue';
+import { Alert, Button, Empty, Input, InputNumber, Modal, Pagination, Select, Slider, Spin, Switch, Table, Tag, message } from 'ant-design-vue';
 import { posterApi, parseConfig, renderPoster, mockPosterData, newElement, buildPosterExport, parsePosterImport,
   POSTER_CATEGORIES, POSTER_FIELDS, POSTER_FONT_PRESETS, fieldLabel,
   type PosterConfig, type PosterElement, type PosterImportResult, type PosterTemplate } from '../../api/poster';
@@ -28,12 +28,23 @@ function markSaved() { savedSnapshot.value = JSON.stringify({ form, config: conf
 const selected = computed(() => config.value.elements.find(e => e.elementId === selectedId.value));
 const layers = computed(() => [...config.value.elements].sort((a, b) => (b.zIndex ?? 0) - (a.zIndex ?? 0)));
 const columns = [
-  { title: '预览', key: 'preview', width: 84 }, { title: '模板名称', dataIndex: 'name' },
-  { title: '编号', dataIndex: 'code' }, { title: '分类', dataIndex: 'category' },
-  { title: '尺寸', key: 'size' }, { title: '排序', dataIndex: 'sortOrder', width: 70 },
-  { title: '状态', key: 'enabled', width: 90 }, { title: '更新时间', dataIndex: 'updatedAt', width: 160 },
+  { title: '预览', key: 'preview', width: 84 }, { title: '模板名称', key: 'name' },
+  { title: '分类', key: 'category', width: 120 },
+  { title: '尺寸', key: 'size', width: 120 }, { title: '排序', dataIndex: 'sortOrder', width: 70 },
+  { title: '状态', key: 'enabled', width: 110 }, { title: '更新时间', key: 'updatedAt', width: 170 },
   { title: '操作', key: 'actions', width: 380 },
 ];
+const CATEGORY_COLORS: Record<string, string> = {
+  '专业运动': 'green', '自然摄影': 'cyan', '极简风格': 'default', '科技运动': 'blue',
+  '复古纪念': 'orange', '卡通趣味': 'magenta', '动漫风格': 'purple', '山野探索': 'lime', '通用': 'geekblue',
+};
+const page = ref(1); const pageSize = ref(10);
+const pagedList = computed(() => list.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value));
+async function drawThumbs() {
+  await nextTick();
+  for (const t of pagedList.value) { const c = thumbRefs.get(t.id); if (c) await renderPoster(c, parseConfig(t), mock, null); }
+}
+watch([page, pageSize], () => void drawThumbs());
 const FIELD_ICONS: Record<string, StudioIconName> = {
   distance: 'run', duration: 'clock', avgPace: 'gauge', bestPace: 'zap', avgHeartRate: 'heart',
   maxHeartRate: 'heart', avgCadence: 'footprints', avgStride: 'footprints', calories: 'flame',
@@ -61,8 +72,8 @@ async function load() {
     if (categoryFilter.value) params.category = categoryFilter.value;
     if (statusFilter.value) params.enabled = statusFilter.value;
     list.value = await posterApi.adminList(params);
-    await nextTick();
-    for (const t of list.value) { const c = thumbRefs.get(t.id); if (c) await renderPoster(c, parseConfig(t), mock, null); }
+    page.value = 1;
+    await drawThumbs();
   } catch (e) { message.error(errorMessage(e)); }
   finally { loading.value = false; }
 }
@@ -360,12 +371,17 @@ const boxStyle = (el: PosterElement) => ({
         <Button type="primary" @click="startCreate">新增模板</Button>
       </div>
       <Spin :spinning="loading">
-        <Table :data-source="list" :columns="columns" row-key="id" :pagination="{ pageSize: 10 }">
+        <Table :data-source="pagedList" :columns="columns" row-key="id" :pagination="false">
           <template #bodyCell="{ column, record }">
             <template v-if="column.key === 'preview'">
               <canvas :ref="(el: any) => { if (el) thumbRefs.set(record.id, el); }" width="1080" height="1440" class="thumb"></canvas>
             </template>
-            <template v-else-if="column.key === 'size'">{{ record.width }}×{{ record.height }}</template>
+            <template v-else-if="column.key === 'name'">
+              <div class="tpl-name">{{ record.name }}</div><div class="tpl-code">{{ record.code }}</div>
+            </template>
+            <template v-else-if="column.key === 'category'"><Tag :color="CATEGORY_COLORS[record.category] || 'default'">{{ record.category || '通用' }}</Tag></template>
+            <template v-else-if="column.key === 'size'"><Tag>{{ record.width }}×{{ record.height }}</Tag></template>
+            <template v-else-if="column.key === 'updatedAt'"><span class="tpl-time">{{ String(record.updatedAt || '').replace('T', ' ').slice(0, 16) }}</span></template>
             <template v-else-if="column.key === 'enabled'">
               <Switch :checked="record.enabled" checked-children="启用" un-checked-children="停用" @change="(v: any) => toggle(record as PosterTemplate, !!v)" />
             </template>
@@ -379,6 +395,11 @@ const boxStyle = (el: PosterElement) => ({
             </template>
           </template>
         </Table>
+        <div v-if="list.length" class="poster-admin-pager">
+          <span>共 {{ list.length }} 个模板</span>
+          <Pagination v-model:current="page" v-model:page-size="pageSize" :total="list.length"
+            :page-size-options="['10', '20', '50']" show-size-changer size="small" />
+        </div>
         <Empty v-if="!loading && !list.length" description="暂无海报模板" />
       </Spin>
     </template>

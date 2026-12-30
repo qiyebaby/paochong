@@ -29,7 +29,7 @@ export interface PosterTemplate {
 }
 export interface PosterData { values: Record<string, { value: string; unit: string } | null>; route: { latitude: number; longitude: number }[][]; }
 
-export const POSTER_CATEGORIES = ['专业运动', '自然摄影', '卡通趣味', '极简风格', '科技运动', '动漫风格', '山野探索', '复古纪念'];
+export const POSTER_CATEGORIES = ['专业运动', '自然摄影', '卡通趣味', '极简风格', '科技运动', '动漫风格', '山野探索', '复古纪念', '通用'];
 export const POSTER_FIELDS: { code: string; label: string; unit: string }[] = [
   { code: 'distance', label: '运动距离', unit: 'km' }, { code: 'duration', label: '总用时', unit: '' },
   { code: 'avgPace', label: '平均配速', unit: '/km' }, { code: 'bestPace', label: '最快配速', unit: '/km' },
