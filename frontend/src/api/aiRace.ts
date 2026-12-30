@@ -154,14 +154,14 @@ export const aiRaceApi = {
   saveModelSettings: (body: AiModelSettingsInput) =>
     send<AiModelSettings>('PUT', '/admin/settings/ai-model', body),
   testModel: () => send<AiModelTestResult>('POST', '/admin/settings/ai-model/test', {}, { timeout: 25000 }),
-  search: (prompt: string, model?: string) =>
-    send<AiSearchResult>('POST', '/admin/ai-race/search', { prompt, model: model || undefined }, { timeout: AI_TIMEOUT }),
+  searchStream: (prompt: string, model: string | undefined, onProgress: (t: string) => void, signal?: AbortSignal) =>
+    taskStream<AiSearchResult>('/api/admin/ai-race/search/stream', { prompt, model: model || undefined }, onProgress, signal),
   complete: (raceId: number, model?: string) =>
     send<AiCompleteResult>('POST', '/admin/ai-race/complete', { raceId, model: model || undefined }, { timeout: AI_TIMEOUT }),
-  completeBatch: (raceIds: number[], model?: string) =>
-    send<AiCompleteBatchResult>('POST', '/admin/ai-race/complete-batch', { raceIds, model: model || undefined }, { timeout: AI_TIMEOUT }),
-  batchSearch: (body: { prompt?: string; year?: number; month?: number; province?: string; model?: string }) =>
-    send<AiBatchResult>('POST', '/admin/ai-race/batch-search', body, { timeout: AI_TIMEOUT }),
+  completeBatchStream: (raceIds: number[], model: string | undefined, onProgress: (t: string) => void, signal?: AbortSignal) =>
+    taskStream<AiCompleteBatchResult>('/api/admin/ai-race/complete-batch/stream', { raceIds, model: model || undefined }, onProgress, signal),
+  batchSearchStream: (body: { prompt?: string; year?: number; month?: number; province?: string; model?: string }, onProgress: (t: string) => void, signal?: AbortSignal) =>
+    taskStream<AiBatchResult>('/api/admin/ai-race/batch-search/stream', body, onProgress, signal),
   batchExecute: (items: { mode: 'create' | 'update'; existingRaceId: number | null;
       fields: AiRaceFields; fieldSources: Record<string, AiFieldSource> }[]) =>
     send<AiBatchExecuteResult>('POST', '/admin/ai-race/batch-execute', { items }, { timeout: AI_TIMEOUT }),
@@ -258,4 +258,56 @@ export async function agentStream(
   }
   buffer += decoder.decode();
   if (buffer.trim()) dispatch(buffer);
+}
+
+/** 非对话任务流式进度：只回调当前进行中状态一行，result 为终结果，error 原文抛出，可 AbortSignal 取消。 */
+export async function taskStream<T>(path: string, body: unknown,
+  onProgress: (text: string) => void, signal?: AbortSignal): Promise<T> {
+  const csrfRes = await fetch('/api/auth/csrf', { credentials: 'include', headers: { Accept: 'application/json' }, signal });
+  const csrf = await csrfRes.json().catch(() => null) as
+    { code?: number; data?: { token: string; headerName: string } } | null;
+  if (!csrfRes.ok || csrf?.code !== 0 || !csrf.data) throw new Error('无法获取请求校验信息');
+  const res = await fetch(path, {
+    method: 'POST', credentials: 'include', signal,
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream',
+      [csrf.data.headerName]: csrf.data.token },
+    body: JSON.stringify(body),
+  });
+  if (res.status === 401) window.dispatchEvent(new Event('studio-session-expired'));
+  if (res.status === 403) window.dispatchEvent(new Event('studio-permissions-changed'));
+  if (!res.ok || !res.body) {
+    const raw = await res.text().catch(() => '');
+    let detail = raw;
+    try { detail = (JSON.parse(raw) as { message?: string }).message || raw; } catch { /* 原样 */ }
+    throw new Error(`HTTP ${res.status}${detail ? '：' + detail : ''}`);
+  }
+  const reader = res.body.getReader(); const decoder = new TextDecoder();
+  let buffer = ''; let result: T | undefined; let failure = '';
+  const dispatch = (block: string) => {
+    const data = block.split(/\r?\n/).filter(l => l.startsWith('data:'))
+      .map(l => l.slice(5).replace(/^ /, '')).join('\n').trim();
+    if (!data || data === '[DONE]') return;
+    try {
+      const ev = JSON.parse(data) as { type?: string; text?: string; result?: T };
+      if (ev.type === 'progress' && ev.text) onProgress(ev.text);
+      else if (ev.type === 'result') result = ev.result;
+      else if (ev.type === 'error') failure = ev.text || '请求失败';
+    } catch { /* 单事件失败不中断 */ }
+  };
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let boundary: number;
+    while ((boundary = buffer.search(/\r?\n\r?\n/)) >= 0) {
+      const block = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary).replace(/^\r?\n\r?\n/, '');
+      if (block.trim()) dispatch(block);
+    }
+  }
+  buffer += decoder.decode();
+  if (buffer.trim()) dispatch(buffer);
+  if (failure) throw new Error(failure);
+  if (result === undefined) throw new Error('未收到结果（连接已结束），请重试');
+  return result;
 }
