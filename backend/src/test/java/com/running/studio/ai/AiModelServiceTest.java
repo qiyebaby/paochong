@@ -492,4 +492,28 @@ class AiModelServiceTest {
         assertEquals("ok", service.chatAgent(List.of(Message.user("hi")), tools, null).text());
         assertEquals(2, sent.size(), "Agent 429 应退避重试");
     }
+
+    @Test void truncatedSseRetriesNonStream() throws Exception {
+        // Clark 实测 2027 清远：HTTP200 只有 event: response.created/in_progress 开头，流被截断内容为空
+        List<Request> sent = new ArrayList<>();
+        AiModelService service = new AiModelService(
+            () -> new Config("RESPONSES", "https://relay.example.com", "sk-test", "gpt-x", 30, 0, null), json,
+            request -> {
+                sent.add(request);
+                if (sent.size() == 1) return new Response(200,
+                    "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"status\":\"in_progress\"}}\n\n");
+                return new Response(200,
+                    "{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}]}");
+            });
+        assertEquals("ok", service.chat(List.of(Message.user("hi")), false),
+            "截断 SSE 应改非流式重试成功");
+        assertEquals(2, sent.size());
+        assertTrue(json.readTree(sent.get(0).body()).path("stream").asBoolean(), "首次流式");
+        assertFalse(json.readTree(sent.get(1).body()).path("stream").asBoolean(),
+            "空内容后改 stream=false 非流式重试");
+        assertTrue(AiModelService.isIncompleteSse(
+            "event: response.created\ndata: {\"type\":\"response.created\"}\n\n", null));
+        assertFalse(AiModelService.isIncompleteSse(
+            "event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n", null));
+    }
 }
