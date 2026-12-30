@@ -78,11 +78,15 @@ public class AiModelSettingsService {
         var values = jdbc.query("SELECT setting_value FROM sys_setting WHERE setting_key=?",
             (row, index) -> row.getString(1), SETTING);
         if (values.isEmpty() || values.get(0) == null)
-            return new Saved(FORMAT_OPENAI, DEFAULT_OPENAI_BASE, "", "",
+            return new Saved(FORMAT_RESPONSES, DEFAULT_OPENAI_BASE, "", "",
                 DEFAULT_TIMEOUT_SECONDS, DEFAULT_MAX_RETRIES, DEFAULT_TEMPERATURE, DEFAULT_USER_AGENT, 0, null);
         try {
             Saved saved = json.readValue(values.get(0), Saved.class);
-            String format = FORMATS.contains(saved.format()) ? saved.format() : FORMAT_OPENAI;
+            String format = FORMATS.contains(saved.format()) ? saved.format() : FORMAT_RESPONSES;
+            // 存量迁移：anyrouter 的模型只走 Responses（chat/completions 返回 503 无渠道，云端实测），自动切形式。
+            if (FORMAT_OPENAI.equals(format) && saved.baseUrl() != null
+                    && saved.baseUrl().toLowerCase().contains("anyrouter.top"))
+                format = FORMAT_RESPONSES;
             return new Saved(format,
                 blank(saved.baseUrl()) ? defaultBase(format) : normalizeBase(saved.baseUrl()),
                 saved.keyCiphertext() == null ? "" : saved.keyCiphertext(),

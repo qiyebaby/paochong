@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { Alert, Button, Input, Select, Spin, Table, TableColumn, message as toast } from 'ant-design-vue';
 import { errorMessage } from '../../api/client';
 import { raceApi, type Race } from '../../api/race';
@@ -172,12 +172,21 @@ async function applyComplete() {
 
 // ================= AI 对话 =================
 interface ChatEntry {
+  id: string;
   role: 'user' | 'assistant'; content: string;
   proposalToken?: string | null; rows?: AiProposalRow[]; selected: string[];
   applying?: boolean; applied?: boolean;
   cards?: SearchCard[];
 }
 const chatEntries = ref<ChatEntry[]>([]);
+let entrySeq = 0;
+function entryId() { return Date.now().toString(36) + '-' + (++entrySeq).toString(36); }
+const chatScroll = ref<HTMLElement>();
+async function scrollChatToBottom() {
+  await nextTick();
+  const el = chatScroll.value;
+  if (el) el.scrollTop = el.scrollHeight;
+}
 const chatInput = ref('');
 const chatting = ref(false);
 // 当前聊天是否为明确任务（检索/补全/查询）：普通对话不显示步骤与右侧面板
@@ -195,12 +204,13 @@ async function sendChat() {
   chatInput.value = '';
   chatTaskActive.value = isTaskIntent(text);
   if (chatTaskActive.value) taskPanelClosed.value = false;
-  chatEntries.value = [...chatEntries.value, { role: 'user', content: text, selected: [] }];
+  chatEntries.value = [...chatEntries.value, { id: entryId(), role: 'user', content: text, selected: [] }];
+  void scrollChatToBottom();
   chatting.value = true; chatElapsed.start();
   try {
     const history: AiChatMessage[] = chatEntries.value.map(e => ({ role: e.role, content: e.content }));
     const result = await aiRaceApi.chat(history, selectedModel.value || undefined);
-    const entry: ChatEntry = { role: 'assistant', content: result.reply || '（无回复内容）', selected: [] };
+    const entry: ChatEntry = { id: entryId(), role: 'assistant', content: result.reply || '（无回复内容）', selected: [] };
     if (result.proposalToken && result.rows?.length) {
       entry.proposalToken = result.proposalToken;
       entry.rows = result.rows;
@@ -209,6 +219,7 @@ async function sendChat() {
     if (result.races?.length)
       entry.cards = result.races.map(race => ({ race, creating: false, createdId: null, duplicate: false }));
     chatEntries.value = [...chatEntries.value, entry];
+    void scrollChatToBottom();
   } catch (e) { toast.error(errorMessage(e), 6); }
   finally { chatting.value = false; chatTaskActive.value = false; chatElapsed.stop(); }
 }
@@ -241,6 +252,24 @@ const SESSION_KEY = 'paochong-ai-race-sessions';
 const sessions = ref<AiSession[]>([]);
 const activeSessionId = ref('');
 const showLogs = ref(false);
+let restoringSession = false;
+function normalizeEntries(entries: ChatEntry[] | undefined): ChatEntry[] {
+  const seen = new Set<string>(); const out: ChatEntry[] = [];
+  (entries ?? []).forEach((e, i) => {
+    const id = e.id || 'legacy-' + i + '-' + e.role;
+    if (seen.has(id)) return; // 恢复时按消息 id 去重，避免重复追加渲染
+    seen.add(id); out.push({ ...e, id, selected: e.selected ?? [] });
+  });
+  return out;
+}
+function normalizeSessions(list: AiSession[]): AiSession[] {
+  const seen = new Set<string>(); const out: AiSession[] = [];
+  for (const item of list ?? []) {
+    if (!item?.id || seen.has(item.id)) continue;
+    seen.add(item.id); out.push({ ...item, chatEntries: normalizeEntries(item.chatEntries) });
+  }
+  return out.slice(0, 30);
+}
 function persistSessions() {
   try { localStorage.setItem(SESSION_KEY, JSON.stringify(sessions.value.slice(0, 30))); } catch { /* 本地存储不可用时忽略 */ }
 }
@@ -248,30 +277,34 @@ function snapshotSession() {
   const title = (chatEntries.value.find(e => e.role === 'user')?.content || prompt.value || '新对话').slice(0, 24);
   const current: AiSession = { id: activeSessionId.value || String(Date.now()), title,
     updatedAt: Date.now(), mode: activeTab.value, prompt: prompt.value,
-    chatEntries: JSON.parse(JSON.stringify(chatEntries.value)) as ChatEntry[] };
+    chatEntries: normalizeEntries(JSON.parse(JSON.stringify(chatEntries.value)) as ChatEntry[]) };
   activeSessionId.value = current.id;
   sessions.value = [current, ...sessions.value.filter(s => s.id !== current.id)].slice(0, 30);
   persistSessions();
 }
 function newSession() {
+  restoringSession = true;
   activeSessionId.value = String(Date.now());
   chatEntries.value = []; chatInput.value = ''; prompt.value = '';
   searchResult.value = undefined; searchCards.value = []; proposal.value = undefined; taskPanelClosed.value = false;
   activeTab.value = 'chat';
+  void nextTick(() => { restoringSession = false; });
 }
 function openSession(session: AiSession) {
+  restoringSession = true; // 恢复期间不触发快照，避免会话被重复保存/置顶
   activeSessionId.value = session.id;
   activeTab.value = session.mode;
   prompt.value = session.prompt || '';
-  chatEntries.value = JSON.parse(JSON.stringify(session.chatEntries || [])) as ChatEntry[];
+  chatEntries.value = normalizeEntries(JSON.parse(JSON.stringify(session.chatEntries || [])) as ChatEntry[]);
   searchResult.value = undefined; searchCards.value = []; proposal.value = undefined;
+  void nextTick(() => { restoringSession = false; void scrollChatToBottom(); });
 }
 function removeSession(id: string) {
   sessions.value = sessions.value.filter(s => s.id !== id);
   persistSessions();
   if (activeSessionId.value === id) newSession();
 }
-watch([chatEntries, prompt, activeTab], () => { if (chatEntries.value.length || prompt.value) snapshotSession(); }, { deep: true });
+watch([chatEntries, prompt, activeTab], () => { if (!restoringSession && (chatEntries.value.length || prompt.value)) snapshotSession(); }, { deep: true });
 
 // ================= 快捷卡片 =================
 const quickCards = [
@@ -391,7 +424,7 @@ function renderMarkdown(text: string): string {
 }
 
 onMounted(() => {
-  try { sessions.value = JSON.parse(localStorage.getItem(SESSION_KEY) || '[]') as AiSession[]; } catch { sessions.value = []; }
+  try { sessions.value = normalizeSessions(JSON.parse(localStorage.getItem(SESSION_KEY) || '[]') as AiSession[]); } catch { sessions.value = []; }
   void loadModel(); void loadRaces(); void loadLogs();
 });
 </script>
@@ -429,6 +462,7 @@ onMounted(() => {
         </span>
       </div>
 
+      <div ref="chatScroll" class="chat-scroll">
       <Alert v-if="modelError" type="error" show-icon class="page-alert" :message="'读取 AI 模型配置失败：' + modelError">
         <template #action><Button size="small" :loading="modelLoading" @click="loadModel">重试</Button></template>
       </Alert>
@@ -437,10 +471,8 @@ onMounted(() => {
         <template #action><RouterLink to="/admin/settings?tab=ai-model"><Button size="small" type="primary">去系统配置</Button></RouterLink></template>
       </Alert>
 
-      <div class="quick-grid">
-        <button v-for="card in quickCards" :key="card.key" class="quick-card"
-          :class="{ on: (card.key === 'search' && activeTab === 'search') || (card.key === 'complete' && activeTab === 'complete') }"
-          @click="runQuick(card.key)">
+      <div v-if="activeTab === 'chat' && !chatEntries.length" class="quick-grid">
+        <button v-for="card in quickCards" :key="card.key" class="quick-card" @click="runQuick(card.key)">
           <span class="quick-icon"><StudioIcon :name="card.icon" /></span><strong>{{ card.title }}</strong><small>{{ card.desc }}</small>
         </button>
       </div>
@@ -549,7 +581,7 @@ onMounted(() => {
             <button @click="chatInput = '找出没有举办日期的赛事'">找出没有举办日期的赛事</button>
           </div>
         </div>
-        <div v-for="(entry, i) in chatEntries" :key="i" class="msg-row" :class="entry.role">
+        <div v-for="entry in chatEntries" :key="entry.id" class="msg-row" :class="entry.role">
           <template v-if="entry.role === 'user'">
             <div class="msg-body user-body"><div class="user-bubble">{{ entry.content }}</div></div>
             <div class="avatar user-avatar"><StudioIcon name="user" /></div>
@@ -599,6 +631,7 @@ onMounted(() => {
         </Table>
       </section>
 
+      </div>
       <!-- 输入区 -->
       <div v-if="activeTab !== 'complete'" class="composer">
         <span class="composer-mode">{{ activeTab === 'search' ? '智能检索' : 'AI 对话' }}</span>
@@ -654,10 +687,10 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.ai-workspace{display:grid;grid-template-columns:228px minmax(0,1fr);gap:20px;align-items:start}
+.ai-workspace{display:grid;grid-template-columns:228px minmax(0,1fr);gap:20px;align-items:stretch;height:calc(100dvh - 142px);min-height:520px}
 .ai-workspace.has-task{grid-template-columns:228px minmax(0,1fr) 324px}
 /* 左会话 */
-.session-panel{padding:16px 12px;position:sticky;top:16px;border-radius:16px}
+.session-panel{padding:16px 12px;border-radius:16px;height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .new-session{height:42px;border-radius:11px;font-weight:600;background:#178a4c;border-color:#178a4c;color:#fff;box-shadow:0 6px 16px #178a4c2e}
 .new-session:hover{background:#146c3d!important;border-color:#146c3d!important;color:#fff!important}
 .session-nav{display:flex;flex-direction:column;gap:3px;margin:16px 0;padding-bottom:14px;border-bottom:1px solid var(--border)}
@@ -667,7 +700,7 @@ onMounted(() => {
 .session-nav button.on{background:var(--green-soft);color:var(--green);font-weight:600}
 .session-nav button.on svg{color:var(--green)}
 .session-title{font-size:12px;color:var(--muted);padding:2px 11px 8px;letter-spacing:.4px}
-.session-list{display:flex;flex-direction:column;gap:2px;max-height:46vh;overflow:auto}
+.session-list{display:flex;flex-direction:column;gap:2px;flex:1;min-height:0;overflow-y:auto}
 .session-item{display:flex;align-items:center;border-radius:9px}
 .session-item:hover{background:var(--soft)}
 .session-item.on{background:var(--green-soft)}
@@ -678,8 +711,9 @@ onMounted(() => {
 .session-item:hover .session-remove{opacity:1}
 .session-empty{font-size:12px;padding:4px 11px;color:var(--muted);line-height:1.6}
 /* 中间列：对话阅读宽度居中，宽屏不拉散 */
-.chat-main{min-width:0;width:100%;max-width:940px;margin:0 auto}
-.ai-heading{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:4px 0 18px}
+.chat-main{min-width:0;width:100%;max-width:960px;margin:0 auto;height:100%;min-height:0;display:flex;flex-direction:column}
+.chat-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:2px 6px 18px 2px;scrollbar-gutter:stable}
+.ai-heading{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:2px 0 14px;flex-shrink:0}
 .ai-heading h1{margin:0;font-size:27px;letter-spacing:.2px}
 .ai-heading h1 span{color:var(--green)}
 .ai-heading p{font-size:13px;margin-top:3px;color:var(--muted)}
@@ -693,7 +727,7 @@ onMounted(() => {
 .quick-card strong{font-size:15px;color:var(--text)}
 .quick-card small{font-size:12px;color:var(--muted);line-height:1.55}
 /* 消息流 */
-.msg-row{display:flex;gap:13px;margin-bottom:26px;align-items:flex-start}
+.msg-row{display:flex;gap:12px;margin-bottom:22px;align-items:flex-start}
 .msg-row.user{justify-content:flex-end}
 .avatar{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;flex-shrink:0}
 .avatar svg{width:19px;height:19px}
@@ -781,7 +815,7 @@ onMounted(() => {
 .chat-race-main{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
 .chat-race-meta{color:var(--muted);font-size:13px}
 /* 输入框：悬浮大圆角，聚焦品牌绿光环 */
-.composer{position:sticky;bottom:18px;display:flex;gap:12px;align-items:flex-end;padding:13px 13px 13px 18px;border-radius:20px;background:var(--surface);border:1px solid var(--border);box-shadow:0 14px 38px #14532d1c;transition:border-color .16s,box-shadow .16s;margin-top:8px}
+.composer{flex-shrink:0;display:flex;gap:12px;align-items:flex-end;padding:13px 13px 13px 18px;border-radius:20px;background:var(--surface);border:1px solid var(--border);box-shadow:0 14px 38px #14532d1c;transition:border-color .16s,box-shadow .16s;margin-top:10px}
 .composer:focus-within{border-color:var(--green);box-shadow:0 14px 38px #178a4c26,0 0 0 4px var(--green-soft)}
 .model-switch{width:210px;flex-shrink:0}.composer-model{align-self:flex-start;margin-top:1px}.composer-model :deep(.ant-select-selector){border-radius:99px!important;background:var(--green-soft)!important;border-color:transparent!important;color:var(--green);font-weight:600;font-size:12.5px}
 .composer-mode{align-self:flex-start;flex-shrink:0;font-size:12px;font-weight:600;color:var(--green);background:var(--green-soft);border-radius:99px;padding:4px 11px;margin-top:4px}
@@ -791,9 +825,9 @@ onMounted(() => {
 .send-button:hover{background:#146c3d!important;border-color:#146c3d!important;color:#fff!important}
 .send-button:disabled{box-shadow:none}
 .send-button svg{width:16px;height:16px}
-.composer-hint{font-size:12px;margin-top:11px;text-align:center;color:var(--muted)}
+.composer-hint{font-size:12px;margin-top:8px;text-align:center;color:var(--muted);flex-shrink:0}
 /* 右任务面板 */
-.task-panel{padding:19px;position:sticky;top:16px;border-radius:16px}
+.task-panel{padding:19px;border-radius:16px;height:100%;min-height:0;overflow-y:auto}
 .task-head{display:flex;justify-content:space-between;align-items:center}
 .task-head h2{font-size:17px;margin:0}.task-head-actions{display:flex;align-items:center;gap:8px}.task-close{background:none;border:none;cursor:pointer;color:var(--muted);font-size:18px;line-height:1;padding:2px 4px}.task-close:hover{color:var(--text)}
 .task-panel h3{font-size:14px;margin:21px 0 11px}
@@ -821,7 +855,7 @@ onMounted(() => {
 .log-change,.log-detail{overflow-wrap:anywhere;font-size:13px}
 .muted{color:var(--muted)}.small{font-size:12px}
 @media(max-width:1280px){.ai-workspace.has-task{grid-template-columns:205px minmax(0,1fr) 288px}.quick-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:980px){.ai-workspace,.ai-workspace.has-task{grid-template-columns:minmax(0,1fr)}.session-panel,.task-panel{position:static}.session-list{max-height:180px}.chat-main{max-width:none}}
+@media(max-width:980px){.ai-workspace,.ai-workspace.has-task{grid-template-columns:minmax(0,1fr);height:auto;min-height:0}.session-panel,.task-panel{height:auto}.session-list{max-height:180px;flex:none}.chat-main{max-width:none;height:calc(100dvh - 150px);min-height:480px}}
 @media(max-width:640px){.quick-grid{grid-template-columns:minmax(0,1fr)}.section{padding:16px}.composer{flex-wrap:wrap}.composer-mode{display:none}.model-switch{width:100%}.user-bubble{max-width:100%}}
 :global(.model-dropdown){min-width:340px;max-width:90vw}
 </style>

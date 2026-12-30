@@ -48,8 +48,8 @@ async function clearAiKey(){if(!aiSaved.value||aiSaving.value)return;aiSaving.va
 
 // ---- AI 模型（AI 赛事助手等功能共用，Key 加密保存不回显） ----
 const modelSaved=ref<AiModelSettings>();const modelLoading=ref(false);const modelSaving=ref(false);const modelTesting=ref(false);const modelPulling=ref(false);const pulledModels=ref<string[]>([]);const modelTestResult=ref<import('../../api/aiRace').AiModelTestResult>();
-const modelForm=reactive({format:'OPENAI' as AiModelFormat,baseUrl:'',apiKey:'',model:'',timeoutSeconds:900 as number|undefined,maxRetries:2 as number|undefined,temperature:0.2 as number|undefined,userAgent:''});
-const modelFormatOptions=[{value:'OPENAI',label:'OpenAI 兼容接口'},{value:'RESPONSES',label:'OpenAI Responses 接口'},{value:'ANTHROPIC',label:'Anthropic 接口'}];
+const modelForm=reactive({format:'RESPONSES' as AiModelFormat,baseUrl:'',apiKey:'',model:'',timeoutSeconds:900 as number|undefined,maxRetries:2 as number|undefined,temperature:0.2 as number|undefined,userAgent:''});
+const modelFormatOptions=[{value:'RESPONSES',label:'OpenAI Responses 接口（推荐）'},{value:'OPENAI',label:'OpenAI 兼容接口'},{value:'ANTHROPIC',label:'Anthropic 接口'}];
 const modelDirty=computed(()=>!!modelSaved.value&&(modelForm.format!==modelSaved.value.format||modelForm.baseUrl!==modelSaved.value.baseUrl||!!modelForm.apiKey||modelForm.model!==modelSaved.value.model||modelForm.timeoutSeconds!==modelSaved.value.timeoutSeconds||modelForm.maxRetries!==modelSaved.value.maxRetries||modelForm.temperature!==modelSaved.value.temperature||modelForm.userAgent!==modelSaved.value.userAgent));
 const pulledModelOptions=computed(()=>pulledModels.value.map(id=>({value:id,label:id+(id===modelSaved.value?.model?'（当前默认）':'')})));
 async function pullModels(){if(modelPulling.value)return;if(modelDirty.value){toast.warning('有未保存的修改，请先保存配置再拉取模型（拉取用已保存的地址与 Key）');return;}modelPulling.value=true;try{const result=await aiRaceApi.modelList();pulledModels.value=result.models;toast.success('已拉取 '+result.models.length+' 个模型，点模型名下拉选择，或继续手动填写');}catch(cause){toast.error(errorMessage(cause),6);}finally{modelPulling.value=false;}}
