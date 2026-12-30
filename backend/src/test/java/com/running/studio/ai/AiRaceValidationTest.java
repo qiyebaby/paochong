@@ -96,7 +96,7 @@ class AiRaceValidationTest {
     private RaceService.Race race(long id, String name, String city, LocalDate date) {
         return new RaceService.Race(id, name, null, null, date, null, "广东", city, null, "中国大陆",
             null, null, null, null, null, null, "待官方确认", null, null, null, null, null, null,
-            null, null, null, null, null, null, null, false, null, null, null, null, null, false, null);
+            null, null, null, null, null, null, null, false, null, null, null, null, null, false, null, null);
     }
 
     @Test void dedupeKeepsSameCityMultipleRaces() {

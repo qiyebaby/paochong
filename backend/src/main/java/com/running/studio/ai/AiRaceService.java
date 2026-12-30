@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.running.studio.ai.AiModelService.Message;
 import com.running.studio.common.ApiException;
 import com.running.studio.race.CityCoordinates;
+import com.running.studio.race.RaceImageDownloader;
+import com.running.studio.race.RaceRouteService;
 import com.running.studio.race.RaceSearchService;
 import com.running.studio.race.RaceSearchService.Source;
 import com.running.studio.race.RaceService;
@@ -22,6 +24,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -36,7 +39,7 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class AiRaceService {
-    /** 可由 AI 填写/补全的赛事字段（与 RaceService.RaceInput 对齐，不含图片与系列标识）。 */
+    /** 可由 AI 填写/补全的赛事字段（与 RaceService.RaceInput 对齐，含简介/宣传主图/官方路线图，不含系列标识）。 */
     static final Map<String, String> FIELDS = new LinkedHashMap<>();
     static {
         FIELDS.put("name", "赛事名称");
@@ -62,18 +65,20 @@ public class AiRaceService {
         FIELDS.put("entryFee", "报名费");
         FIELDS.put("officialWebsite", "官方网站");
         FIELDS.put("registrationUrl", "报名链接");
-        FIELDS.put("routeMapUrl", "赛道图链接");
+        FIELDS.put("routeMapUrl", "官方路线图");
         FIELDS.put("statusNote", "状态备注");
         FIELDS.put("sourceUrl", "来源链接");
         FIELDS.put("landmark", "地标");
         FIELDS.put("courseIntro", "赛道介绍");
         FIELDS.put("elevationGain", "累计爬升");
         FIELDS.put("cutoffTime", "关门时间");
+        FIELDS.put("intro", "赛事简介");
+        FIELDS.put("imageUrl", "宣传主图");
     }
     private static final Set<String> DATE_FIELDS = Set.of(
         "raceDate", "registrationStart", "registrationEnd", "lotteryDate", "paymentDeadline");
     private static final Set<String> URL_FIELDS = Set.of(
-        "officialWebsite", "registrationUrl", "routeMapUrl", "sourceUrl");
+        "officialWebsite", "registrationUrl", "routeMapUrl", "sourceUrl", "imageUrl");
     static final Set<String> CONFIDENCES = Set.of("官方确认", "多源一致", "单一可靠", "非官方", "冲突", "暂无");
     private static final Set<String> PROVINCES = Set.of(
         "河北", "山西", "辽宁", "吉林", "黑龙江", "江苏", "浙江", "安徽", "福建", "江西", "山东", "河南",
@@ -126,21 +131,121 @@ public class AiRaceService {
     private final AiModelService model;
     private final RaceService races;
     private final RaceSearchService raceSearch;
+    private final RaceRouteService routes;
+    private final RaceImageDownloader images;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public AiRaceService(JdbcTemplate jdbc, ObjectMapper json, AiModelService model,
-                         RaceService races, RaceSearchService raceSearch) {
+                         RaceService races, RaceSearchService raceSearch,
+                         RaceRouteService routes, RaceImageDownloader images) {
         this.jdbc = jdbc;
         this.json = json;
         this.model = model;
         this.races = races;
         this.raceSearch = raceSearch;
+        this.routes = routes;
+        this.images = images;
+    }
+
+    /** 测试构造：图片下载/官方图写入可空（相关路径自动跳过下载、保留原链接）。 */
+    AiRaceService(JdbcTemplate jdbc, ObjectMapper json, AiModelService model,
+                  RaceService races, RaceSearchService raceSearch) {
+        this(jdbc, json, model, races, raceSearch, null, null);
     }
 
     // ================= 自然语言找赛事 =================
 
     public SearchOutcome search(String prompt, String modelOverride) {
+        return search(prompt, modelOverride, null);
+    }
+
+    /**
+     * 智能检索：优先 AI 自带联网（web_search 自主搜索+打开官网，一次提取全部字段含简介/图片）；
+     * 中转不支持 web_search（或联网未识别到赛事）时降级后端多引擎检索+模型提取兜底。
+     * 过程事件（搜索关键词/打开页面）经 onEvent 流式回调前端。
+     */
+    public SearchOutcome search(String prompt, String modelOverride,
+                                Consumer<AiModelService.WebEvent> onEvent) {
         if (prompt == null || prompt.isBlank()) throw new ApiException(400, "请先描述要找的赛事");
         String ask = prompt.trim();
+        // ---- 路径一：AI 自带联网 ----
+        AiModelService.JsonWebResult web = model.chatJsonWeb(List.of(
+            Message.system(extractionRules(true)
+                + "输出 JSON：{\"races\":[{\"fields\":{字段:值},\"fullScale\":全程规模或null,\"halfScale\":半程规模或null,"
+                + "\"tenScale\":10公里规模或null,\"totalScale\":总规模或null,\"totalIncludesFunRun\":总规模是否含欢乐跑等非正式组别,"
+                + "\"fieldSources\":{\"字段\":{\"sourceUrl\":\"来源URL\",\"confidence\":\"官方确认/多源一致/单一可靠/非官方/冲突/暂无\"}},"
+                + "\"conflicts\":[\"冲突说明\"],\"announced\":是否已有官方公告确认该届次}]}。"
+                + "只收录与需求匹配的赛事；同一城市同一年多场不同赛事分别列出，不要合并；同一场不要重复。"),
+            Message.user("管理员需求：" + ask
+                + "\n请联网搜索并打开组委会官网/田协/政府体育局等官方页面核实后提取，不要凭记忆作答。")),
+            modelOverride, onEvent);
+        if (web.webSearchUsed()) {
+            List<Candidate> candidates = candidatesOf(web.node());
+            if (!candidates.isEmpty()) {
+                List<Source> sources = citationSources(web.citations());
+                int existingCount = (int) candidates.stream().filter(c -> c.existingRaceId() != null).count();
+                int announcedCount = (int) candidates.stream().filter(Candidate::announced).count();
+                String message = "AI 联网检索共找到 " + candidates.size() + " 场（库中已有 " + existingCount
+                    + " 场、新增候选 " + (candidates.size() - existingCount) + " 场、已官宣 " + announcedCount
+                    + " 场），请核对字段与来源后逐场确认入库";
+                return new SearchOutcome(ask, Map.of("mode", "AI联网"), candidates, sources,
+                    candidates.size(), candidates.size() - existingCount, existingCount,
+                    announcedCount, message);
+            }
+            // AI 联网未识别到赛事：继续后端检索兜底，不直接报空。
+        }
+        // ---- 路径二：后端多引擎检索兜底（中转不支持 web_search / 非 Responses 形式 / 联网无结果）----
+        return searchViaBackend(ask, modelOverride, web.webSearchUsed());
+    }
+
+    private List<Candidate> candidatesOf(JsonNode extracted) {
+        List<RaceService.Race> existing = races.adminList(null);
+        List<Candidate> candidates = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        JsonNode raceArray = extracted == null ? null
+            : extracted.isArray() ? extracted : extracted.get("races");
+        if (raceArray != null && raceArray.isArray()) {
+            for (JsonNode item : raceArray) {
+                Candidate candidate = toCandidate(item, existing);
+                if (candidate == null) continue;
+                String key = coreName(candidate.fields().get("name")) + "|"
+                    + candidate.fields().getOrDefault("raceDate", "");
+                if (!seen.add(key)) continue;
+                candidates.add(candidate);
+            }
+        }
+        return candidates;
+    }
+
+    /** AI 引用来源 → 统一 Source 列表（官方域名启发式标注）。 */
+    static List<Source> citationSources(List<AiModelService.Citation> citations) {
+        List<Source> sources = new ArrayList<>();
+        if (citations == null) return sources;
+        for (AiModelService.Citation c : citations) {
+            String host = hostOf(c.url());
+            sources.add(new Source(c.title() == null || c.title().isBlank() ? host : c.title(),
+                c.url(), host, isOfficialHost(host), ""));
+        }
+        return sources;
+    }
+
+    static String hostOf(String url) {
+        try {
+            String host = java.net.URI.create(url).getHost();
+            return host == null ? "" : host;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    static boolean isOfficialHost(String host) {
+        String h = host == null ? "" : host.toLowerCase();
+        return h.endsWith(".gov.cn") || h.contains("athletics.org.cn")
+            || h.contains("chinamarathon") || h.endsWith(".org.cn") || h.contains("marathon");
+    }
+
+    /** 后端检索兜底：意图解析→多引擎搜索→抓正文→模型提取（原有逻辑）。 */
+    private SearchOutcome searchViaBackend(String ask, String modelOverride, boolean webTried) {
         JsonNode intentNode = model.chatJson(List.of(
             Message.system("你是马拉松赛事检索意图解析器。把管理员的自然语言需求解析为 JSON，只输出 JSON，不要解释。"
                 + "格式：{\"year\":2027或null,\"province\":\"省份或null\",\"city\":\"城市或null\",\"month\":3或null,"
@@ -164,6 +269,7 @@ public class AiRaceService {
                 }
         }
         if (queries.isEmpty()) queries.add(ask + " 马拉松 官方 报名");
+        intent.put("mode", webTried ? "AI联网无结果，后端检索兜底" : "后端检索兜底（中转不支持 AI 联网）");
 
         LinkedHashMap<String, Source> sourceMap = new LinkedHashMap<>();
         for (String query : queries)
@@ -176,7 +282,7 @@ public class AiRaceService {
 
         String bundle = sourceBundle(sources, 6, 4000);
         JsonNode extracted = model.chatJson(List.of(
-            Message.system(extractionRules()
+            Message.system(extractionRules(false)
                 + "输出 JSON：{\"races\":[{\"fields\":{字段:值},\"fullScale\":全程规模或null,\"halfScale\":半程规模或null,"
                 + "\"tenScale\":10公里规模或null,\"totalScale\":总规模或null,\"totalIncludesFunRun\":总规模是否含欢乐跑等非正式组别,"
                 + "\"fieldSources\":{\"字段\":{\"sourceUrl\":\"来源URL\",\"confidence\":\"官方确认/多源一致/单一可靠/非官方/冲突/暂无\"}},"
@@ -184,21 +290,7 @@ public class AiRaceService {
                 + "只收录与需求匹配的赛事；同一城市同一年多场不同赛事分别列出，不要合并；同一场不要重复。"),
             Message.user("管理员需求：" + ask + "\n解析意图：" + intent + "\n\n联网来源：\n" + bundle)), modelOverride);
 
-        List<RaceService.Race> existing = races.adminList(null);
-        List<Candidate> candidates = new ArrayList<>();
-        Set<String> seen = new LinkedHashSet<>();
-        JsonNode raceArray = extracted == null ? null
-            : extracted.isArray() ? extracted : extracted.get("races");
-        if (raceArray != null && raceArray.isArray()) {
-            for (JsonNode item : raceArray) {
-                Candidate candidate = toCandidate(item, existing);
-                if (candidate == null) continue;
-                String key = coreName(candidate.fields().get("name")) + "|"
-                    + candidate.fields().getOrDefault("raceDate", "");
-                if (!seen.add(key)) continue;
-                candidates.add(candidate);
-            }
-        }
+        List<Candidate> candidates = candidatesOf(extracted);
         int existingCount = (int) candidates.stream().filter(c -> c.existingRaceId() != null).count();
         int announcedCount = (int) candidates.stream().filter(Candidate::announced).count();
         String message = candidates.isEmpty()
@@ -231,82 +323,102 @@ public class AiRaceService {
     // ================= 单场补全：生成方案 =================
 
     public CompleteOutcome complete(long raceId, long actor, String modelOverride) {
+        return complete(raceId, actor, modelOverride, null);
+    }
+
+    /**
+     * 单场补全：优先 AI 自带联网（搜索+打开官网提取全部字段含简介/宣传图/路线图）；
+     * 中转不支持 web_search 或联网未提取到字段时，降级后端规则检索+模型提取兜底。
+     */
+    public CompleteOutcome complete(long raceId, long actor, String modelOverride,
+                                    Consumer<AiModelService.WebEvent> onEvent) {
         Map<String, Object> row = raceRow(raceId);
         Map<String, String> current = rowFields(row);
         String name = current.getOrDefault("name", "");
         int year = yearOf(current.get("raceDate"), name);
-        List<String> knownDates = races.adminList(null).stream()
-            .filter(r -> coreName(r.name()).equals(coreName(name)) && r.raceDate() != null)
-            .map(r -> r.raceDate().toString()).toList();
-        RaceSearchService.SearchResult rule = null;
-        String ruleNote = "";
-        try {
-            rule = raceSearch.search(new RaceSearchService.SearchInput(name, current.get("city"),
-                current.get("province"), year, current.get("raceDate"), knownDates));
-        } catch (Exception error) {
-            ruleNote = "规则检索未完成（" + AiModelService.abbreviate(error.getMessage(), 60) + "），仅用模型联网来源补全。";
-        }
-        List<Source> sources = new ArrayList<>();
-        Map<String, String> ruleFields = Map.of();
-        if (rule != null) {
-            sources.addAll(rule.sources());
-            for (Source s : rule.candidates())
-                if (sources.stream().noneMatch(x -> x.url().equals(s.url()))) sources.add(s);
-            ruleFields = rule.fields() == null ? Map.of() : rule.fields();
-        }
-        sources = sources.stream().limit(12).toList();
+        // 宣传图现值可能是 data URI，不进提示词/对比表原文，只标已有/无。
+        String existingImage = str(row.get("image_url"));
+        boolean hasImage = existingImage != null && !existingImage.isBlank();
 
-        Map<String, String> suggested;
-        Map<String, FieldSource> sourcesByField;
+        Map<String, String> suggested = Map.of();
+        Map<String, FieldSource> sourcesByField = Map.of();
         List<String> conflicts = new ArrayList<>();
-        List<String> notes = new ArrayList<>();
-        if (sources.isEmpty() && ruleFields.isEmpty()) {
-            suggested = Map.of();
-            sourcesByField = Map.of();
-        } else {
-            String bundle = sourceBundle(sources, 5, 4000);
-            JsonNode extracted = model.chatJson(List.of(
-                Message.system(extractionRules()
-                    + "输出 JSON：{\"fields\":{字段:值},\"fullScale\":null,\"halfScale\":null,\"tenScale\":null,"
-                    + "\"totalScale\":null,\"totalIncludesFunRun\":false,"
-                    + "\"fieldSources\":{\"字段\":{\"sourceUrl\":\"来源URL\",\"confidence\":\"官方确认/多源一致/单一可靠/非官方/冲突/暂无\"}},"
-                    + "\"conflicts\":[\"与现有数据或来源之间的冲突说明\"]}。"
-                    + "只提取这一场赛事（注意年份/届次不要串到其他年份）；来源里没有的字段不要输出。"),
-                Message.user("现有赛事数据：" + current + "\n规则检索已解析字段（可作参考，仍以来源为准）："
-                    + ruleFields + "\n\n联网来源：\n" + bundle)), modelOverride);
-            Map<String, String> raw = rawFields(extracted == null ? null : extracted.get("fields"));
-            // 规则字段兜底：模型没给、规则解析到的字段补上（可信度按单一可靠）。
-            Map<String, FieldSource> mergedSources = new LinkedHashMap<>(
-                fieldSources(extracted == null ? null : extracted.get("fieldSources"), raw));
-            for (var e : ruleFields.entrySet()) {
-                if (FIELDS.containsKey(e.getKey()) && !raw.containsKey(e.getKey())
-                        && e.getValue() != null && !e.getValue().isBlank()) {
-                    raw.put(e.getKey(), e.getValue());
-                    mergedSources.putIfAbsent(e.getKey(),
-                        new FieldSource(ruleFields.getOrDefault("sourceUrl", ""), "单一可靠"));
-                }
-            }
-            Validated validated = validate(raw, intOrNull(extracted == null ? null : extracted.get("fullScale")),
-                intOrNull(extracted == null ? null : extracted.get("halfScale")),
-                intOrNull(extracted == null ? null : extracted.get("tenScale")),
-                intOrNull(extracted == null ? null : extracted.get("totalScale")),
-                extracted != null && extracted.path("totalIncludesFunRun").asBoolean(false));
-            suggested = validated.fields();
-            notes.addAll(validated.notes());
-            sourcesByField = new LinkedHashMap<>();
-            for (String field : suggested.keySet())
-                sourcesByField.put(field, mergedSources.getOrDefault(field, new FieldSource("", "暂无")));
-            JsonNode conflictNode = extracted == null ? null : extracted.get("conflicts");
-            if (conflictNode != null && conflictNode.isArray())
-                for (JsonNode c : conflictNode) if (!c.asText("").isBlank()) conflicts.add(c.asText().trim());
-        }
-        conflicts.addAll(notes);
+        List<Source> sources = List.of();
+        String pathNote = "";
 
+        // ---- 路径一：AI 自带联网 ----
+        AiModelService.JsonWebResult web = model.chatJsonWeb(List.of(
+            Message.system(extractionRules(true)
+                + "输出 JSON：{\"fields\":{字段:值},\"fullScale\":null,\"halfScale\":null,\"tenScale\":null,"
+                + "\"totalScale\":null,\"totalIncludesFunRun\":false,"
+                + "\"fieldSources\":{\"字段\":{\"sourceUrl\":\"来源URL\",\"confidence\":\"官方确认/多源一致/单一可靠/非官方/冲突/暂无\"}},"
+                + "\"conflicts\":[\"与现有数据或来源之间的冲突说明\"]}。"
+                + "只提取这一场赛事（注意年份/届次不要串到其他年份）；查不到的字段不要输出。"),
+            Message.user("现有赛事数据：" + current + "（宣传主图：" + (hasImage ? "已有" : "无") + "）"
+                + "\n请联网搜索 " + year + " 年「" + name + "」并打开组委会官网/田协/政府体育局官方页面，"
+                + "对照赛事表全部字段尽量查全（含赛事简介、宣传主图、官方路线图），不要凭记忆作答。")),
+            modelOverride, onEvent);
+        if (web.webSearchUsed()) {
+            Extracted extracted = extractedOf(web.node(), Map.of(), "");
+            if (!extracted.suggested().isEmpty()) {
+                suggested = extracted.suggested();
+                sourcesByField = extracted.sourcesByField();
+                conflicts.addAll(extracted.conflicts());
+                sources = citationSources(web.citations());
+                pathNote = "AI 联网补全：";
+            }
+        }
+        // ---- 路径二：后端规则检索兜底 ----
+        if (suggested.isEmpty()) {
+            List<String> knownDates = races.adminList(null).stream()
+                .filter(r -> coreName(r.name()).equals(coreName(name)) && r.raceDate() != null)
+                .map(r -> r.raceDate().toString()).toList();
+            RaceSearchService.SearchResult rule = null;
+            String ruleNote = web.webSearchUsed()
+                ? "AI 联网未提取到可补全字段，已改用后端检索兜底。"
+                : "中转不支持 AI 联网，已用后端检索兜底。";
+            try {
+                rule = raceSearch.search(new RaceSearchService.SearchInput(name, current.get("city"),
+                    current.get("province"), year, current.get("raceDate"), knownDates));
+            } catch (Exception error) {
+                ruleNote += "规则检索未完成（" + AiModelService.abbreviate(error.getMessage(), 60) + "）。";
+            }
+            List<Source> ruleSources = new ArrayList<>();
+            Map<String, String> ruleFields = Map.of();
+            if (rule != null) {
+                ruleSources.addAll(rule.sources());
+                for (Source src : rule.candidates())
+                    if (ruleSources.stream().noneMatch(x -> x.url().equals(src.url()))) ruleSources.add(src);
+                ruleFields = rule.fields() == null ? Map.of() : rule.fields();
+            }
+            sources = ruleSources.stream().limit(12).toList();
+            if (!sources.isEmpty() || !ruleFields.isEmpty()) {
+                String bundle = sourceBundle(sources, 5, 4000);
+                JsonNode node = model.chatJson(List.of(
+                    Message.system(extractionRules(false)
+                        + "输出 JSON：{\"fields\":{字段:值},\"fullScale\":null,\"halfScale\":null,\"tenScale\":null,"
+                        + "\"totalScale\":null,\"totalIncludesFunRun\":false,"
+                        + "\"fieldSources\":{\"字段\":{\"sourceUrl\":\"来源URL\",\"confidence\":\"官方确认/多源一致/单一可靠/非官方/冲突/暂无\"}},"
+                        + "\"conflicts\":[\"与现有数据或来源之间的冲突说明\"]}。"
+                        + "只提取这一场赛事（注意年份/届次不要串到其他年份）；来源里没有的字段不要输出。"),
+                    Message.user("现有赛事数据：" + current + "\n规则检索已解析字段（可作参考，仍以来源为准）："
+                        + ruleFields + "\n\n联网来源：\n" + bundle)), modelOverride);
+                Extracted extracted = extractedOf(node, ruleFields,
+                    ruleFields.getOrDefault("sourceUrl", ""));
+                suggested = extracted.suggested();
+                sourcesByField = extracted.sourcesByField();
+                conflicts.addAll(extracted.conflicts());
+            }
+            pathNote = ruleNote;
+        }
+
+        Map<String, String> currentForRows = new LinkedHashMap<>(current);
+        if (hasImage) currentForRows.put("imageUrl", "（已有宣传图）");
         List<Row> rows = new ArrayList<>();
         for (String field : FIELDS.keySet()) {
             String suggestion = suggested.get(field);
             if (suggestion == null || suggestion.isBlank()) continue;
-            String cur = current.getOrDefault(field, "");
+            String cur = currentForRows.getOrDefault(field, "");
             String status = cur.isBlank() ? "补全" : cur.equals(suggestion) ? "一致" : "冲突";
             FieldSource fs = sourcesByField.getOrDefault(field, new FieldSource("", "暂无"));
             rows.add(new Row(field, FIELDS.get(field), cur, suggestion, fs.sourceUrl(), fs.confidence(), status));
@@ -330,11 +442,104 @@ public class AiRaceService {
         }
         long fill = rows.stream().filter(r -> "补全".equals(r.status())).count();
         long clash = rows.stream().filter(r -> "冲突".equals(r.status())).count();
-        String message = ruleNote + (rows.isEmpty()
+        String message = pathNote + (rows.isEmpty()
             ? "联网来源里没有找到可补全的字段，现有数据保持不变"
             : "已生成补全方案：可补全 " + fill + " 项、与现有数据冲突 " + clash
                 + " 项，勾选确认后应用（方案 24 小时内有效）");
         return new CompleteOutcome(token, raceId, name, rows, conflicts, sources, message, expiresAt.toString());
+    }
+
+    private record Extracted(Map<String, String> suggested,
+                             Map<String, FieldSource> sourcesByField, List<String> conflicts) {}
+
+    /** 模型提取 JSON → 校验后建议字段（规则字段兜底合并：模型没给、规则解析到的补上）。 */
+    private Extracted extractedOf(JsonNode node, Map<String, String> ruleFields, String ruleSourceUrl) {
+        Map<String, String> raw = rawFields(node == null ? null : node.get("fields"));
+        Map<String, FieldSource> mergedSources = new LinkedHashMap<>(
+            fieldSources(node == null ? null : node.get("fieldSources"), raw));
+        for (var e : ruleFields.entrySet()) {
+            if (FIELDS.containsKey(e.getKey()) && !raw.containsKey(e.getKey())
+                    && e.getValue() != null && !e.getValue().isBlank()) {
+                raw.put(e.getKey(), e.getValue());
+                mergedSources.putIfAbsent(e.getKey(), new FieldSource(ruleSourceUrl, "单一可靠"));
+            }
+        }
+        Validated validated = validate(raw, intOrNull(node == null ? null : node.get("fullScale")),
+            intOrNull(node == null ? null : node.get("halfScale")),
+            intOrNull(node == null ? null : node.get("tenScale")),
+            intOrNull(node == null ? null : node.get("totalScale")),
+            node != null && node.path("totalIncludesFunRun").asBoolean(false));
+        List<String> conflicts = new ArrayList<>(validated.notes());
+        JsonNode conflictNode = node == null ? null : node.get("conflicts");
+        if (conflictNode != null && conflictNode.isArray())
+            for (JsonNode c : conflictNode) if (!c.asText("").isBlank()) conflicts.add(c.asText().trim());
+        Map<String, FieldSource> byField = new LinkedHashMap<>();
+        for (String field : validated.fields().keySet())
+            byField.put(field, mergedSources.getOrDefault(field, new FieldSource("", "暂无")));
+        return new Extracted(validated.fields(), byField, conflicts);
+    }
+
+    /**
+     * 后台赛事检索检查（赛事维护弹窗/单场检查/批量检查共用）：优先 AI 自带联网提取全部字段，
+     * 无 AI 配置或中转不支持 web_search 时保持后端多引擎检索；AI 字段为空时后端结果合并兜底。
+     * 返回结构与原 RaceSearchService.SearchResult 一致，前端赋值逻辑不变。
+     */
+    public RaceSearchService.SearchResult adminSearchCheck(RaceSearchService.SearchInput in,
+                                                           String modelOverride) {
+        if (in == null || in.name() == null || in.name().isBlank())
+            throw new ApiException(400, "请先填写赛事名称再检索");
+        if (model == null || !model.isConfigured()) return raceSearch.search(in);
+        int year = in.year() != null ? in.year() : today().getYear();
+        AiModelService.JsonWebResult web;
+        try {
+            web = model.chatJsonWeb(List.of(
+                Message.system(extractionRules(true)
+                    + "输出 JSON：{\"fields\":{字段:值},\"fullScale\":null,\"halfScale\":null,\"tenScale\":null,"
+                    + "\"totalScale\":null,\"totalIncludesFunRun\":false,"
+                    + "\"fieldSources\":{\"字段\":{\"sourceUrl\":\"来源URL\",\"confidence\":\"官方确认/多源一致/单一可靠/非官方/冲突/暂无\"}},"
+                    + "\"conflicts\":[\"冲突说明\"]}。只提取这一场赛事，查不到的字段不要输出。"),
+                Message.user("请联网搜索 " + year + " 年「" + in.name().trim() + "」"
+                    + (in.city() == null || in.city().isBlank() ? "" : "（" + in.city() + "）")
+                    + "，打开组委会官网/田协/政府体育局官方页面，对照赛事表全部字段尽量查全"
+                    + "（含赛事简介、宣传主图、官方路线图），不要凭记忆作答。")),
+                modelOverride, null);
+        } catch (ApiException error) {
+            // AI 调用失败不阻断检索检查：降级后端检索并在 note 说明。
+            RaceSearchService.SearchResult fallback = raceSearch.search(in);
+            return new RaceSearchService.SearchResult(fallback.fields(), fallback.sources(),
+                fallback.candidates(), fallback.message(), fallback.verifiedAt(), fallback.engines(),
+                "AI 联网失败（" + AiModelService.abbreviate(error.getMessage(), 80) + "），已用后端检索兜底。"
+                    + (fallback.note() == null ? "" : fallback.note()));
+        }
+        if (!web.webSearchUsed()) {
+            RaceSearchService.SearchResult fallback = raceSearch.search(in);
+            return new RaceSearchService.SearchResult(fallback.fields(), fallback.sources(),
+                fallback.candidates(), fallback.message(), fallback.verifiedAt(), fallback.engines(),
+                "中转不支持 AI 联网，已用后端检索兜底。"
+                    + (fallback.note() == null ? "" : fallback.note()));
+        }
+        Extracted extracted = extractedOf(web.node(), Map.of(), "");
+        Map<String, String> fields = new LinkedHashMap<>(extracted.suggested());
+        List<Source> sources = citationSources(web.citations());
+        List<RaceSearchService.EngineStatus> engines = new ArrayList<>(List.of(
+            new RaceSearchService.EngineStatus("AI联网", "成功",
+                "引用来源 " + sources.size() + " 个，提取字段 " + fields.size() + " 项")));
+        String note = extracted.conflicts().isEmpty() ? "" : String.join("；", extracted.conflicts());
+        if (fields.isEmpty()) {
+            RaceSearchService.SearchResult fallback = raceSearch.search(in);
+            fields.putAll(fallback.fields());
+            engines.addAll(fallback.engines());
+            note = ("AI 联网未提取到字段，已合并后端检索兜底。" + note).trim();
+            if (sources.isEmpty()) sources = fallback.sources();
+            return new RaceSearchService.SearchResult(fields, sources, fallback.candidates(),
+                fallback.message(), today().toString(), engines, note);
+        }
+        if (!fields.containsKey("sourceUrl") && !sources.isEmpty())
+            fields.put("sourceUrl", sources.get(0).url());
+        return new RaceSearchService.SearchResult(fields, sources, sources,
+            "AI 联网检索到 " + fields.size() + " 个字段（来源 " + sources.size()
+                + " 个），已填入表单，保存前请核对",
+            today().toString(), engines, note);
     }
 
     // ================= 应用方案 / 新建入库 =================
@@ -379,7 +584,13 @@ public class AiRaceService {
         for (String field : confirmed)
             if (validated.fields().containsKey(field)) finalFields.put(field, validated.fields().get(field));
 
-        races.adminUpdate(raceId, toInput(finalFields, str(row.get("image_url")), str(row.get("series_key"))));
+        List<String> imageNotes = new ArrayList<>();
+        PreparedImages prep = prepareImages(finalFields, new LinkedHashSet<>(confirmed), imageNotes);
+        races.adminUpdate(raceId, toInput(finalFields,
+            prep.imageValue() != null ? prep.imageValue() : str(row.get("image_url")),
+            str(row.get("series_key"))));
+        if (confirmed.contains("routeMapUrl"))
+            writeRouteOfficial(raceId, finalFields, prep.routeOfficialValue(), imageNotes);
         Map<String, String> after = rowFields(raceRow(raceId));
         List<String> changed = new ArrayList<>();
         for (String field : confirmed) {
@@ -392,9 +603,10 @@ public class AiRaceService {
         }
         jdbc.update("UPDATE ai_proposal SET status='APPLIED',applied_at=CURRENT_TIMESTAMP WHERE token=?",
             token.trim());
-        return new ApplyOutcome(true, false, raceId, changed,
-            changed.isEmpty() ? "方案已应用，所选字段与现有数据一致、无实际变更"
-                : "已应用 " + changed.size() + " 个字段的变更");
+        String applyMessage = changed.isEmpty() ? "方案已应用，所选字段与现有数据一致、无实际变更"
+            : "已应用 " + changed.size() + " 个字段的变更";
+        if (!imageNotes.isEmpty()) applyMessage += "；" + String.join("；", imageNotes);
+        return new ApplyOutcome(true, false, raceId, changed, applyMessage);
     }
 
     @Transactional
@@ -415,8 +627,11 @@ public class AiRaceService {
         if (duplicateId != null)
             return new CreateOutcome(false, true, duplicateId, duplicateId, validated.notes(),
                 "库中已存在同名同日期赛事（ID " + duplicateId + "），未重复创建；如需补全请对该赛事用 AI 补全");
-        long raceId = races.adminCreate(toInput(clean, null,
+        List<String> imageNotes = new ArrayList<>();
+        PreparedImages prep = prepareImages(clean, clean.keySet(), imageNotes);
+        long raceId = races.adminCreate(toInput(clean, prep.imageValue(),
             seriesKey == null || seriesKey.isBlank() ? null : seriesKey.trim()));
+        writeRouteOfficial(raceId, clean, prep.routeOfficialValue(), imageNotes);
         Map<String, String> after = rowFields(raceRow(raceId));
         for (String field : FIELDS.keySet()) {
             String value = after.getOrDefault(field, "");
@@ -424,8 +639,84 @@ public class AiRaceService {
                 log(actor, "CREATE", raceId, field, "", value, clean.getOrDefault("sourceUrl", ""),
                     "AI 检索候选确认入库");
         }
-        return new CreateOutcome(true, false, raceId, null, validated.notes(),
-            "赛事已入库（ID " + raceId + "）");
+        if (clean.containsKey("imageUrl"))
+            log(actor, "CREATE", raceId, "imageUrl", "", clean.get("imageUrl"),
+                clean.getOrDefault("sourceUrl", ""), "AI 检索候选确认入库（宣传主图）");
+        List<String> notes = new ArrayList<>(validated.notes());
+        notes.addAll(imageNotes);
+        return new CreateOutcome(true, false, raceId, null, notes,
+            "赛事已入库（ID " + raceId + "）"
+                + (imageNotes.isEmpty() ? "" : "；" + String.join("；", imageNotes)));
+    }
+
+    /** 图片入库准备结果：imageValue 存 image_url，routeOfficialValue 按组别写官方路线图；均为 null 表示不处理。 */
+    record PreparedImages(String imageValue, String routeOfficialValue) {}
+
+    /**
+     * 确认入库时下载校验宣传主图/官方路线图：校验通过且体积适合存储列时存 data URI
+     * （宣传图 image_url 上限 60 万字符、官方图 LONGTEXT 上限 200 万字符，与现有 clean 规则一致），
+     * 下载失败/过大保留原 URL 并记 note，不阻断其他字段。route_map_url 始终保留原链接。
+     */
+    PreparedImages prepareImages(Map<String, String> fields, Set<String> onlyFields,
+                                 List<String> notes) {
+        String imageValue = null;
+        String routeOfficialValue = null;
+        if (onlyFields.contains("imageUrl") && isHttp(fields.get("imageUrl"))) {
+            String url = fields.get("imageUrl").trim();
+            RaceImageDownloader.Result result = images == null
+                ? new RaceImageDownloader.Result(false, null, null, 0, "图片下载未启用，已保留原链接")
+                : images.download(url);
+            if (result.ok() && result.dataUri().length() <= 600_000) {
+                imageValue = result.dataUri();
+                notes.add("宣传主图已下载校验并保存（" + (result.bytes() / 1024) + "KB）");
+            } else if (result.ok()) {
+                imageValue = url;
+                notes.add("宣传主图下载校验通过但体积过大未内嵌，已保留原链接");
+            } else {
+                imageValue = url;
+                notes.add("宣传主图" + result.note());
+            }
+        }
+        if (onlyFields.contains("routeMapUrl") && isHttp(fields.get("routeMapUrl"))) {
+            String url = fields.get("routeMapUrl").trim();
+            RaceImageDownloader.Result result = images == null
+                ? new RaceImageDownloader.Result(false, null, null, 0, "图片下载未启用，已保留原链接")
+                : images.download(url);
+            if (result.ok() && result.dataUri().length() <= 2_000_000) {
+                routeOfficialValue = result.dataUri();
+                notes.add("官方路线图已下载校验并保存（" + (result.bytes() / 1024) + "KB）");
+            } else if (result.ok()) {
+                routeOfficialValue = url;
+                notes.add("官方路线图下载校验通过但体积过大未内嵌，已保留原链接");
+            } else {
+                routeOfficialValue = url;
+                notes.add("官方路线图" + result.note());
+            }
+        }
+        return new PreparedImages(imageValue, routeOfficialValue);
+    }
+
+    /** 路线图按组别写官方图（race_route_official）；无组别/写入失败只记 note 不阻断。 */
+    void writeRouteOfficial(long raceId, Map<String, String> fields, String officialValue,
+                            List<String> notes) {
+        if (routes == null || officialValue == null || officialValue.isBlank()) return;
+        List<String> categories = eventCategories(fields.get("events"));
+        if (categories.isEmpty()) {
+            notes.add("官方路线图已存链接（无项目组别，未按组别写官方图）");
+            return;
+        }
+        for (String category : categories) {
+            try {
+                routes.adminSetOfficial(raceId, category, officialValue);
+            } catch (Exception error) {
+                notes.add("官方路线图写组别「" + category + "」失败（"
+                    + AiModelService.abbreviate(error.getMessage(), 60) + "），链接已保留");
+            }
+        }
+    }
+
+    private static boolean isHttp(String url) {
+        return url != null && (url.trim().startsWith("https://") || url.trim().startsWith("http://"));
     }
 
     public List<LogEntry> logs(int limit) {
@@ -479,6 +770,11 @@ public class AiRaceService {
 
     /** 多场批量补全：逐场生成独立确认方案（各自 token），单场失败不影响其他场。 */
     public CompleteBatchOutcome completeBatch(List<Long> raceIds, long actor, String modelOverride) {
+        return completeBatch(raceIds, actor, modelOverride, null);
+    }
+
+    public CompleteBatchOutcome completeBatch(List<Long> raceIds, long actor, String modelOverride,
+                                              Consumer<AiModelService.WebEvent> onEvent) {
         if (raceIds == null || raceIds.isEmpty()) throw new ApiException(400, "请至少选择一场赛事");
         List<Long> ids = new ArrayList<>(new LinkedHashSet<>(raceIds));
         ids.removeIf(id -> id == null || id <= 0);
@@ -488,7 +784,7 @@ public class AiRaceService {
         List<CompleteOutcome> proposals = new ArrayList<>();
         List<String> failures = new ArrayList<>();
         for (Long id : ids) {
-            try { proposals.add(complete(id, actor, modelOverride)); }
+            try { proposals.add(complete(id, actor, modelOverride, onEvent)); }
             catch (Exception error) {
                 failures.add("赛事 #" + id + "：" + AiModelService.abbreviate(error.getMessage(), 120));
             }
@@ -505,6 +801,12 @@ public class AiRaceService {
      */
     public BatchOutcome batchSearch(String prompt, Integer year, Integer month, String province,
                                     String modelOverride) {
+        return batchSearch(prompt, year, month, province, modelOverride, null);
+    }
+
+    public BatchOutcome batchSearch(String prompt, Integer year, Integer month, String province,
+                                    String modelOverride,
+                                    Consumer<AiModelService.WebEvent> onEvent) {
         String ask = prompt == null ? "" : prompt.trim();
         String provinceFilter = province == null || province.isBlank() ? null : cleanProvince(province);
         if (ask.isBlank()) {
@@ -513,7 +815,7 @@ public class AiRaceService {
                 + (province == null || province.isBlank() ? "全国" : province)
                 + "马拉松赛事官方信息（比赛日期、报名时间、规模、官网）";
         }
-        SearchOutcome outcome = search(ask, modelOverride);
+        SearchOutcome outcome = search(ask, modelOverride, onEvent);
         List<Candidate> candidates = outcome.races().stream()
             .filter(c -> month == null || parseDate(c.fields().get("raceDate")) == null
                 || parseDate(c.fields().get("raceDate")).getMonthValue() == month)
@@ -769,7 +1071,15 @@ public class AiRaceService {
             Map<String, String> finalFields = new LinkedHashMap<>(current);
             for (Row r : actionable)
                 if (checked.fields().containsKey(r.field())) finalFields.put(r.field(), checked.fields().get(r.field()));
-            races.adminUpdate(target.id(), toInput(finalFields, str(row.get("image_url")), str(row.get("series_key"))));
+            List<String> imageNotes = new ArrayList<>();
+            Set<String> actionableFields = new LinkedHashSet<>();
+            actionable.forEach(r -> actionableFields.add(r.field()));
+            PreparedImages prep = prepareImages(finalFields, actionableFields, imageNotes);
+            races.adminUpdate(target.id(), toInput(finalFields,
+                prep.imageValue() != null ? prep.imageValue() : str(row.get("image_url")),
+                str(row.get("series_key"))));
+            if (actionableFields.contains("routeMapUrl"))
+                writeRouteOfficial(target.id(), finalFields, prep.routeOfficialValue(), imageNotes);
             Map<String, String> after = rowFields(raceRow(target.id()));
             List<String> changed = new ArrayList<>();
             for (Row r : actionable) {
@@ -780,7 +1090,8 @@ public class AiRaceService {
                     "批量更新（" + r.status() + "，可信度：" + r.confidence() + "）");
             }
             return new BatchItemResult(name, "UPDATED", target.id(), changed,
-                "已更新 " + changed.size() + " 个字段（只补空缺/官方变更，人工填写未覆盖）");
+                "已更新 " + changed.size() + " 个字段（只补空缺/官方变更，人工填写未覆盖）"
+                    + (imageNotes.isEmpty() ? "" : "；" + String.join("；", imageNotes)));
         }
         // create：复用入库去重（同核心名同日期已存在则跳过不重复建）
         CreateOutcome created = create(fields, actor);
@@ -812,6 +1123,9 @@ public class AiRaceService {
         put(map, "statusNote", r.statusNote()); put(map, "sourceUrl", r.sourceUrl());
         put(map, "landmark", r.landmark()); put(map, "courseIntro", r.courseIntro());
         put(map, "elevationGain", r.elevationGain()); put(map, "cutoffTime", r.cutoffTime());
+        put(map, "intro", r.intro());
+        // 宣传图现值可能是 data URI，不进比对原文；占位表示已有，批量更新默认保留人工图不覆盖。
+        if (!blank(r.imageUrl())) map.put("imageUrl", "（已有宣传图）");
         return map;
     }
 
@@ -877,7 +1191,8 @@ public class AiRaceService {
         List<Message> prompt = new ArrayList<>();
         prompt.add(Message.system(chatSystemPrompt()));
         prompt.addAll(context);
-        JsonNode decision = model.chatJson(prompt, modelOverride);
+        AiModelService.JsonWebResult webDecision = model.chatJsonWeb(prompt, modelOverride, null);
+        JsonNode decision = webDecision.node();
         String reply = decision == null ? "" : decision.path("reply").asText("").trim();
         String action = decision == null ? "none" : decision.path("action").asText("none").trim();
         JsonNode params = decision == null ? null : decision.get("params");
@@ -922,6 +1237,13 @@ public class AiRaceService {
             }
             default -> {
                 if (reply.isBlank()) reply = "你好！有什么想聊的，或者需要我帮忙查赛事、补数据吗？";
+                if (!webDecision.citations().isEmpty()) {
+                    StringBuilder cited = new StringBuilder(reply);
+                    cited.append("\n来源：");
+                    webDecision.citations().stream().limit(5).forEach(c ->
+                        cited.append("\n- ").append(c.title().isBlank() ? c.url() : c.title() + " " + c.url()));
+                    reply = cited.toString();
+                }
                 return new ChatOutcome(reply, "none", Map.of(), null, null);
             }
         }
@@ -952,6 +1274,7 @@ public class AiRaceService {
             + "报名日期须早于比赛日期；查不到的字段留空不编造；赛事状态由报名/比赛日期自动推导"
             + "（未开始/报名中/已截止/已完赛/待官方确认），statusOverride 仅延期/取消/抽签中/待缴费。"
             + "你只能通过后端工具动作做事，查询类直接执行，写入类只生成方案等管理员确认，绝不声称已直接改库。"
+            + "需要最新赛事信息（报名/日期/官网等）核实时可用联网搜索打开官网再回答，普通闲聊不要搜索。"
             + "只输出 JSON：{\"reply\":\"给管理员的中文回复\",\"action\":\"none|stats|missing|duplicates|anomalies|visibility|complete|search\","
             + "\"params\":{\"raceId\":数字或null,\"keyword\":\"赛事名关键词或null\",\"prompt\":\"检索需求或null\","
             + "\"year\":年份或null,\"province\":\"省份或null\",\"city\":\"城市或null\"}}。"
@@ -1079,6 +1402,9 @@ public class AiRaceService {
         if (r.registrationEnd() == null) missing.add("报名截止");
         if (blank(r.officialWebsite())) missing.add("官方网站");
         if (blank(r.startPoint())) missing.add("起点");
+        if (blank(r.intro())) missing.add("赛事简介");
+        if (blank(r.imageUrl())) missing.add("宣传主图");
+        if (blank(r.routeMapUrl())) missing.add("官方路线图");
         return missing;
     }
 
@@ -1223,7 +1549,8 @@ public class AiRaceService {
         for (String field : URL_FIELDS) {
             if (!out.containsKey(field)) continue;
             String url = out.get(field);
-            if ((!url.startsWith("https://") && !url.startsWith("http://")) || url.length() > 500) {
+            int cap = "imageUrl".equals(field) ? 2000 : 500;
+            if ((!url.startsWith("https://") && !url.startsWith("http://")) || url.length() > cap) {
                 notes.add(FIELDS.get(field) + "不是合法链接，已丢弃");
                 out.remove(field);
             }
@@ -1239,6 +1566,10 @@ public class AiRaceService {
             out.put("entryFee", out.get("entryFee").substring(0, 200));
         if (out.containsKey("courseIntro") && out.get("courseIntro").length() > 1000)
             out.put("courseIntro", out.get("courseIntro").substring(0, 1000));
+        if (out.containsKey("intro")) {
+            String intro = out.get("intro").replaceAll("\\s+", " ").trim();
+            out.put("intro", intro.length() > 1000 ? intro.substring(0, 1000) : intro);
+        }
         return new Validated(out, notes);
     }
 
@@ -1367,13 +1698,23 @@ public class AiRaceService {
 
     // ================= 提示词与来源拼装 =================
 
-    private String extractionRules() {
-        return "你是马拉松赛事数据提取器，只能依据下面给出的联网来源提取，来源里没有的字段一律不要输出、不要编造、不要用往年数据冒充本届。"
-            + "字段名与含义：" + FIELDS + "。日期格式 yyyy-MM-dd；报名日期须早于比赛日期。"
+    /**
+     * 提取规则：web=true 为 AI 自带联网（模型用 web_search 自主搜索+打开官网），
+     * web=false 为后端检索来源拼装提取。两者字段清单与不编造原则一致。
+     */
+    private String extractionRules(boolean web) {
+        return (web
+            ? "你是马拉松赛事数据提取器。你已启用联网搜索：必须先搜索并打开组委会官网、田协、政府体育局等官方页面核实，"
+                + "优先官网规程/报名须知/赛事介绍页；查不到的字段一律不要输出、不要编造、不要用往年数据冒充本届、不要凭记忆作答。"
+            : "你是马拉松赛事数据提取器，只能依据下面给出的联网来源提取，来源里没有的字段一律不要输出、不要编造、不要用往年数据冒充本届。")
+            + "对照赛事表全部字段尽量查全。字段名与含义：" + FIELDS + "。日期格式 yyyy-MM-dd；报名日期须早于比赛日期。"
             + "events 只写正式组别（全程马拉松/半程马拉松/10公里），欢乐跑/亲子跑等不要写进 events。"
             + "规模：fullScale/halfScale/tenScale 分别填各正式组别人数（来源明确才填），totalScale 填来源给出的总人数，"
             + "若总人数包含欢乐跑等非正式组别，totalIncludesFunRun=true；不要自行把总人数拆分到组别。"
             + "province 用标准省名（如广东、北京），city 用城市名（如广州、深圳）；name 用赛事官方全称（含年份）。"
+            + "intro 赛事简介写一段话（100-300字）：依据官网赛事介绍概括赛事定位/历史/特色/赛道亮点，官网无介绍则不要输出、不要自行编造宣传语。"
+            + "imageUrl 宣传主图与 routeMapUrl 官方路线图只给官网页面里的图片直链（以 .jpg/.jpeg/.png/.webp 结尾或明确的图片地址），"
+            + "不要给网页链接、不要给搜索结果缩略图、查不到不要输出。"
             + "每个字段在 fieldSources 里标注来源 URL 与可信度：官方确认（组委会官网/田协/政府）/多源一致/单一可靠/非官方/冲突/暂无；"
             + "不同来源说法不一致时把冲突写进 conflicts 并选官方来源的值。只输出 JSON，不要解释。今天是 " + today() + "。";
     }
@@ -1443,6 +1784,7 @@ public class AiRaceService {
         put(map, "courseIntro", row.get("course_intro"));
         put(map, "elevationGain", row.get("elevation_gain"));
         put(map, "cutoffTime", row.get("cutoff_time"));
+        put(map, "intro", row.get("intro"));
         return map;
     }
 
@@ -1462,7 +1804,8 @@ public class AiRaceService {
             parseDate(f.get("lotteryDate")), parseDate(f.get("paymentDeadline")), f.get("entryFee"),
             f.get("officialWebsite"), f.get("registrationUrl"), f.get("routeMapUrl"),
             f.get("statusNote"), f.get("sourceUrl"), imageUrl, f.get("landmark"),
-            f.get("courseIntro"), f.get("elevationGain"), f.get("cutoffTime"), seriesKey);
+            f.get("courseIntro"), f.get("elevationGain"), f.get("cutoffTime"), seriesKey,
+            f.get("intro"));
     }
 
     static Map<String, String> rawFields(JsonNode node) {

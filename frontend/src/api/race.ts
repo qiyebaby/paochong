@@ -51,8 +51,9 @@ export const raceApi = {
   adminDelete: (id: number) => send<void>('DELETE', `/admin/races/${id}`),
   adminAddAnnouncement: (id: number, data: Record<string, unknown>) => send<number>('POST', `/admin/races/${id}/announcements`, data),
   adminDeleteAnnouncement: (id: number) => send<void>('DELETE', `/admin/races/announcements/${id}`),
+  // 检索检查优先 AI 自带联网（模型等待最长 900 秒），前端超时与 AI 助手一致。
   adminSearch: (data: { name: string; city?: string; province?: string; year?: number; anchorDate?: string; knownRaceDates?: string[] }) =>
-    send<RaceSearchResult>('POST', '/admin/races/search', data, { timeout: 60000 }),
+    send<RaceSearchResult>('POST', '/admin/races/search', data, { timeout: 960000 }),
   adminSync: () => send<RaceSyncLog>('POST', '/admin/races/sync'),
   adminSyncLogs: (limit = 20) => get<RaceSyncLog[]>('/admin/races/sync-logs?limit=' + limit),
 };

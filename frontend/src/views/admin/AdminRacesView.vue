@@ -29,6 +29,7 @@ const fields: { key: string; label: string; type?: string }[] = [
   { key: 'lotteryDate', label: '抽签日期', type: 'date' }, { key: 'paymentDeadline', label: '缴费截止', type: 'date' },
   { key: 'entryFee', label: '报名费' }, { key: 'officialWebsite', label: '组委会官网' },
   { key: 'registrationUrl', label: '官方报名链接' }, { key: 'routeMapUrl', label: '官方路线图链接' },
+  { key: 'intro', label: '赛事简介（详情顶部一段话）', type: 'textarea' },
   { key: 'courseIntro', label: '赛道介绍（赛道档案顶部）', type: 'textarea' },
   { key: 'elevationGain', label: '累计爬升（如 30-50 m，可空）' }, { key: 'cutoffTime', label: '关门时间（如 3小时15分，可空）' },
   { key: 'statusNote', label: '待确认/警示说明' }, { key: 'sourceUrl', label: '核实来源链接' },
