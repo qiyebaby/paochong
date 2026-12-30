@@ -44,6 +44,28 @@ public class RaceService {
 
     static LocalDate today() { return LocalDate.now(ZoneId.of("Asia/Shanghai")); }
 
+    /**
+     * 近期赛事/全部赛事/我的收藏统一排序：今天及以后未举办在前、日期近的在前（升序），
+     * 同日有轨迹优先；已完赛排后面、最近完赛在前（降序），同日有轨迹优先；无日期最后。
+     */
+    static Comparator<Race> raceOrder(LocalDate today) {
+        return (a, b) -> {
+            int ga = group(a, today), gb = group(b, today);
+            if (ga != gb) return Integer.compare(ga, gb);
+            if (a.raceDate() != null && b.raceDate() != null) {
+                int byDate = ga == 1 ? b.raceDate().compareTo(a.raceDate())
+                                      : a.raceDate().compareTo(b.raceDate());
+                if (byDate != 0) return byDate;
+            }
+            if (a.hasRoute() != b.hasRoute()) return a.hasRoute() ? -1 : 1;
+            return Long.compare(a.id(), b.id());
+        };
+    }
+    private static int group(Race r, LocalDate today) {
+        if (r.raceDate() == null) return 2;
+        return r.raceDate().isBefore(today) ? 1 : 0;
+    }
+
     static String deriveStatus(String override, LocalDate raceDate, LocalDate regStart, LocalDate regEnd, LocalDate today) {
         if (override != null && Set.of("延期", "取消", "抽签中", "待缴费").contains(override)) return override;
         if (raceDate != null && raceDate.isBefore(today)) return "已完赛";
@@ -98,7 +120,7 @@ public class RaceService {
             .filter(r -> status == null || status.isBlank() || status.equals(r.status()))
             .filter(r -> keyword == null || keyword.isBlank()
                 || (r.name() != null && r.name().contains(keyword)) || (r.city() != null && r.city().contains(keyword)))
-            .sorted(Comparator.comparing(Race::hasRoute).reversed())
+            .sorted(raceOrder(t))
             .toList();
         List<String> provinces = all.stream().map(Race::province).filter(Objects::nonNull).distinct().sorted().toList();
         long monthCount = all.stream().filter(r -> r.raceDate() != null && r.raceDate().getYear() == t.getYear()
@@ -164,8 +186,8 @@ public class RaceService {
 
     public MyRaces my(long userId) {
         var rows = jdbc.queryForList(SELECT + "WHERE f.user_id=? ORDER BY r.race_date IS NULL, r.race_date ASC", userId, userId);
-        List<Race> favorites = rows.stream().map(this::map).sorted(Comparator.comparing(Race::hasRoute).reversed()).toList();
         LocalDate t = today();
+        List<Race> favorites = rows.stream().map(this::map).sorted(raceOrder(t)).toList();
         List<Reminder> reminders = new ArrayList<>();
         for (Race r : favorites) {
             if (r.registrationEnd() != null && !r.registrationEnd().isBefore(t) && !r.registrationEnd().isAfter(t.plusDays(14)))
