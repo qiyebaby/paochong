@@ -143,7 +143,7 @@ public class AiModelService {
                 + "），请先在系统配置的「AI 模型」里填写后再用");
         Options options = initialOptions(config, jsonMode, wantWebSearch);
         int maxAttempts = Math.max(2, config.maxRetries() + 1); // 408/429/空内容至少退避重试一次
-        boolean emptyRetried = false;
+        int emptyStage = 0; // 0 未重试，1 已改非流式，2 已退避重试
         Exception lastError = null;
         for (int attempt = 1; attempt <= maxAttempts; ) {
             Request request = buildRequest(config, messages, options, MAX_TOKENS, json);
@@ -163,17 +163,27 @@ public class AiModelService {
             int status = response.status();
             if (status >= 200 && status < 300) {
                 String text = parseResponse(config.format(), response.body(), json, response.headers());
-                if ((text == null || text.isBlank()) && !emptyRetried) {
-                    // 模型未返回内容（或 SSE 只有过程事件）：退避重试一次，不直接失败。
-                    emptyRetried = true;
-                    log.warn("AI 模型返回内容为空，退避重试一次。返回摘要：{}", streamSummary(response.body()));
-                    sleepBeforeRetry(attempt, attempt + 1);
-                    continue;
-                }
-                if (text == null || text.isBlank())
-                    throw new ApiException(502, "中转站返回 HTTP " + status + " 但模型内容为空（已重试一次）"
+                if (text == null || text.isBlank()) {
+                    boolean incomplete = isIncompleteSse(response.body(), response.headers());
+                    log.warn("AI 模型返回内容为空{}，响应长度={} 字节，{}",
+                        incomplete ? "（SSE 未完成：只有 created/in_progress，无 completed/文本，疑似流被截断）" : "",
+                        response.body() == null ? 0 : response.body().getBytes(StandardCharsets.UTF_8).length,
+                        streamSummary(response.body()));
+                    if (emptyStage == 0 && options.stream()) {
+                        // 流式被截断/只回开头：改 stream=false 非流式重试，不直接失败。
+                        emptyStage = 1;
+                        options = options.withStream(false);
+                        continue;
+                    }
+                    if (emptyStage < 2) {
+                        emptyStage = 2;
+                        sleepBeforeRetry(attempt, attempt + 1);
+                        continue;
+                    }
+                    throw new ApiException(502, "中转站返回 HTTP " + status + " 但模型内容为空（已改非流式并退避重试）"
                         + "\n请求地址：" + request.url() + "\n模型：" + config.model()
                         + "\n中转返回原文：" + redact(response.body(), config));
+                }
                 List<WebEvent> events = parseWebEvents(response.body(), json);
                 if (onEvent != null) events.forEach(onEvent);
                 return new WebChatResult(text, options.webSearch(), events,
@@ -379,6 +389,9 @@ public class AiModelService {
             this(responseFormat, temperature, maxTokens, stream, toolChoice, false);
         }
         boolean any() { return responseFormat || temperature || maxTokens || stream || toolChoice || webSearch; }
+        Options withStream(boolean value) {
+            return new Options(responseFormat, temperature, maxTokens, value, toolChoice, webSearch);
+        }
         /** 400 详情指向具体参数时只关那一项；指向不明的未知 400 一次关全部可选字段。 */
         Options downgrade(String detail) {
             String d = detail == null ? "" : detail.toLowerCase();
@@ -764,7 +777,7 @@ public class AiModelService {
         Options options = initialOptions(config, false, true);
         int maxAttempts = Math.max(2, config.maxRetries() + 1);
         int attempt = 1;
-        boolean emptyRetried = false;
+        int emptyStage = 0;
         while (true) {
             Request request = buildRequest(config, messages, options, MAX_TOKENS, json, tools);
             Response response;
@@ -780,11 +793,26 @@ public class AiModelService {
                 List<ToolCall> calls = parseToolCalls(response.body(), json);
                 String text = null;
                 try { text = parseResponse(config.format(), response.body(), json, response.headers()); } catch (Exception ignored) {}
-                if ((text == null || text.isBlank()) && calls.isEmpty() && !emptyRetried) {
-                    emptyRetried = true;
-                    log.warn("Agent 模型未返回内容，退避重试一次。返回摘要：{}", streamSummary(response.body()));
-                    sleepBeforeRetry(1, 2);
-                    continue;
+                if ((text == null || text.isBlank()) && calls.isEmpty()) {
+                    boolean incomplete = isIncompleteSse(response.body(), response.headers());
+                    log.warn("Agent 模型未返回内容{}，响应长度={} 字节，{}",
+                        incomplete ? "（SSE 未完成：只有 created/in_progress，无 completed/文本，疑似流被截断）" : "",
+                        response.body() == null ? 0 : response.body().getBytes(StandardCharsets.UTF_8).length,
+                        streamSummary(response.body()));
+                    if (emptyStage == 0 && options.stream()) {
+                        emptyStage = 1;
+                        options = options.withStream(false);
+                        continue;
+                    }
+                    if (emptyStage < 2) {
+                        emptyStage = 2;
+                        sleepBeforeRetry(1, 2);
+                        continue;
+                    }
+                    throw new ApiException(502, "中转站返回 HTTP " + status
+                        + " 但模型内容为空（已改非流式并退避重试）"
+                        + "\n请求地址：" + request.url() + "\n模型：" + config.model()
+                        + "\n中转返回原文：" + redact(response.body(), config));
                 }
                 if (onEvent != null) parseWebEvents(response.body(), json).forEach(onEvent);
                 return new AgentReply(text, calls, false, options.webSearch(),
@@ -941,6 +969,21 @@ public class AiModelService {
     }
 
     static boolean isSse(String body) { return isSse(body, null); }
+
+    /**
+     * SSE 未完成判定：只有 response.created/in_progress 等开头事件，
+     * 没有 completed/done/[DONE] 收尾事件——流被中转截断，聚合必然为空。
+     */
+    static boolean isIncompleteSse(String body, Map<String, String> headers) {
+        if (!isSse(body, headers) || body == null) return false;
+        String b = body.toLowerCase();
+        boolean started = b.contains("response.created") || b.contains("in_progress")
+            || b.contains("response.queued") || b.contains("message_start");
+        boolean finished = b.contains("response.completed") || b.contains("output_text.done")
+            || b.contains("function_call_arguments.done") || b.contains("message_stop")
+            || b.contains("[done]") || b.contains("\"finish_reason\"");
+        return started && !finished;
+    }
 
     /** SSE data 载荷拆分：逐 data 行（中转常无空行分隔事件），[DONE] 跳过。 */
     static List<String> ssePayloads(String body) {
