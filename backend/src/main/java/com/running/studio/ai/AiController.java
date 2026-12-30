@@ -21,6 +21,8 @@ import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * AI 赛事助手管理端接口：模型配置（settings:read/write）与赛事 AI 操作（race:admin）。
@@ -151,6 +153,82 @@ public class AiController {
         return ApiResponse.success(aiRace.batchSearch(input == null ? null : input.prompt(),
             input == null ? null : input.year(), input == null ? null : input.month(),
             input == null ? null : input.province(), input == null ? null : input.model()));
+    }
+
+    /** 赛事数据检索流式进度：只推当前进行中状态一行，结果/错误为终事件，可取消。 */
+    @PostMapping(value = "/api/admin/ai-race/search/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter searchStream(Authentication auth, @Valid @RequestBody SearchInput input) {
+        admin(auth, "race:admin");
+        return taskStream("正在联网检索赛事信息…",
+            onEvent -> aiRace.search(input == null ? null : input.prompt(),
+                input == null ? null : input.model(), onEvent));
+    }
+
+    @PostMapping(value = "/api/admin/ai-race/complete-batch/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter completeBatchStream(Authentication auth, @RequestBody CompleteBatchInput input) {
+        StudioPrincipal actor = admin(auth, "race:admin");
+        return taskStream("正在联网核验并逐场生成补全方案…",
+            onEvent -> aiRace.completeBatch(input == null ? null : input.raceIds(), actor.getId(),
+                input == null ? null : input.model(), onEvent));
+    }
+
+    @PostMapping(value = "/api/admin/ai-race/batch-search/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter batchSearchStream(Authentication auth, @RequestBody BatchSearchInput input) {
+        admin(auth, "race:admin");
+        return taskStream("正在批量检索并与库中比对分类…",
+            onEvent -> aiRace.batchSearch(input == null ? null : input.prompt(),
+                input == null ? null : input.year(), input == null ? null : input.month(),
+                input == null ? null : input.province(), input == null ? null : input.model(), onEvent));
+    }
+
+    public record TaskEvent(String type, String text, Object result) {}
+
+    /** 非对话任务 SSE：progress 只报当前状态（不堆历史），result/error 收尾；断开即取消任务。 */
+    private SseEmitter taskStream(String initial,
+            Function<Consumer<AiModelService.WebEvent>, Object> work) {
+        SseEmitter emitter = new SseEmitter(960_000L);
+        var executor = Executors.newCachedThreadPool();
+        java.util.concurrent.Future<?> task = executor.submit(() -> {
+            try {
+                sendTask(emitter, new TaskEvent("progress", initial, null));
+                Object result = work.apply(event -> sendTask(emitter,
+                    new TaskEvent("progress", progressText(event), null)));
+                sendTask(emitter, new TaskEvent("progress", "正在整理结果…", null));
+                sendTask(emitter, new TaskEvent("result", null, result));
+                emitter.complete();
+            } catch (Exception error) {
+                if (!Thread.currentThread().isInterrupted())
+                    sendTask(emitter, new TaskEvent("error",
+                        error.getMessage() == null ? "请求失败" : error.getMessage(), null));
+                emitter.complete();
+            } finally { executor.shutdown(); }
+        });
+        var heartbeat = Executors.newSingleThreadScheduledExecutor();
+        heartbeat.scheduleAtFixedRate(() -> {
+            try { emitter.send(SseEmitter.event().name("heartbeat").data("")); }
+            catch (Exception disconnected) { task.cancel(true); heartbeat.shutdown(); }
+        }, 15, 15, java.util.concurrent.TimeUnit.SECONDS);
+        Runnable cancel = () -> { task.cancel(true); heartbeat.shutdown(); };
+        emitter.onCompletion(cancel); emitter.onTimeout(cancel);
+        emitter.onError(error -> cancel.run());
+        return emitter;
+    }
+
+    private static void sendTask(SseEmitter emitter, TaskEvent event) {
+        try { emitter.send(SseEmitter.event().name(event.type()).data(event)); }
+        catch (Exception ignored) { /* 前端断开由 onCompletion/心跳取消 */ }
+    }
+
+    /** 过程事件压成当前状态一行：重试原样，搜索/打开页面简述，不堆全部过程。 */
+    static String progressText(AiModelService.WebEvent event) {
+        if (event == null || event.text() == null || event.text().isBlank())
+            return "正在联网检索赛事信息…";
+        return switch (event.kind() == null ? "" : event.kind()) {
+            case "retry", "retry_recovered" -> event.text();
+            case "search" -> "正在联网检索：" + event.text();
+            case "open_page" -> "正在打开官方页面核验…";
+            default -> event.text();
+        };
     }
 
     /** 批量执行清单勾选项：新入库/只补空缺更新/冲突跳过，逐场结果+操作日志。 */

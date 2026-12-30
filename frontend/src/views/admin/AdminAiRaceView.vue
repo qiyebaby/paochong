@@ -74,6 +74,9 @@ function useElapsed() {
   return { seconds, start, stop };
 }
 const searchElapsed = useElapsed();
+const taskProgress = ref('');
+let taskAbort: AbortController | undefined;
+function cancelTask() { taskAbort?.abort(); }
 const completeElapsed = useElapsed();
 const chatElapsed = useElapsed();
 
@@ -95,11 +98,12 @@ async function runSearch() {
   searching.value = true; searchResult.value = undefined; searchCards.value = []; searchError.value = '';
   searchElapsed.start();
   try {
-    const result = await aiRaceApi.search(text, selectedModel.value || undefined);
+    taskAbort = new AbortController(); taskProgress.value = '正在联网检索赛事信息…';
+    const result = await aiRaceApi.searchStream(text, selectedModel.value || undefined, t => { taskProgress.value = t; }, taskAbort.signal);
     searchResult.value = result;
     searchCards.value = result.races.map(race => ({ race, creating: false, createdId: null, duplicate: false }));
     if (!result.races.length) toast.warning(result.message || '未识别到赛事，可换个说法再试', 6);
-  } catch (e) { searchError.value = errorMessage(e); toast.error(searchError.value, 6); void scrollChatToBottom(); }
+  } catch (e) { if ((e as Error)?.name !== 'AbortError') { searchError.value = errorMessage(e); toast.error(searchError.value, 6); } else toast.info('已取消检索'); void scrollChatToBottom(); }
   finally { searching.value = false; searchElapsed.stop(); }
 }
 function visibleFields(race: AiSearchRace) {
@@ -166,12 +170,13 @@ async function runComplete() {
   completeMessage.value = ''; completeFailures.value = [];
   completeElapsed.start();
   try {
-    const result = await aiRaceApi.completeBatch([...selectedRaceIds.value], selectedModel.value || undefined);
+    taskAbort = new AbortController(); taskProgress.value = '正在联网核验并逐场生成补全方案…';
+    const result = await aiRaceApi.completeBatchStream([...selectedRaceIds.value], selectedModel.value || undefined, t => { taskProgress.value = t; }, taskAbort.signal);
     proposalCards.value = result.proposals.map(toProposalCard);
     completeMessage.value = result.message;
     completeFailures.value = result.failures ?? [];
     if (!result.proposals.length) toast.warning(result.message || '没有生成补全方案', 6);
-  } catch (e) { completeError.value = errorMessage(e); toast.error(completeError.value, 6); }
+  } catch (e) { if ((e as Error)?.name !== 'AbortError') { completeError.value = errorMessage(e); toast.error(completeError.value, 6); } else toast.info('已取消补全'); }
   finally { completing.value = false; completeElapsed.stop(); }
 }
 async function applyProposal(token: string, fields: string[]): Promise<boolean> {
@@ -227,13 +232,14 @@ async function runBatchSearch() {
   batchSearching.value = true; batchError.value = ''; batchOutcome.value = undefined;
   searchElapsed.start();
   try {
-    batchOutcome.value = await aiRaceApi.batchSearch({
+    taskAbort = new AbortController(); taskProgress.value = '正在批量检索并与库中比对分类…';
+    batchOutcome.value = await aiRaceApi.batchSearchStream({
       prompt: batchPrompt.value.trim() || undefined,
       year: batchYear.value, month: batchMonth.value, province: batchProvince.value,
       model: selectedModel.value || undefined,
-    });
+    }, t => { taskProgress.value = t; }, taskAbort.signal);
     if (!batchOutcome.value.items.length) toast.warning(batchOutcome.value.message, 6);
-  } catch (e) { batchError.value = errorMessage(e); toast.error(batchError.value, 6); }
+  } catch (e) { if ((e as Error)?.name !== 'AbortError') { batchError.value = errorMessage(e); toast.error(batchError.value, 6); } else toast.info('已取消批量检索'); }
   finally { batchSearching.value = false; searchElapsed.stop(); }
 }
 function onBatchExecuted() { void loadLogs(); void loadRaces(); }
@@ -821,12 +827,8 @@ onMounted(() => {
         <div class="avatar ai-avatar"><StudioIcon name="run" /></div>
         <div class="msg-body">
           <div class="msg-name">跑虫 AI <span class="thinking"><i /><i /><i /></span></div>
-          <p class="msg-text muted">{{ taskBusy ? `正在处理，已等待 ${busySeconds} 秒，中转站较慢时会一直等待，请勿重复提交。` : '正在回复…' }}</p>
-          <ol v-if="taskBusy" class="steps">
-            <li v-for="step in taskSteps" :key="step.label" :class="step.state">
-              <span class="step-dot"><StudioIcon v-if="step.state === 'done'" name="check" /></span>{{ step.label }}
-            </li>
-          </ol>
+          <p class="msg-text muted">{{ taskProgress || '正在处理…' }}（已等待 {{ busySeconds }} 秒）</p>
+          <Button size="small" @click="cancelTask">取消</Button>
         </div>
       </section>
 

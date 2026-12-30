@@ -95,7 +95,7 @@ public class AiModelSettingsService {
                 blank(saved.baseUrl()) ? defaultBase(format) : normalizeBase(saved.baseUrl()),
                 saved.keyCiphertext() == null ? "" : saved.keyCiphertext(),
                 saved.model() == null ? "" : saved.model(),
-                clamp(saved.timeoutSeconds(), 5, 900, DEFAULT_TIMEOUT_SECONDS),
+                migrateTimeout(saved.timeoutSeconds()),
                 clamp(saved.maxRetries(), 0, 10, DEFAULT_MAX_RETRIES),
                 clampTemperature(saved.temperature()),
                 blank(saved.userAgent()) ? DEFAULT_USER_AGENT : saved.userAgent().trim(),
@@ -105,6 +105,12 @@ public class AiModelSettingsService {
         } catch (Exception error) {
             throw new ApiException(503, "AI 模型配置读取失败，请联系管理员");
         }
+    }
+
+    /** 存量旧默认（<=180 秒）自动升到 900：中转联网检索常超 150 秒，旧值会中途断。 */
+    static int migrateTimeout(int saved) {
+        int clamped = clamp(saved, 5, 900, DEFAULT_TIMEOUT_SECONDS);
+        return clamped <= 180 ? DEFAULT_TIMEOUT_SECONDS : clamped;
     }
 
     public View view() {

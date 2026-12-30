@@ -274,4 +274,19 @@ class AiWebSearchTest {
         assertEquals("https://www.example.cn/poster.jpg", result.fields().get("imageUrl"));
         assertEquals("AI联网", result.engines().get(0).engine());
     }
+
+    @Test void taskProgressIsSingleCurrentLine() {
+        assertEquals("中转返回 HTTP 429，第 1/3 次重试中",
+            AiController.progressText(new AiModelService.WebEvent("retry", "中转返回 HTTP 429，第 1/3 次重试中")));
+        assertTrue(AiController.progressText(new AiModelService.WebEvent("search", "2027 清远马拉松"))
+            .startsWith("正在联网检索："));
+        assertEquals("正在打开官方页面核验…",
+            AiController.progressText(new AiModelService.WebEvent("open_page", "https://example.com")));
+    }
+
+    @Test void legacyTimeoutMigratesTo900() {
+        assertEquals(900, AiModelSettingsService.migrateTimeout(150));
+        assertEquals(900, AiModelSettingsService.migrateTimeout(180));
+        assertEquals(600, AiModelSettingsService.migrateTimeout(600));
+    }
 }
