@@ -89,7 +89,7 @@ const promptExamples = [
 async function runSearch() {
   const text = prompt.value.trim();
   if (!text || searching.value) return;
-  searching.value = true; taskPanelClosed.value = false; searchResult.value = undefined; searchCards.value = []; searchError.value = '';
+  searching.value = true; searchResult.value = undefined; searchCards.value = []; searchError.value = '';
   searchElapsed.start();
   try {
     const result = await aiRaceApi.search(text, selectedModel.value || undefined);
@@ -145,7 +145,7 @@ async function loadRaces() {
 }
 async function runComplete() {
   if (!selectedRaceId.value || completing.value) return;
-  completing.value = true; taskPanelClosed.value = false; proposal.value = undefined; proposalSelected.value = []; appliedDone.value = false; completeError.value = '';
+  completing.value = true; proposal.value = undefined; proposalSelected.value = []; appliedDone.value = false; completeError.value = '';
   completeElapsed.start();
   try {
     const result = await aiRaceApi.complete(selectedRaceId.value, selectedModel.value || undefined);
@@ -196,9 +196,8 @@ async function scrollChatToBottom() {
 }
 const chatInput = ref('');
 const chatting = ref(false);
-// 当前聊天是否为明确任务（检索/补全/查询）：普通对话不显示步骤与右侧面板
+// 当前聊天是否为明确任务（检索/补全/查询）：普通对话不显示任务步骤
 const chatTaskActive = ref(false);
-const taskPanelClosed = ref(false);
 function isTaskIntent(text: string): boolean {
   const t = text.trim().toLowerCase();
   if (/^(hi|hello|hey|你好|您好|哈喽|在吗|早上好|下午好|晚上好|谢谢|好的|嗯|ok)[\s!！。,.，~～?？]*$/.test(t)) return false;
@@ -245,7 +244,6 @@ async function sendChat() {
   idleAborted = false;
   noteChatActivity();
   chatTaskActive.value = isTaskIntent(text);
-  if (chatTaskActive.value) taskPanelClosed.value = false;
   chatEntries.value = [...chatEntries.value, { id: entryId(), role: 'user', content: text, selected: [] }];
   // 对话记忆在后端：只发本轮新消息 + 会话 ID，后端拼完整历史上下文（超长摘要+近期）。
   const history: AiChatMessage[] = [{ role: 'user', content: text }];
@@ -279,19 +277,19 @@ async function sendChat() {
         : [event.tool, event.summary || event.text].filter(Boolean).join(' — ');
       if (label) entry.process = [...(entry.process ?? []),
         { id: entryId(), kind: event.type, text: label, detail: event.detail || undefined }];
-      if (event.type !== 'step' && !chatTaskActive.value) { chatTaskActive.value = true; taskPanelClosed.value = false; }
+      if (event.type !== 'step' && !chatTaskActive.value) { chatTaskActive.value = true; }
     } else if (event.type === 'done') {
       finishProcess(!!entry.errorText);
     } else if (event.type === 'text') {
       entry.content += event.text ?? '';
     } else if (event.type === 'proposal' && event.proposal) {
-      chatTaskActive.value = true; taskPanelClosed.value = false;
+      chatTaskActive.value = true;
       entry.proposalToken = event.proposal.proposalToken;
       entry.rows = event.proposal.rows;
       entry.selected = event.proposal.rows.filter(isTrustedRow).map(r => r.field);
       entry.proposalMessage = event.proposal.message || undefined;
     } else if (event.type === 'search' && event.search) {
-      chatTaskActive.value = true; taskPanelClosed.value = false;
+      chatTaskActive.value = true;
       entry.cards = event.search.races.map(race => ({ race, creating: false, createdId: null, duplicate: false }));
       entry.searchMessage = event.search.message || undefined;
     } else if (event.type === 'error') {
@@ -405,7 +403,7 @@ function entriesFromStored(messages: import('../../api/aiRace').AiStoredMessage[
 function newSession() {
   activeSessionId.value = '';
   chatEntries.value = []; chatInput.value = ''; prompt.value = '';
-  searchResult.value = undefined; searchCards.value = []; proposal.value = undefined; taskPanelClosed.value = false;
+  searchResult.value = undefined; searchCards.value = []; proposal.value = undefined;
   activeTab.value = 'chat';
 }
 async function openSession(session: AiSession) {
@@ -440,7 +438,7 @@ function runQuick(key: string) {
   else { activeTab.value = 'chat'; chatInput.value = '今年有多少场全马赛事？广东省目前有哪些半马赛事？'; }
 }
 
-// ================= 任务步骤与右侧面板（真实状态驱动） =================
+// ================= 任务步骤（聊天流内真实状态） =================
 const busy = computed(() => searching.value || completing.value || chatting.value);
 watch(busy, (v) => { if (v) void scrollChatToBottom(); });
 const busySeconds = computed(() => searching.value ? searchElapsed.seconds.value
@@ -453,50 +451,6 @@ const taskSteps = computed(() => {
     : '正在处理任务（检索 / 查询 / 分析）…';
   return [{ label, state: 'active' as 'active' | 'done' | 'pending' }];
 });
-const hasTask = computed(() => !taskPanelClosed.value && (taskBusy.value || !!searchResult.value || !!proposal.value
-  || chatEntries.value.some(e => e.cards?.length || e.rows?.length)));
-const taskStats = computed(() => {
-  if (searchResult.value) return {
-    found: searchResult.value.identifiedCount,
-    official: searchResult.value.sources.filter(s => s.official).length,
-    pending: searchResult.value.pendingCount,
-    completeness: searchCards.value.length
-      ? Math.round(searchCards.value.reduce((sum, c) => sum + visibleFields(c.race).length, 0)
-          / (searchCards.value.length * AI_RACE_FIELDS.length) * 100) : 0 };
-  if (proposal.value) return {
-    found: 1, official: proposal.value.sources.filter(s => s.official).length,
-    pending: proposal.value.rows.filter(r => !isTrustedRow(r) && r.suggested).length,
-    completeness: proposal.value.rows.length
-      ? Math.round(proposal.value.rows.filter(r => r.current || r.suggested).length / proposal.value.rows.length * 100) : 0 };
-  const chatCards = chatEntries.value.flatMap(e => e.cards ?? []);
-  if (chatCards.length) return {
-    found: chatCards.length,
-    official: chatCards.flatMap(c => Object.values(c.race.fieldSources ?? {})).filter(f => f?.sourceUrl).length,
-    pending: chatCards.filter(c => c.race.conflicts.length).length,
-    completeness: Math.round(chatCards.reduce((sum, c) => sum + visibleFields(c.race).length, 0)
-      / (chatCards.length * AI_RACE_FIELDS.length) * 100) };
-  return { found: 0, official: 0, pending: 0, completeness: 0 };
-});
-const taskSources = computed(() => searchResult.value?.sources ?? proposal.value?.sources ?? []);
-interface PreviewRow { label: string; value: string; state: 'confirmed' | 'pending' | 'missing' | 'conflict' }
-const previewRows = computed<PreviewRow[]>(() => {
-  const card = searchCards.value[0] ?? chatEntries.value.flatMap(e => e.cards ?? [])[0];
-  if (card) {
-    const keys = ['name', 'raceDate', 'city', 'events', 'scale'];
-    return keys.map(key => {
-      const field = AI_RACE_FIELDS.find(f => f.key === key)!;
-      const value = card.race.fields[key];
-      const conflict = card.race.conflicts.some(c => c.includes(field.label));
-      return { label: field.label, value: value ? String(value) : '未找到',
-        state: conflict ? 'conflict' : value ? (card.race.fieldSources?.[key]?.sourceUrl ? 'confirmed' : 'pending') : 'missing' };
-    });
-  }
-  if (proposal.value) return proposal.value.rows.slice(0, 8).map(r => ({
-    label: r.label, value: r.suggested || r.current || '未找到',
-    state: r.status === '冲突' ? 'conflict' : isTrustedRow(r) ? 'confirmed' : r.suggested ? 'pending' : 'missing' }));
-  return [];
-});
-const previewStateLabel = { confirmed: '已确认', pending: '待核验', missing: '未找到', conflict: '存在冲突' } as const;
 
 // ---- AI 回应 Markdown 渲染（先转义防注入，再渲染标题/加粗/列表/表格/代码/链接） ----
 function escapeHtml(t: string) {
@@ -551,7 +505,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="ai-workspace" :class="{ 'has-task': hasTask }">
+  <div class="ai-workspace">
     <!-- 左：AI 会话列表 -->
     <aside class="session-panel panel">
       <Button type="primary" block class="new-session" @click="newSession">＋ 新建对话</Button>
@@ -796,40 +750,11 @@ onMounted(() => {
       </div>
       <p v-if="activeTab !== 'complete'" class="composer-hint">支持自然语言提问，如：「统计近三年上海马拉松的参赛人数趋势」「找出没有举办日期的赛事」</p>
     </main>
-
-    <!-- 右：任务详情（有任务时展开） -->
-    <aside v-if="hasTask" class="task-panel panel">
-      <div class="task-head"><h2>任务详情</h2><span class="task-head-actions"><span class="tag" :class="taskBusy ? 'warn' : 'success'">{{ taskBusy ? '进行中' : '已完成' }}</span><button class="task-close" title="收起任务面板" @click="taskPanelClosed = true">×</button></span></div>
-      <div class="task-stats">
-        <div><StudioIcon name="trophy" /><strong>{{ taskStats.found }}</strong><small>已发现赛事</small></div>
-        <div><StudioIcon name="file" /><strong>{{ taskStats.official }}</strong><small>官方来源</small></div>
-        <div><StudioIcon name="clock" /><strong>{{ taskStats.pending }}</strong><small>待核验</small></div>
-        <div><StudioIcon name="check" /><strong>{{ taskStats.completeness }}%</strong><small>数据完整度</small></div>
-      </div>
-      <h3>数据来源</h3>
-      <ul v-if="taskSources.length" class="source-list">
-        <li v-for="s in taskSources.slice(0, 10)" :key="s.url">
-          <span class="tag" :class="s.official ? 'success' : 'neutral'">{{ s.official ? '官方' : '非官方' }}</span>
-          <a :href="s.url" target="_blank" rel="noopener noreferrer">{{ s.title || s.url }}</a>
-        </li>
-      </ul>
-      <p v-else class="muted small">{{ taskBusy ? '正在检索来源…' : '本次任务暂无来源链接' }}</p>
-      <h3>数据提取预览</h3>
-      <div v-if="previewRows.length" class="preview-list">
-        <div v-for="row in previewRows" :key="row.label" class="preview-row">
-          <span>{{ row.label }}</span><strong>{{ row.value }}</strong>
-          <em :class="row.state">{{ previewStateLabel[row.state] }}</em>
-        </div>
-      </div>
-      <p v-else class="muted small">{{ taskBusy ? '提取完成后在此预览' : '暂无提取数据' }}</p>
-      <RouterLink to="/admin/races" class="task-detail-link">查看赛事管理 →</RouterLink>
-    </aside>
   </div>
 </template>
 
 <style scoped>
 .ai-workspace{display:grid;grid-template-columns:228px minmax(0,1fr);gap:20px;align-items:stretch;height:calc(100dvh - 142px);min-height:520px}
-.ai-workspace.has-task{grid-template-columns:228px minmax(0,1fr) 324px}
 /* 左会话 */
 .session-panel{padding:16px 12px;border-radius:16px;height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .new-session{height:42px;border-radius:11px;font-weight:600;background:#178a4c;border-color:#178a4c;color:#fff;box-shadow:0 6px 16px #178a4c2e}
@@ -982,35 +907,10 @@ details.process-line pre{margin:5px 0 7px 16px;padding:9px 11px;background:var(-
 .send-button svg{width:16px;height:16px}
 .composer-hint{font-size:12px;margin-top:8px;text-align:center;color:var(--muted);flex-shrink:0}
 /* 右任务面板 */
-.task-panel{padding:19px;border-radius:16px;height:100%;min-height:0;overflow-y:auto}
-.task-head{display:flex;justify-content:space-between;align-items:center}
-.task-head h2{font-size:17px;margin:0}.task-head-actions{display:flex;align-items:center;gap:8px}.task-close{background:none;border:none;cursor:pointer;color:var(--muted);font-size:18px;line-height:1;padding:2px 4px}.task-close:hover{color:var(--text)}
-.task-panel h3{font-size:14px;margin:21px 0 11px}
-.task-stats{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}
-.task-stats>div{border:1px solid var(--border);border-radius:13px;padding:14px;background:var(--soft);display:flex;flex-direction:column;gap:2px}
-.task-stats svg{width:20px;height:20px;color:var(--green)}
-.task-stats strong{font-size:22px;line-height:1.2}
-.task-stats small{color:var(--muted);font-size:12px}
-.source-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:9px;font-size:13px}
-.source-list li{display:flex;gap:8px;align-items:center;min-width:0}
-.source-list a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.preview-list{display:flex;flex-direction:column;gap:11px;font-size:13px}
-.preview-row{display:grid;grid-template-columns:76px minmax(0,1fr) auto;gap:10px;align-items:center}
-.preview-row span{color:var(--muted)}
-.preview-row strong{font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.preview-row em{font-style:normal;font-size:12px;padding:2px 9px;border-radius:99px}
-.preview-row em.confirmed{background:var(--green-soft);color:var(--green)}
-.preview-row em.pending{background:#fff4e0;color:#b45309}
-.preview-row em.missing{background:var(--soft);color:var(--muted)}
-.preview-row em.conflict{background:#fdecec;color:#b91c1c}
-:root[data-theme=dark] .preview-row em.pending{background:#3a2c14;color:#fbbf24}
-:root[data-theme=dark] .preview-row em.conflict{background:#3a1a1a;color:#f87171}
-.task-detail-link{display:block;text-align:center;margin-top:21px;padding:11px;border:1px solid var(--green);border-radius:11px;color:var(--green);font-weight:600}
-.task-detail-link:hover{text-decoration:none;background:var(--green-soft)}
-.log-change,.log-detail{overflow-wrap:anywhere;font-size:13px}
+:root[data-theme=dark] :root[data-theme=dark] .log-change,.log-detail{overflow-wrap:anywhere;font-size:13px}
 .muted{color:var(--muted)}.small{font-size:12px}
-@media(max-width:1280px){.ai-workspace.has-task{grid-template-columns:205px minmax(0,1fr) 288px}.quick-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:980px){.ai-workspace,.ai-workspace.has-task{grid-template-columns:minmax(0,1fr);height:auto;min-height:0}.session-panel,.task-panel{height:auto}.session-list{max-height:180px;flex:none}.chat-main{max-width:none;height:calc(100dvh - 150px);min-height:480px}}
+@media(max-width:1280px){.quick-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:980px){.ai-workspace{grid-template-columns:minmax(0,1fr);height:auto;min-height:0}.session-panel{height:auto}.session-list{max-height:180px;flex:none}.chat-main{max-width:none;height:calc(100dvh - 150px);min-height:480px}}
 @media(max-width:640px){.quick-grid{grid-template-columns:minmax(0,1fr)}.section{padding:16px}.composer{flex-wrap:wrap}.composer-mode{display:none}.model-switch{width:100%}.user-bubble{max-width:100%}}
 :global(.model-dropdown){min-width:340px;max-width:90vw}
 </style>
