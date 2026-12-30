@@ -64,21 +64,20 @@ const archiveItems = computed(() => {
   const r = race.value;
   if (!r) return [];
   const level = [r.levelCaa ? r.levelCaa + '类' : '', r.levelWa ?? ''].filter(Boolean).join(' · ');
-  // 起跑+关门合并一行：关门两行格式（全马/半马）压成 · 分隔同行显示，不挤占两行
-  const cutoffInline = r.cutoffTime ? r.cutoffTime.split('\n').map(s => s.trim()).filter(Boolean).join(' · ') : '待官方确认';
   const dateOnly = (v?: string | null) => v ? v.slice(0, 10) : '待官方确认';
   const items: { icon: string; label: string; value: string; center?: boolean; wide?: boolean; compact?: boolean }[] = [
     { icon: 'route', label: '官方距离', value: officialDistance.value },
     { icon: 'elevation', label: '累计爬升', value: r.elevationGain ?? '待官方确认' },
-    { icon: 'clock', label: '起跑/关门', wide: true,
-      value: `${r.startTime ?? '待官方确认'} 起跑 · 关门 ${cutoffInline}` },
+    // 两列：左起跑时间、右关门时间；关门分全马/半马时保留两行
+    { icon: 'clock', label: '起跑时间', value: r.startTime ?? '待官方确认' },
+    { icon: 'clock', label: '关门时间', value: r.cutoffTime ?? '待官方确认' },
     { icon: 'start', label: '起点', value: r.startPoint ?? '待官方确认' },
     { icon: 'finish', label: '终点', value: r.finishPoint ?? '待官方确认' },
     { icon: 'calendar', label: '比赛日期', value: r.raceDate ? `${r.raceDate} ${weekday(r.raceDate)}` : '待官方确认' },
     { icon: 'level', label: '赛事级别', value: level || '待官方确认' },
     { icon: 'route', label: '项目', value: r.events ?? '待官方确认' },
     { icon: 'users', label: '规模', value: r.scale ? r.scale + ' 人' : '待官方确认' },
-    { icon: 'calendar', label: '报名时间', compact: true, value: `${dateOnly(r.registrationStart)}-${dateOnly(r.registrationEnd)}` },
+    { icon: 'calendar', label: '报名时间', compact: true, value: `${dateOnly(r.registrationStart)} ~ ${dateOnly(r.registrationEnd)}` },
     { icon: 'ticket', label: '报名费', value: r.entryFee ?? '待官方确认' },
   ];
   if (r.lotteryDate) items.push({ icon: 'calendar', label: '抽签日期', value: r.lotteryDate });
@@ -412,7 +411,7 @@ h2{margin:0;font-size:18px}
 .kv-row{display:flex;align-items:flex-start;gap:9px;min-height:44px;padding:8px 0;border-bottom:1px solid var(--border,#eef1ee);min-width:0}
 .kv-row.wide{grid-column:1/-1;align-items:center;min-height:40px}
 .kv-row.wide .kv-value{white-space:normal}
-.kv-value.compact{font-size:13.5px;letter-spacing:-.2px;white-space:nowrap;padding-top:2px}
+.kv-value.compact{font-size:clamp(13px,1.55vw,15px);white-space:nowrap}
 
 .kv-icon{margin-top:2px;flex:0 0 20px;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;color:#2e7d4f}
 :global([data-theme='dark'] .kv-icon){color:#7bc79a}
