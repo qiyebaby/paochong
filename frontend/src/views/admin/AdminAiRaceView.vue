@@ -14,7 +14,17 @@ import AiRaceProposalTable from './AiRaceProposalTable.vue';
 import AiBatchChecklist from './AiBatchChecklist.vue';
 import StudioIcon from '../../components/StudioIcon.vue';
 
-const activeTab = ref<'search' | 'complete' | 'batch' | 'chat'>('chat'); // 聊天优先：默认普通对话，不预设检索任务
+type AiTab = 'search' | 'complete' | 'batch' | 'chat';
+const activeTab = ref<AiTab>('chat'); // 聊天优先：默认普通对话，不预设检索任务
+const chatScrollEl = ref<HTMLElement>();
+const showLogs = ref(false);
+const tabScrollTop: Record<AiTab, number> = { search: 0, complete: 0, batch: 0, chat: 0 };
+function switchTab(tab: AiTab) {
+  if (chatScrollEl.value) tabScrollTop[activeTab.value] = chatScrollEl.value.scrollTop;
+  showLogs.value = false;
+  activeTab.value = tab;
+  void nextTick(() => { if (chatScrollEl.value) chatScrollEl.value.scrollTop = tabScrollTop[tab]; });
+}
 
 // ---- 模型配置状态：未配置明确引导去系统配置；读取失败不冒充未配置 ----
 const model = ref<AiModelSettings>();
@@ -74,11 +84,19 @@ function useElapsed() {
   return { seconds, start, stop };
 }
 const searchElapsed = useElapsed();
-const taskProgress = ref('');
-let taskAbort: AbortController | undefined;
-function cancelTask() { taskAbort?.abort(); }
 const completeElapsed = useElapsed();
+const batchElapsed = useElapsed();
 const chatElapsed = useElapsed();
+// 四个入口各自独立的进度与取消控制器：互不覆盖、互不串扰，切走再回来保留各自进度。
+const searchProgress = ref('');
+const completeProgress = ref('');
+const batchProgress = ref('');
+let searchAbort: AbortController | undefined;
+let completeAbort: AbortController | undefined;
+let batchAbort: AbortController | undefined;
+function cancelSearch() { searchAbort?.abort(); }
+function cancelComplete() { completeAbort?.abort(); }
+function cancelBatch() { batchAbort?.abort(); }
 
 // ================= 智能检索 =================
 const prompt = ref('');
@@ -98,12 +116,12 @@ async function runSearch() {
   searching.value = true; searchResult.value = undefined; searchCards.value = []; searchError.value = '';
   searchElapsed.start();
   try {
-    taskAbort = new AbortController(); taskProgress.value = '正在联网检索赛事信息…';
-    const result = await aiRaceApi.searchStream(text, selectedModel.value || undefined, t => { taskProgress.value = t; }, taskAbort.signal);
+    searchAbort = new AbortController(); searchProgress.value = '正在联网检索赛事信息…';
+    const result = await aiRaceApi.searchStream(text, selectedModel.value || undefined, t => { searchProgress.value = t; }, searchAbort.signal);
     searchResult.value = result;
     searchCards.value = result.races.map(race => ({ race, creating: false, createdId: null, duplicate: false }));
     if (!result.races.length) toast.warning(result.message || '未识别到赛事，可换个说法再试', 6);
-  } catch (e) { if ((e as Error)?.name !== 'AbortError') { searchError.value = errorMessage(e); toast.error(searchError.value, 6); } else toast.info('已取消检索'); void scrollChatToBottom(); }
+  } catch (e) { if ((e as Error)?.name !== 'AbortError') { searchError.value = errorMessage(e); toast.error(searchError.value, 6); } else toast.info('已取消检索'); void scrollChatToBottom('search'); }
   finally { searching.value = false; searchElapsed.stop(); }
 }
 function visibleFields(race: AiSearchRace) {
@@ -125,7 +143,7 @@ async function createFromCard(card: SearchCard) {
   finally { card.creating = false; }
 }
 function goComplete(raceId: number) {
-  activeTab.value = 'complete';
+  switchTab('complete');
   selectedRaceIds.value = [raceId];
 }
 
@@ -170,8 +188,8 @@ async function runComplete() {
   completeMessage.value = ''; completeFailures.value = [];
   completeElapsed.start();
   try {
-    taskAbort = new AbortController(); taskProgress.value = '正在联网核验并逐场生成补全方案…';
-    const result = await aiRaceApi.completeBatchStream([...selectedRaceIds.value], selectedModel.value || undefined, t => { taskProgress.value = t; }, taskAbort.signal);
+    completeAbort = new AbortController(); completeProgress.value = '正在联网核验并逐场生成补全方案…';
+    const result = await aiRaceApi.completeBatchStream([...selectedRaceIds.value], selectedModel.value || undefined, t => { completeProgress.value = t; }, completeAbort.signal);
     proposalCards.value = result.proposals.map(toProposalCard);
     completeMessage.value = result.message;
     completeFailures.value = result.failures ?? [];
@@ -230,17 +248,17 @@ const provinceOptions = ['北京', '天津', '上海', '重庆', '河北', '山�
 async function runBatchSearch() {
   if (batchSearching.value) return;
   batchSearching.value = true; batchError.value = ''; batchOutcome.value = undefined;
-  searchElapsed.start();
+  batchElapsed.start();
   try {
-    taskAbort = new AbortController(); taskProgress.value = '正在批量检索并与库中比对分类…';
+    batchAbort = new AbortController(); batchProgress.value = '正在批量检索并与库中比对分类…';
     batchOutcome.value = await aiRaceApi.batchSearchStream({
       prompt: batchPrompt.value.trim() || undefined,
       year: batchYear.value, month: batchMonth.value, province: batchProvince.value,
       model: selectedModel.value || undefined,
-    }, t => { taskProgress.value = t; }, taskAbort.signal);
+    }, t => { batchProgress.value = t; }, batchAbort.signal);
     if (!batchOutcome.value.items.length) toast.warning(batchOutcome.value.message, 6);
   } catch (e) { if ((e as Error)?.name !== 'AbortError') { batchError.value = errorMessage(e); toast.error(batchError.value, 6); } else toast.info('已取消批量检索'); }
-  finally { batchSearching.value = false; searchElapsed.stop(); }
+  finally { batchSearching.value = false; batchElapsed.stop(); }
 }
 function onBatchExecuted() { void loadLogs(); void loadRaces(); }
 
@@ -259,10 +277,11 @@ interface ChatEntry {
 const chatEntries = ref<ChatEntry[]>([]);
 let entrySeq = 0;
 function entryId() { return Date.now().toString(36) + '-' + (++entrySeq).toString(36); }
-const chatScroll = ref<HTMLElement>();
-async function scrollChatToBottom() {
+async function scrollChatToBottom(tab: AiTab = 'chat') {
+  if (activeTab.value !== tab) return; // 后台入口的事件不滚动当前入口
   await nextTick();
-  const el = chatScroll.value;
+  if (activeTab.value !== tab) return;
+  const el = chatScrollEl.value;
   if (el) el.scrollTop = el.scrollHeight;
 }
 const chatInput = ref('');
@@ -276,6 +295,7 @@ function isTaskIntent(text: string): boolean {
     || (/(马拉松|半马|全马|赛事)/.test(t) && /(20\d\d|广东|上海|北京|江苏|浙江|福建|山东|四川|湖北|湖南|河南|河北|安徽|江西|陕西|重庆|天津)/.test(t));
 }
 let chatAbort: AbortController | undefined;
+let chatRunSeq = 0; // 新建/切换会话时递增，旧流的事件与收尾不再写入新会话
 // 闲置断开：5 分钟无消息/无事件自动断开链接不占用中转，发消息自动重连；关窗口/离开页面立即取消。
 const IDLE_MS = 5 * 60 * 1000;
 const linkConnected = ref(true);
@@ -324,6 +344,7 @@ async function sendChat() {
   const entry = chatEntries.value[chatEntries.value.length - 1];
   void scrollChatToBottom();
   chatting.value = true; chatElapsed.start();
+  const runSeq = ++chatRunSeq;
   chatAbort = new AbortController();
   // SSE 结束/错误后过程行收尾：思考状态清理、每行标记完成，不再停在「AI 正在思考…」。
   const finishProcess = (failed: boolean) => {
@@ -337,6 +358,7 @@ async function sendChat() {
     }));
   };
   const onEvent = (event: AiAgentEvent) => {
+    if (runSeq !== chatRunSeq) return; // 已新建/切换会话，旧流事件不串入新会话
     if (event.type === 'heartbeat') return; // 心跳只探活，不算聊天活动、不重置闲置计时
     noteChatActivity();
     if (event.type === 'conversation' && event.conversationId) {
@@ -392,9 +414,11 @@ async function sendChat() {
   }
   finally {
     finishProcess(!!entry.errorText);
-    chatting.value = false; chatTaskActive.value = false; chatElapsed.stop();
+    if (runSeq === chatRunSeq) {
+      chatting.value = false; chatTaskActive.value = false; chatElapsed.stop();
+      void scrollChatToBottom();
+    }
     void loadSessions(false);
-    void scrollChatToBottom();
   }
 }
 async function applyChatProposal(card: ProposalCard) { await applyCard(card); }
@@ -415,7 +439,6 @@ async function loadLogs() {
 interface AiSession { id: string; title: string; updatedAt: string; messageCount: number }
 const sessions = ref<AiSession[]>([]);
 const activeSessionId = ref('');
-const showLogs = ref(false);
 async function loadSessions(openLatest: boolean) {
   try {
     sessions.value = await aiRaceApi.conversations(30);
@@ -475,18 +498,21 @@ function entriesFromStored(messages: import('../../api/aiRace').AiStoredMessage[
   return out;
 }
 function newSession() {
+  // 只开新聊天：不清除检索/补全/批量各自正在进行或已完成的内容。
+  chatRunSeq++; chatAbort?.abort();
+  chatting.value = false; chatTaskActive.value = false; chatElapsed.stop();
   activeSessionId.value = '';
-  chatEntries.value = []; chatInput.value = ''; prompt.value = '';
-  searchResult.value = undefined; searchCards.value = []; proposalCards.value = []; batchOutcome.value = undefined;
-  activeTab.value = 'chat';
+  chatEntries.value = []; chatInput.value = ''; tabScrollTop.chat = 0;
+  switchTab('chat');
 }
 async function openSession(session: AiSession) {
   try {
     const detail = await aiRaceApi.conversation(session.id);
+    chatRunSeq++; chatAbort?.abort();
+    chatting.value = false; chatTaskActive.value = false; chatElapsed.stop();
     activeSessionId.value = detail.id;
-    activeTab.value = 'chat';
+    switchTab('chat');
     chatEntries.value = entriesFromStored(detail.messages);
-    searchResult.value = undefined; searchCards.value = []; proposalCards.value = []; batchOutcome.value = undefined;
     void scrollChatToBottom();
   } catch (e) { toast.error(errorMessage(e)); }
 }
@@ -507,18 +533,19 @@ const quickCards = [
   { key: 'query', icon: 'zap' as const, title: '数据库智能查询', desc: '使用自然语言查询和分析系统数据。' },
 ];
 function runQuick(key: string) {
-  if (key === 'search') { activeTab.value = 'search'; if (!prompt.value) prompt.value = '帮我检索 2027 年广东省已经公布的马拉松赛事，并整理完整的赛事信息。'; }
-  else if (key === 'complete') activeTab.value = 'complete';
-  else if (key === 'batch') activeTab.value = 'batch';
-  else if (key === 'analysis') { activeTab.value = 'chat'; chatInput.value = '检查赛事数据完整性，找出可能重复和规模异常的赛事'; }
-  else { activeTab.value = 'chat'; chatInput.value = '今年有多少场全马赛事？广东省目前有哪些半马赛事？'; }
+  if (key === 'search') { switchTab('search'); if (!prompt.value) prompt.value = '帮我检索 2027 年广东省已经公布的马拉松赛事，并整理完整的赛事信息。'; }
+  else if (key === 'complete') switchTab('complete');
+  else if (key === 'batch') switchTab('batch');
+  else if (key === 'analysis') { switchTab('chat'); chatInput.value = '检查赛事数据完整性，找出可能重复和规模异常的赛事'; }
+  else { switchTab('chat'); chatInput.value = '今年有多少场全马赛事？广东省目前有哪些半马赛事？'; }
 }
 
 // ================= 任务步骤（聊天流内真实状态） =================
 const busy = computed(() => searching.value || completing.value || batchSearching.value || chatting.value);
-watch(busy, (v) => { if (v) void scrollChatToBottom(); });
-const busySeconds = computed(() => searching.value || batchSearching.value ? searchElapsed.seconds.value
-  : completing.value ? completeElapsed.seconds.value : chatElapsed.seconds.value);
+watch(busy, (v) => { if (v) void scrollChatToBottom(activeTab.value); });
+const busySeconds = computed(() => activeTab.value === 'search' ? searchElapsed.seconds.value
+  : activeTab.value === 'complete' ? completeElapsed.seconds.value
+  : activeTab.value === 'batch' ? batchElapsed.seconds.value : chatElapsed.seconds.value);
 const taskBusy = computed(() => searching.value || completing.value || batchSearching.value || (chatting.value && chatTaskActive.value));
 const taskSteps = computed(() => {
   // 无后端流式阶段回报时只显示当前真实阶段，不写死五步假进度。
@@ -587,10 +614,10 @@ onMounted(() => {
     <aside class="session-panel panel">
       <Button type="primary" block class="new-session" @click="newSession">＋ 新建对话</Button>
       <div class="session-nav">
-        <button :class="{ on: activeTab === 'search' }" @click="activeTab = 'search'"><StudioIcon name="trophy" />赛事数据检索</button>
-        <button :class="{ on: activeTab === 'complete' }" @click="activeTab = 'complete'"><StudioIcon name="database" />赛事信息补全</button>
-        <button :class="{ on: activeTab === 'batch' }" @click="activeTab = 'batch'"><StudioIcon name="list" />批量更新</button>
-        <button :class="{ on: activeTab === 'chat' }" @click="activeTab = 'chat'"><StudioIcon name="zap" />AI 对话</button>
+        <button :class="{ on: activeTab === 'search' }" @click="switchTab('search')"><StudioIcon name="trophy" />赛事数据检索</button>
+        <button :class="{ on: activeTab === 'complete' }" @click="switchTab('complete')"><StudioIcon name="database" />赛事信息补全</button>
+        <button :class="{ on: activeTab === 'batch' }" @click="switchTab('batch')"><StudioIcon name="list" />批量更新</button>
+        <button :class="{ on: activeTab === 'chat' }" @click="switchTab('chat')"><StudioIcon name="zap" />AI 对话</button>
         <button :class="{ on: showLogs }" @click="showLogs = !showLogs; if (showLogs) loadLogs()"><StudioIcon name="list" />操作日志</button>
       </div>
       <div class="session-title">最近对话</div>
@@ -618,7 +645,7 @@ onMounted(() => {
         </span>
       </div>
 
-      <div ref="chatScroll" class="chat-scroll">
+      <div ref="chatScrollEl" class="chat-scroll">
       <Alert v-if="modelError" type="error" show-icon class="page-alert" :message="'读取 AI 模型配置失败：' + modelError">
         <template #action><Button size="small" :loading="modelLoading" @click="loadModel">重试</Button></template>
       </Alert>
@@ -822,13 +849,13 @@ onMounted(() => {
         </div>
       </template>
 
-      <!-- 执行步骤：检索/补全的真实状态；聊天走流式占位回复内的过程行，不再重复一块 -->
-      <section v-if="searching || completing || batchSearching" class="msg-row assistant">
+      <!-- 执行进度只显示在所属入口内，不串到其他入口；聊天走流式占位回复内的过程行 -->
+      <section v-if="(activeTab === 'search' && searching) || (activeTab === 'complete' && completing) || (activeTab === 'batch' && batchSearching)" class="msg-row assistant">
         <div class="avatar ai-avatar"><StudioIcon name="run" /></div>
         <div class="msg-body">
           <div class="msg-name">跑虫 AI <span class="thinking"><i /><i /><i /></span></div>
-          <p class="msg-text muted">{{ taskProgress || '正在处理…' }}（已等待 {{ busySeconds }} 秒）</p>
-          <Button size="small" @click="cancelTask">取消</Button>
+          <p class="msg-text muted">{{ (activeTab === 'search' ? searchProgress : activeTab === 'complete' ? completeProgress : batchProgress) || '正在处理…' }}（已等待 {{ busySeconds }} 秒）</p>
+          <Button size="small" @click="activeTab === 'search' ? cancelSearch() : activeTab === 'complete' ? cancelComplete() : cancelBatch()">取消</Button>
         </div>
       </section>
 
