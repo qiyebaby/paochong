@@ -489,8 +489,14 @@ class AiModelServiceTest {
             });
         var tools = json.createArrayNode();
         tools.addObject().put("type", "function").put("name", "list_races");
-        assertEquals("ok", service.chatAgent(List.of(Message.user("hi")), tools, null).text());
+        List<AiModelService.WebEvent> events = new ArrayList<>();
+        assertEquals("ok", service.chatAgent(List.of(Message.user("hi")), tools, null, events::add).text());
         assertEquals(2, sent.size(), "Agent 429 应退避重试");
+        assertTrue(events.stream().anyMatch(e -> "retry".equals(e.kind())
+            && e.text().contains("HTTP 429") && e.text().contains("第 1/1 次重试中")),
+            "重试事件应推前端：状态码+第几次/共几次，实际 " + events);
+        assertTrue(events.stream().anyMatch(e -> "retry_recovered".equals(e.kind())),
+            "重试成功应推恢复事件，实际 " + events);
     }
 
     @Test void truncatedSseRetriesNonStream() throws Exception {

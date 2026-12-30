@@ -193,7 +193,7 @@ export interface AiAgentProposal {
   message: string; rows: AiProposalRow[]; conflicts?: string[];
 }
 export interface AiAgentEvent {
-  type: 'step' | 'tool' | 'tool_result' | 'text' | 'proposal' | 'search' | 'batch' | 'error' | 'done' | 'conversation' | 'heartbeat';
+  type: 'step' | 'tool' | 'tool_result' | 'text' | 'proposal' | 'search' | 'batch' | 'error' | 'done' | 'conversation' | 'heartbeat' | 'retry' | 'retry_recovered';
   conversationId?: string;
   text?: string; tool?: string; summary?: string; detail?: string;
   proposal?: AiAgentProposal; search?: AiSearchResult; batch?: AiBatchResult;

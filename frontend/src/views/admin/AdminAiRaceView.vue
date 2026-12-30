@@ -238,7 +238,7 @@ function onBatchExecuted() { void loadLogs(); void loadRaces(); }
 
 // ================= AI 对话（Agent SSE 流式：过程行实时追加、回复逐段渲染） =================
 interface ProcessLine {
-  id: string; kind: 'step' | 'tool' | 'tool_result'; text: string; detail?: string; done?: boolean;
+  id: string; kind: 'step' | 'tool' | 'tool_result' | 'retry' | 'retry_recovered'; text: string; detail?: string; done?: boolean;
 }
 interface ChatEntry {
   id: string;
@@ -323,6 +323,7 @@ async function sendChat() {
     entry.process = (entry.process ?? []).map(line => ({
       ...line, done: true,
       text: line.text.replace(/AI 正在思考…$/, failed ? 'AI 处理结束（失败）' : 'AI 思考完成')
+        .replace(/重试中…（约 [\d.]+ 秒后重试）$/, failed ? '重试后仍失败' : '重试后已恢复')
         .replace(/AI 根据工具结果继续处理（第 (\d+) 轮）…$/,
           failed ? 'AI 处理结束（失败）' : 'AI 已根据工具结果处理（第 $1 轮）'),
     }));
@@ -334,13 +335,13 @@ async function sendChat() {
       activeSessionId.value = event.conversationId;
       return;
     }
-    if (event.type === 'step' || event.type === 'tool' || event.type === 'tool_result') {
-      const label = event.type === 'step'
+    if (event.type === 'step' || event.type === 'tool' || event.type === 'tool_result' || event.type === 'retry' || event.type === 'retry_recovered') {
+      const label = event.type === 'step' || event.type === 'retry' || event.type === 'retry_recovered'
         ? (event.text || event.summary || '')
         : [event.tool, event.summary || event.text].filter(Boolean).join(' — ');
       if (label) entry.process = [...(entry.process ?? []),
         { id: entryId(), kind: event.type, text: label, detail: event.detail || undefined }];
-      if (event.type !== 'step' && !chatTaskActive.value) { chatTaskActive.value = true; }
+      if (event.type !== 'step' && event.type !== 'retry' && event.type !== 'retry_recovered' && !chatTaskActive.value) { chatTaskActive.value = true; }
     } else if (event.type === 'done') {
       finishProcess(!!entry.errorText);
     } else if (event.type === 'text') {
@@ -929,6 +930,8 @@ onMounted(() => {
 .process-line{display:block}
 .process-line.tool{color:var(--text)}
 .process-line.tool_result{color:var(--green)}
+.process-line.retry{color:#d97706}
+.process-line.retry_recovered{color:var(--green)}
 .process-line.done{color:var(--muted)}
 .process-line.done .process-mark{color:var(--green)}
 .process-mark{display:inline-block;width:16px;flex-shrink:0}
