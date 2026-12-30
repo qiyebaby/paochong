@@ -34,6 +34,7 @@ export const router = createRouter({
     {path:'/admin/ai-races',component:()=>import('../views/admin/AdminAiRaceView.vue'),meta:{title:'AI赛事助手',requiresAuth:true}},
     {path:'/admin/platforms',component:()=>import('../views/admin/AdminPlatformsView.vue'),meta:{title:'设备平台',requiresAuth:true}},
     {path:'/admin/permissions',component:()=>import('../views/admin/AdminPermissionsView.vue'),meta:{title:'权限管理',requiresAuth:true}},
+    {path:'/admin/posters',component:()=>import('../views/admin/AdminPostersView.vue'),meta:{title:'分享海报管理',requiresAuth:true}},
     {path:'/admin/settings',component:()=>import('../views/admin/AdminSettingsView.vue'),meta:{title:'系统配置',requiresAuth:true}},
     {path:'/forbidden',component:()=>import('../views/auth/ForbiddenView.vue'),meta:{title:'访问权限',requiresAuth:true}},
     {path:'/register',component:()=>import('../views/auth/LoginView.vue'),meta:{title:'注册跑虫'}},
