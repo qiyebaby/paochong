@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Alert, Button, Empty, Input, InputNumber, Modal, Pagination, Select, Slider, Spin, Switch, Table, Tag, message } from 'ant-design-vue';
 import { posterApi, parseConfig, renderPoster, mockPosterData, newElement, buildPosterExport, parsePosterImport,
-  POSTER_CATEGORIES, POSTER_FIELDS, POSTER_FONT_PRESETS, fieldLabel,
+  POSTER_CATEGORIES, POSTER_FIELDS, POSTER_FONT_PRESETS, POSTER_ROUTE_STYLES, fieldLabel,
   type PosterConfig, type PosterElement, type PosterImportResult, type PosterTemplate } from '../../api/poster';
 import { errorMessage } from '../../api/client';
 import { imageGenApi, waitImageJob } from '../../api/imagegen';
@@ -202,6 +202,13 @@ function applyFontPreset(preset: (typeof POSTER_FONT_PRESETS)[number]) {
   if (!selected.value) { message.warning('先选中一个文字或数据元素'); return; }
   Object.assign(selected.value, preset.apply);
   message.success('已套用「' + preset.name + '」');
+}
+/** 选中轨迹渐变风格：同步旧版较快/较慢两端色，保证旧 JSON 读取端颜色一致。 */
+function applyRouteStyle(style: (typeof POSTER_ROUTE_STYLES)[number]) {
+  if (!selected.value) return;
+  selected.value.routeStyle = style.code;
+  selected.value.routeFastColor = style.stops[0];
+  selected.value.routeSlowColor = style.stops[style.stops.length - 1];
 }
 function addField(code: string) { const el = newElement('DATA', code); config.value.elements.push(el); selectedId.value = el.elementId; }
 function addElement(type: PosterElement['elementType']) { const el = newElement(type); config.value.elements.push(el); selectedId.value = el.elementId; }
@@ -566,7 +573,7 @@ const boxStyle = (el: PosterElement) => ({
                 <label>分类<Select v-model:value="form.category" style="width:100%" :options="POSTER_CATEGORIES.map(c => ({ value: c, label: c }))" /></label>
                 <label>描述<Input v-model:value="form.description" /></label>
                 <div class="row"><label>排序<InputNumber v-model:value="form.sortOrder" /></label>
-                <label>启用<Switch v-model:checked="form.enabled" /></label></div>
+                <label class="switch-item"><span>启用</span><Switch class="pretty-switch" v-model:checked="form.enabled" checked-children="开启" un-checked-children="关闭" /></label></div>
               </div>
             </section>
 
@@ -601,8 +608,8 @@ const boxStyle = (el: PosterElement) => ({
                       <button v-for="fp in POSTER_FONT_PRESETS" :key="fp.code" class="chip" :title="fp.desc" @click="applyFontPreset(fp)">{{ fp.name }}</button>
                     </span></label>
                   <div class="row">
-                    <label>斜体<Switch :checked="selected.fontStyle === 'italic'" @change="(v: any) => selected && (selected.fontStyle = v ? 'italic' : 'normal')" /></label>
-                    <label>文字阴影<Switch v-model:checked="selected.textShadow" /></label>
+                    <label class="switch-item"><span>斜体</span><Switch class="pretty-switch" :checked="selected.fontStyle === 'italic'" checked-children="开启" un-checked-children="关闭" @change="(v: any) => selected && (selected.fontStyle = v ? 'italic' : 'normal')" /></label>
+                    <label class="switch-item"><span>文字阴影</span><Switch class="pretty-switch" v-model:checked="selected.textShadow" checked-children="开启" un-checked-children="关闭" /></label>
                   </div>
                   <label>对齐方式
                     <span class="seg">
@@ -612,8 +619,8 @@ const boxStyle = (el: PosterElement) => ({
                 </template>
                 <template v-if="selected.elementType === 'DATA'">
                   <h5>数据标签与单位</h5>
-                  <div class="row"><label>显示标签<Switch v-model:checked="selected.showLabel" /></label>
-                  <label>显示单位<Switch v-model:checked="selected.showUnit" /></label></div>
+                  <div class="row"><label class="switch-item"><span>显示标签</span><Switch class="pretty-switch" v-model:checked="selected.showLabel" checked-children="开启" un-checked-children="关闭" /></label>
+                  <label class="switch-item"><span>显示单位</span><Switch class="pretty-switch" v-model:checked="selected.showUnit" checked-children="开启" un-checked-children="关闭" /></label></div>
                   <label>标签文字<Input v-model:value="selected.label" /></label>
                   <div class="grid2">
                     <label>标签字号<InputNumber v-model:value="selected.labelSize" /></label>
@@ -629,21 +636,33 @@ const boxStyle = (el: PosterElement) => ({
                     <label>线宽<InputNumber v-model:value="selected.lineWidth" :min="1" :max="30" /></label>
                   </div>
                   <template v-if="selected.elementType === 'ROUTE'">
-                    <div class="row"><label>配速动态颜色<Switch :checked="selected.routeColorMode === 'pace'"
-                      @change="(v: any) => selected && (selected.routeColorMode = v ? 'pace' : 'solid')" /></label></div>
-                    <p class="hint" style="margin:0">默认关闭用默认颜色；开启后按配速快慢分段着色（类似运动详情），无配速数据时回退默认颜色。</p>
-                    <div v-if="selected.routeColorMode === 'pace'" class="grid2">
-                      <label>较快颜色<span class="color-field"><input type="color" v-model="selected.routeFastColor"><Input v-model:value="selected.routeFastColor" /></span></label>
-                      <label>较慢颜色<span class="color-field"><input type="color" v-model="selected.routeSlowColor"><Input v-model:value="selected.routeSlowColor" /></span></label>
+                    <div class="switch-card">
+                      <div class="switch-card-text"><strong>配速动态颜色</strong><span>按配速快慢渐变着色</span></div>
+                      <Switch class="pretty-switch" :checked="selected.routeColorMode === 'pace'"
+                        checked-children="开启" un-checked-children="关闭"
+                        @change="(v: any) => selected && (selected.routeColorMode = v ? 'pace' : 'solid')" />
                     </div>
+                    <p class="hint" style="margin:0">默认关闭用默认颜色；开启后按所选渐变风格着色（类似运动详情），无配速数据时回退默认颜色。</p>
+                    <template v-if="selected.routeColorMode === 'pace'">
+                      <div class="route-style-head"><span>渐变风格</span><span class="route-style-ends">较快 → 较慢</span></div>
+                      <div class="route-style-grid">
+                        <button v-for="rs in POSTER_ROUTE_STYLES" :key="rs.code" type="button" class="route-style"
+                          :class="{ on: selected.routeStyle === rs.code }"
+                          :title="rs.desc" @click="applyRouteStyle(rs)">
+                          <span class="route-style-bar" :style="{ background: `linear-gradient(90deg, ${rs.stops.join(',')})` }"></span>
+                          <span class="route-style-name">{{ rs.name }}<i v-if="selected.routeStyle === rs.code">✓</i></span>
+                        </button>
+                      </div>
+                      <p v-if="!selected.routeStyle" class="hint" style="margin:0">当前是旧版自定义两色渐变，选一个风格即可切换。</p>
+                    </template>
                   </template>
                 </template>
                 <h5>外观</h5>
                 <label class="slider-label">透明度 {{ Math.round((selected.opacity ?? 1) * 100) }}%
                   <Slider :value="(selected.opacity ?? 1) * 100" :min="10" :max="100" @change="(v: any) => selected && (selected.opacity = v / 100)" /></label>
                 <div class="row">
-                  <label>元素显示<Switch :checked="selected.visible !== false" @change="(v: any) => selected && (selected.visible = !!v)" /></label>
-                  <label>锁定<Switch v-model:checked="selected.locked" /></label>
+                  <label class="switch-item"><span>元素显示</span><Switch class="pretty-switch" :checked="selected.visible !== false" checked-children="开启" un-checked-children="关闭" @change="(v: any) => selected && (selected.visible = !!v)" /></label>
+                  <label class="switch-item"><span>锁定</span><Switch class="pretty-switch" v-model:checked="selected.locked" checked-children="开启" un-checked-children="关闭" /></label>
                 </div>
                 <div class="row">
                   <Button size="small" @click="moveLayerEl(selected, 1)">上移一层</Button>
@@ -797,6 +816,34 @@ input[type=color]{width:52px;height:32px;border:1px solid var(--border);border-r
 .form-col h5{margin:8px 0 0;font-size:12px;color:var(--muted);font-weight:600;letter-spacing:.5px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .grid2 label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);min-width:0}
+/* 开关：卡片式横排（文字左、开关右），与系统启用/停用开关同风格，绿色开启态 */
+.switch-card{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--soft);
+  border:1px solid var(--border);border-radius:10px;padding:9px 12px}
+.switch-card-text{display:flex;flex-direction:column;gap:1px;min-width:0}
+.switch-card-text strong{font-size:13px;color:var(--text);font-weight:600}
+.switch-card-text span{font-size:11px;color:var(--muted)}
+.row label.switch-item{flex-direction:row;align-items:center;justify-content:space-between;gap:4px;
+  background:var(--soft);border:1px solid var(--border);border-radius:10px;padding:7px 6px;color:var(--text);font-size:12px}
+.row label.switch-item>span{white-space:nowrap;flex-shrink:0}
+.studio :deep(.pretty-switch){width:68px;min-width:68px;height:26px;line-height:26px;flex-shrink:0;overflow:hidden;
+  background:rgba(120,130,145,.45);box-shadow:inset 0 1px 3px rgba(0,0,0,.18);transition:background .2s}
+.studio :deep(.pretty-switch.ant-switch-checked){background:#16a34a;box-shadow:0 2px 8px rgba(22,163,74,.35)}
+.studio :deep(.pretty-switch .ant-switch-handle){width:22px;height:22px;top:2px}
+.studio :deep(.pretty-switch .ant-switch-handle::before){border-radius:50%;box-shadow:0 1px 4px rgba(0,0,0,.28)}
+.studio :deep(.pretty-switch.ant-switch-checked .ant-switch-handle){inset-inline-start:calc(100% - 24px)}
+.studio :deep(.pretty-switch .ant-switch-inner){font-size:11px;font-weight:600}
+/* 轨迹渐变风格选择：两列卡片，渐变条左快右慢，选中绿框+对勾 */
+.route-style-head{display:flex;justify-content:space-between;align-items:baseline;font-size:12px;color:var(--muted)}
+.route-style-ends{font-size:11px}
+.route-style-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.route-style{display:flex;flex-direction:column;gap:6px;border:1.5px solid var(--border);background:var(--surface);
+  border-radius:10px;padding:8px 10px;cursor:pointer;text-align:left;transition:border-color .15s,box-shadow .15s}
+.route-style:hover{border-color:#86c79b}
+.route-style.on{border-color:#16a34a;box-shadow:0 0 0 2px rgba(22,163,74,.18)}
+.route-style-bar{display:block;height:12px;border-radius:999px;box-shadow:inset 0 1px 2px rgba(0,0,0,.2)}
+.route-style-name{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--text)}
+.route-style.on .route-style-name{color:#15803d;font-weight:600}
+.route-style-name i{font-style:normal;color:#16a34a;font-weight:700}
 .seg{display:flex;border:1px solid var(--border);border-radius:8px;overflow:hidden}
 .seg button{flex:1;border:0;background:var(--surface);color:var(--muted);padding:6px 4px;font-size:12px;cursor:pointer}
 .seg button.on{background:#16a34a;color:#fff;font-weight:600}
