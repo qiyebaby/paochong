@@ -14,11 +14,15 @@ public class AdminRaceController {
     private final RaceSyncService sync;
     private final RaceRouteService routes;
     private final RaceSearchService search;
-    public AdminRaceController(RaceService races, RaceSyncService sync, RaceRouteService routes, RaceSearchService search) {
+    private final com.running.studio.ai.AiRaceService aiRace;
+    public AdminRaceController(RaceService races, RaceSyncService sync, RaceRouteService routes,
+                               RaceSearchService search,
+                               com.running.studio.ai.AiRaceService aiRace) {
         this.races = races;
         this.sync = sync;
         this.routes = routes;
         this.search = search;
+        this.aiRace = aiRace;
     }
 
     private void require(Authentication auth) {
@@ -47,12 +51,13 @@ public class AdminRaceController {
         return ApiResponse.success(null);
     }
 
-    /** 联网检索补全：按名称/城市/省份/年份检索官方记录，返回可预览勾选的字段，不直接入库。 */
+    /** 联网检索补全：优先 AI 自带联网查官网提取全部字段（含简介/宣传图/路线图），
+     *  无 AI 配置或中转不支持 web_search 时后端多引擎检索兜底。返回可预览字段，不直接入库。 */
     @PostMapping("/search")
     public ApiResponse<RaceSearchService.SearchResult> search(Authentication auth,
             @RequestBody RaceSearchService.SearchInput in) {
         require(auth);
-        return ApiResponse.success(search.search(in));
+        return ApiResponse.success(aiRace.adminSearchCheck(in, null));
     }
 
     @DeleteMapping("/{id}")

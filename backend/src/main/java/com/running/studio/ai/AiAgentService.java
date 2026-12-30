@@ -166,7 +166,8 @@ public class AiAgentService {
             if (Thread.currentThread().isInterrupted())
                 throw new ApiException(499, "AI 请求已取消");
             emit.accept(AgentEvent.of("step", round == 1 ? "AI 正在思考…" : "AI 根据工具结果继续处理（第 " + round + " 轮）…"));
-            AgentReply reply = model.chatAgent(prompt, nativeTools ? toolDefinitions() : null, modelOverride);
+            AgentReply reply = model.chatAgent(prompt, nativeTools ? toolDefinitions() : null, modelOverride,
+                event -> emit.accept(AgentEvent.of("step", webEventText(event))));
             if (reply.toolsUnsupported() && nativeTools) {
                 nativeTools = false;
                 emit.accept(AgentEvent.of("step", "中转不支持 function calling，切换 JSON 工具协议继续"));
@@ -246,7 +247,8 @@ public class AiAgentService {
                     String promptText = text(args, "prompt");
                     if (promptText == null || promptText.isBlank())
                         throw new ApiException(400, "web_search 需要 prompt 参数");
-                    AiRaceService.SearchOutcome outcome = aiRace.search(promptText, modelOverride);
+                    AiRaceService.SearchOutcome outcome = aiRace.search(promptText, modelOverride,
+                        event -> emit.accept(AgentEvent.of("step", webEventText(event))));
                     result = Map.of("message", outcome.message(), "total", outcome.total(),
                         "newCount", outcome.newCount(), "existingCount", outcome.existingCount(),
                         "races", outcome.races());
@@ -269,7 +271,8 @@ public class AiAgentService {
                     List<String> failures = new ArrayList<>();
                     for (Long raceId : raceIds) {
                         try {
-                            AiRaceService.CompleteOutcome proposal = aiRace.complete(raceId, actor, modelOverride);
+                            AiRaceService.CompleteOutcome proposal = aiRace.complete(raceId, actor, modelOverride,
+                                event -> emit.accept(AgentEvent.of("step", webEventText(event))));
                             emit.accept(new AgentEvent("proposal", null, call.name(), proposal.message(),
                                 null, proposal, null, null, null));
                             done.add(Map.of("raceId", raceId, "raceName", proposal.raceName(),
@@ -286,7 +289,8 @@ public class AiAgentService {
                 case "batch_update" -> {
                     AiRaceService.BatchOutcome outcome = aiRace.batchSearch(text(args, "prompt"),
                         intOrNull(args, "year"), intOrNull(args, "month"), text(args, "province"),
-                        modelOverride);
+                        modelOverride,
+                        event -> emit.accept(AgentEvent.of("step", webEventText(event))));
                     result = Map.of("message", outcome.message(), "total", outcome.total(),
                         "newCount", outcome.newCount(), "updateCount", outcome.updateCount(),
                         "upToDateCount", outcome.upToDateCount(), "conflictCount", outcome.conflictCount(),
@@ -333,6 +337,13 @@ public class AiAgentService {
         return ((Number) matches.get(0).get("raceId")).longValue();
     }
 
+    /** AI 联网过程事件 → 前端过程行文案（搜索关键词 / 打开页面）。 */
+    static String webEventText(AiModelService.WebEvent event) {
+        return "open_page".equals(event.kind())
+            ? "AI 打开页面：" + event.text()
+            : "AI 搜索：" + event.text();
+    }
+
     static String toolLabel(String name) {
         return switch (name) {
             case "list_races" -> "查询赛事列表";
@@ -354,6 +365,8 @@ public class AiAgentService {
             + "当前赛事库概览（真实数据）：" + overview + "。"
             + "铁律：涉及查询、检查、补全、检索时，必须实际调用工具拿到真实结果后再回复；"
             + "未调用工具前，禁止声称已查询、已提交、正在处理、稍后给出结果，也禁止道歉说刚才没查。"
+            + "你已启用 AI 自带联网搜索：需要最新官方信息时可自主搜索并打开官网核实；"
+            + "但补全/检索入库仍必须走 propose_complete/web_search/batch_update 工具生成确认卡，不许绕过确认直接声称已更新。"
             + "管理员说查某场赛事（如横琴马拉松），先 list_races 或 race_detail 查库展示现有数据；"
             + "说补全/完善某场，调用 propose_complete 生成方案（系统会展示确认卡，管理员确认才写入），"
             + "你只需基于工具返回说明方案要点，不得声称已写入。"

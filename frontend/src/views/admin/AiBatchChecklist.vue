@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { Alert, Button, Checkbox, message as toast } from 'ant-design-vue';
 import { errorMessage } from '../../api/client';
 import {
-  AI_RACE_FIELDS, aiRaceApi, aiRaceFieldLabel, formatConfidence,
+  AI_RACE_FIELDS, aiRaceApi, aiRaceFieldLabel, formatConfidence, isAiImageField, isImageValue,
   type AiBatchItem, type AiBatchItemResult, type AiBatchResult,
 } from '../../api/aiRace';
 
@@ -119,8 +119,14 @@ async function execute() {
         <details class="batch-detail">
           <summary>查看字段与来源</summary>
           <div class="field-grid">
-            <div v-for="f in visibleFields(item)" :key="f.key" class="field-item">
-              <small>{{ f.label }}</small><span class="field-value">{{ f.value }}</span>
+            <div v-for="f in visibleFields(item)" :key="f.key" class="field-item"
+              :class="{ wide: f.key === 'intro' || isAiImageField(f.key) }">
+              <small>{{ f.label }}</small>
+              <span v-if="isAiImageField(f.key) && isImageValue(f.value)" class="field-image">
+                <img :src="f.value" :alt="f.label" />
+                <a :href="f.value" target="_blank" rel="noopener noreferrer">查看原图 ↗</a>
+              </span>
+              <span v-else class="field-value">{{ f.value }}</span>
               <span v-if="f.source?.sourceUrl || f.source?.confidence != null" class="field-source">
                 <a v-if="f.source?.sourceUrl" :href="f.source.sourceUrl" target="_blank" rel="noopener noreferrer">来源 ↗</a>
                 <span v-if="f.source?.confidence != null">置信度 {{ formatConfidence(f.source.confidence) }}</span>
@@ -161,6 +167,10 @@ async function execute() {
 .batch-detail summary{cursor:pointer;color:var(--green)}
 .field-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px 18px;margin-top:10px}
 .field-item{display:flex;flex-direction:column;gap:2px;min-width:0}
+.field-item.wide{grid-column:1/-1}
+.field-image{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.field-image img{max-width:320px;max-height:180px;object-fit:contain;border-radius:8px;border:1px solid var(--border)}
+.field-image a{font-size:12px}
 .field-item small{color:var(--muted);font-size:11.5px}
 .field-value{font-size:13px;overflow-wrap:anywhere}
 .field-source{display:flex;gap:9px;font-size:11.5px;color:var(--muted)}

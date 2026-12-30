@@ -63,8 +63,10 @@ class AiAgentServiceTest {
         AtomicInteger calls = new AtomicInteger();
         AiModelService model = new AiModelService(this::responses, json, request -> {
             int n = calls.incrementAndGet();
-            if (n == 1) return new Response(400, "{\"error\":{\"message\":\"tools not supported\"}}");
-            if (n == 2) return new Response(200,
+            // 中转拒绝全部 tools（含 web_search 与 function）：去掉 web_search 重试仍 400，才降级 JSON 协议。
+            if (request.body().contains("\"type\":\"function\""))
+                return new Response(400, "{\"error\":{\"message\":\"tools not supported\"}}");
+            if (n <= 3) return new Response(200,
                 "data: {\"type\":\"response.output_text.delta\",\"delta\":\"{\\\"tool\\\":\\\"list_races\\\",\\\"args\\\":{\\\"keyword\\\":\\\"横琴\\\"}}\"}\n\n");
             return new Response(200,
                 "data: {\"type\":\"response.output_text.delta\",\"delta\":\"{\\\"final\\\":\\\"查到了横琴马拉松。\\\"}\"}\n\n");

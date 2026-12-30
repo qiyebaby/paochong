@@ -4,7 +4,7 @@ import { Alert, Button, Input, Select, Spin, Table, TableColumn, message as toas
 import { errorMessage } from '../../api/client';
 import { raceApi, type Race } from '../../api/race';
 import {
-  AI_RACE_FIELDS, agentStream, aiRaceApi, aiRaceFieldLabel, formatConfidence, isTrustedRow, proposalTokenOf,
+  AI_RACE_FIELDS, agentStream, aiRaceApi, aiRaceFieldLabel, formatConfidence, isAiImageField, isImageValue, isTrustedRow, proposalTokenOf,
   type AiAgentEvent, type AiBatchResult, type AiChatMessage, type AiCompleteResult, type AiModelSettings,
   type AiProposalRow, type AiRaceLog, type AiSearchRace, type AiSearchResult,
 } from '../../api/aiRace';
@@ -651,8 +651,14 @@ onMounted(() => {
             <Alert v-if="card.race.conflicts.length" type="warning" show-icon class="card-alert"
               :message="'来源之间有冲突，入库前请核对：' + card.race.conflicts.join('；')" />
             <div class="field-grid">
-              <div v-for="f in visibleFields(card.race)" :key="f.key" class="field-item">
-                <small>{{ f.label }}</small><span class="field-value">{{ f.value }}</span>
+              <div v-for="f in visibleFields(card.race)" :key="f.key" class="field-item"
+                :class="{ wide: f.key === 'intro' || isAiImageField(f.key) }">
+                <small>{{ f.label }}</small>
+                <span v-if="isAiImageField(f.key) && isImageValue(f.value)" class="field-image">
+                  <img :src="f.value" :alt="f.label" />
+                  <a :href="f.value" target="_blank" rel="noopener noreferrer">查看原图 ↗</a>
+                </span>
+                <span v-else class="field-value">{{ f.value }}</span>
                 <span v-if="f.source?.sourceUrl || f.source?.confidence != null" class="field-source">
                   <a v-if="f.source?.sourceUrl" :href="f.source.sourceUrl" target="_blank" rel="noopener noreferrer">来源 ↗</a>
                   <span v-if="f.source?.confidence != null">置信度 {{ formatConfidence(f.source.confidence) }}</span>
@@ -989,6 +995,10 @@ details.process-line pre{margin:5px 0 7px 16px;padding:9px 11px;background:var(-
 .card-alert{margin-top:14px;border-radius:11px}
 .field-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:15px 24px;margin-top:17px;padding-top:16px;border-top:1px solid var(--border)}
 .field-item{display:flex;flex-direction:column;gap:2px;min-width:0}
+.field-item.wide{grid-column:1/-1}
+.field-image{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.field-image img{max-width:340px;max-height:190px;object-fit:contain;border-radius:8px;border:1px solid var(--border)}
+.field-image a{font-size:12px}
 .field-item small{color:var(--muted);font-size:12px}
 .field-value{font-size:14px;font-weight:550;overflow-wrap:anywhere}
 .field-source{display:flex;gap:10px;font-size:12px;color:var(--muted)}

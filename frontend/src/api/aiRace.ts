@@ -27,6 +27,8 @@ export interface AiRaceFields {
   lotteryDate?: AiRaceFieldValue; paymentDeadline?: AiRaceFieldValue; entryFee?: AiRaceFieldValue;
   officialWebsite?: AiRaceFieldValue; registrationUrl?: AiRaceFieldValue; sourceUrl?: AiRaceFieldValue;
   courseIntro?: AiRaceFieldValue; elevationGain?: AiRaceFieldValue; cutoffTime?: AiRaceFieldValue;
+  intro?: AiRaceFieldValue; imageUrl?: AiRaceFieldValue; routeMapUrl?: AiRaceFieldValue;
+  landmark?: AiRaceFieldValue; countryRegion?: AiRaceFieldValue; statusNote?: AiRaceFieldValue;
   seriesKey?: AiRaceFieldValue;
   [key: string]: AiRaceFieldValue;
 }
@@ -103,11 +105,18 @@ export const AI_RACE_FIELDS: { key: string; label: string }[] = [
   { key: 'lotteryDate', label: '抽签日期' }, { key: 'paymentDeadline', label: '缴费截止' },
   { key: 'entryFee', label: '报名费' }, { key: 'officialWebsite', label: '组委会官网' },
   { key: 'registrationUrl', label: '官方报名链接' }, { key: 'sourceUrl', label: '核实来源' },
+  { key: 'intro', label: '赛事简介' }, { key: 'imageUrl', label: '宣传主图' },
+  { key: 'routeMapUrl', label: '官方路线图' }, { key: 'landmark', label: '地标' },
   { key: 'courseIntro', label: '赛道介绍' }, { key: 'elevationGain', label: '累计爬升' },
   { key: 'cutoffTime', label: '关门时间' }, { key: 'seriesKey', label: '系列标识' },
 ];
 export const aiRaceFieldLabel = (key: string) =>
   AI_RACE_FIELDS.find(f => f.key === key)?.label ?? key;
+
+/** 图片字段（宣传主图/官方路线图）：确认卡与清单卡显示预览而非长链接。 */
+export const isAiImageField = (key: string) => key === 'imageUrl' || key === 'routeMapUrl';
+export const isImageValue = (value: unknown): value is string =>
+  typeof value === 'string' && /^(https?:\/\/|data:image\/)/.test(value.trim());
 
 export function formatConfidence(confidence: number | string | null | undefined): string {
   if (confidence === null || confidence === undefined || confidence === '') return '-';

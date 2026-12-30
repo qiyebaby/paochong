@@ -1201,3 +1201,6 @@ CREATE TABLE IF NOT EXISTS ai_conversation_message (
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   KEY idx_ai_conv_msg (conversation_id, id)
 );
+
+-- V013 赛事简介（见 V013__race_intro.sql）：详情顶部简介，AI 联网提取或手填。
+ALTER TABLE race_event ADD COLUMN intro VARCHAR(1000);

@@ -25,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -44,8 +45,25 @@ public class AiModelService {
 
     /** 模型发起的工具调用（Responses function calling）。 */
     public record ToolCall(String name, String arguments) {}
-    /** Agent 一轮回复：文本和/或工具调用；toolsUnsupported=true 表示中转不支持 function calling，调用方降级 JSON 协议。 */
-    public record AgentReply(String text, List<ToolCall> toolCalls, boolean toolsUnsupported) {}
+    /** Agent 一轮回复：文本和/或工具调用；toolsUnsupported=true 表示中转不支持 function calling，调用方降级 JSON 协议。
+     *  webSearchUsed=true 表示本轮请求带了 AI 自带 web_search 工具且未被中转拒绝；citations 为回复引用来源。 */
+    public record AgentReply(String text, List<ToolCall> toolCalls, boolean toolsUnsupported,
+                             boolean webSearchUsed, List<Citation> citations) {
+        public AgentReply(String text, List<ToolCall> toolCalls, boolean toolsUnsupported) {
+            this(text, toolCalls, toolsUnsupported, false, List.of());
+        }
+    }
+
+    /** AI 联网过程事件：kind=search（搜索关键词）/open_page（打开页面）；text 为关键词或 URL。 */
+    public record WebEvent(String kind, String text) {}
+    /** 回复引用来源（annotations url_citation）。 */
+    public record Citation(String title, String url) {}
+    /** 带联网标记的对话结果：webSearchUsed=false 表示中转不支持/非 Responses 形式，调用方走后端检索兜底。 */
+    public record WebChatResult(String text, boolean webSearchUsed,
+                                List<WebEvent> events, List<Citation> citations) {}
+    /** 带联网标记的 JSON 结果。 */
+    public record JsonWebResult(JsonNode node, boolean webSearchUsed,
+                                List<WebEvent> events, List<Citation> citations) {}
 
     public record Message(String role, String content) {
         public static Message system(String content) { return new Message("system", content); }
@@ -96,12 +114,34 @@ public class AiModelService {
 
     /** modelOverride 非空时本次调用改用该模型（聊天窗口切换），空则用系统配置的默认模型。 */
     public String chat(List<Message> messages, boolean jsonMode, String modelOverride) {
+        return chatCore(messages, jsonMode, modelOverride, false, null).text();
+    }
+
+    /**
+     * AI 自带联网对话：Responses 形式请求带 tools:[{type:"web_search"}]，模型自主搜索/打开页面；
+     * 过程事件（搜索关键词、打开页面 URL）经 onEvent 回调，引用来源随结果返回。
+     * 非 Responses 形式或中转 400 拒绝 web_search（自动去掉降级并记住）时 webSearchUsed=false，
+     * 调用方据此走后端检索兜底。注意传输层聚合完整响应后才回调事件，非逐字实时流。
+     */
+    public WebChatResult chatWeb(List<Message> messages, boolean jsonMode, String modelOverride,
+                                 Consumer<WebEvent> onEvent) {
+        return chatCore(messages, jsonMode, modelOverride, true, onEvent);
+    }
+
+    /** 当前配置是否已填完整（后台检索检查决定走 AI 联网还是后端检索用）。 */
+    public boolean isConfigured() {
+        Config config = configSupplier.get();
+        return config != null && config.configured();
+    }
+
+    private WebChatResult chatCore(List<Message> messages, boolean jsonMode, String modelOverride,
+                                   boolean wantWebSearch, Consumer<WebEvent> onEvent) {
         Config config = effectiveConfig(modelOverride);
         if (config == null || !config.configured())
             throw new ApiException(503, "AI 模型未配置（"
                 + (config == null ? "尚未填写接口地址、API Key 与模型名称" : config.missingReason())
                 + "），请先在系统配置的「AI 模型」里填写后再用");
-        Options options = initialOptions(config, jsonMode);
+        Options options = initialOptions(config, jsonMode, wantWebSearch);
         int maxAttempts = config.maxRetries() + 1;
         Exception lastError = null;
         for (int attempt = 1; attempt <= maxAttempts; ) {
@@ -126,7 +166,10 @@ public class AiModelService {
                     throw new ApiException(502, "中转站返回 HTTP " + status + " 但模型内容为空"
                         + "\n请求地址：" + request.url() + "\n模型：" + config.model()
                         + "\n中转返回原文：" + redact(response.body(), config));
-                return text;
+                List<WebEvent> events = parseWebEvents(response.body(), json);
+                if (onEvent != null) events.forEach(onEvent);
+                return new WebChatResult(text, options.webSearch(), events,
+                    parseCitations(response.body(), json));
             }
             String detail = errorDetail(response.body(), json);
             // 中转站/模型对可选字段支持不一（response_format、temperature、max_tokens），400 时逐项降级，
@@ -319,29 +362,37 @@ public class AiModelService {
 
     /** 可选请求字段开关：中转站/模型不支持时逐项关闭（400 指向哪个参数就去掉哪个重试）。 */
     record Options(boolean responseFormat, boolean temperature, boolean maxTokens,
-                   boolean stream, boolean toolChoice) {
+                   boolean stream, boolean toolChoice, boolean webSearch) {
         Options(boolean responseFormat, boolean temperature, boolean maxTokens) {
-            this(responseFormat, temperature, maxTokens, true, true);
+            this(responseFormat, temperature, maxTokens, true, true, false);
         }
-        boolean any() { return responseFormat || temperature || maxTokens || stream || toolChoice; }
+        Options(boolean responseFormat, boolean temperature, boolean maxTokens,
+                boolean stream, boolean toolChoice) {
+            this(responseFormat, temperature, maxTokens, stream, toolChoice, false);
+        }
+        boolean any() { return responseFormat || temperature || maxTokens || stream || toolChoice || webSearch; }
         /** 400 详情指向具体参数时只关那一项；指向不明的未知 400 一次关全部可选字段。 */
         Options downgrade(String detail) {
             String d = detail == null ? "" : detail.toLowerCase();
+            // web_search 被拒必须先单独去掉：只降级联网、不误伤 function calling 与其他可选字段。
+            if (webSearch && d.contains("web_search"))
+                return new Options(responseFormat, temperature, maxTokens, stream, toolChoice, false);
             if (temperature && d.contains("temperature"))
-                return new Options(responseFormat, false, maxTokens, stream, toolChoice);
+                return new Options(responseFormat, false, maxTokens, stream, toolChoice, webSearch);
             if (responseFormat && (d.contains("response_format") || d.contains("text.format") || d.contains("json_object") || d.contains("json mode")))
-                return new Options(false, temperature, maxTokens, stream, toolChoice);
+                return new Options(false, temperature, maxTokens, stream, toolChoice, webSearch);
             if (maxTokens && (d.contains("max_tokens") || d.contains("max_completion_tokens") || d.contains("max_output_tokens") || d.contains("max output")))
-                return new Options(responseFormat, temperature, false, stream, toolChoice);
+                return new Options(responseFormat, temperature, false, stream, toolChoice, webSearch);
             if (toolChoice && d.contains("tool_choice"))
-                return new Options(responseFormat, temperature, maxTokens, stream, false);
+                return new Options(responseFormat, temperature, maxTokens, stream, false, webSearch);
             if (stream && d.contains("stream"))
-                return new Options(responseFormat, temperature, maxTokens, false, toolChoice);
-            return new Options(false, false, false, false, false);
+                return new Options(responseFormat, temperature, maxTokens, false, toolChoice, webSearch);
+            return new Options(false, false, false, false, false, false);
         }
         Options intersect(Options other) {
             return new Options(responseFormat && other.responseFormat, temperature && other.temperature,
-                maxTokens && other.maxTokens, stream && other.stream, toolChoice && other.toolChoice);
+                maxTokens && other.maxTokens, stream && other.stream, toolChoice && other.toolChoice,
+                webSearch && other.webSearch);
         }
     }
 
@@ -355,7 +406,14 @@ public class AiModelService {
 
     /** 初始可选字段：温度配置为空不传；已确认不支持的参数直接关掉。 */
     static Options initialOptions(Config config, boolean jsonMode) {
-        Options options = new Options(jsonMode, config.temperature() != null, true);
+        return initialOptions(config, jsonMode, false);
+    }
+
+    /** wantWebSearch 仅 Responses 形式生效；已确认中转不支持 web_search 的直接不带（调用方走后端检索兜底）。 */
+    static Options initialOptions(Config config, boolean jsonMode, boolean wantWebSearch) {
+        boolean web = wantWebSearch
+            && AiModelSettingsService.FORMAT_RESPONSES.equals(config.format());
+        Options options = new Options(jsonMode, config.temperature() != null, true, true, true, web);
         Options cached = UNSUPPORTED_OPTIONS.get(optionsKey(config));
         return cached == null ? options : options.intersect(cached);
     }
@@ -437,7 +495,8 @@ public class AiModelService {
         String d = detail == null ? "" : detail.toLowerCase();
         return d.contains("temperature") || d.contains("response_format") || d.contains("text.format")
             || d.contains("max_tokens") || d.contains("max_completion_tokens")
-            || d.contains("max_output_tokens") || d.contains("tool_choice") || d.contains("stream");
+            || d.contains("max_output_tokens") || d.contains("tool_choice") || d.contains("stream")
+            || d.contains("web_search");
     }
 
     private static String httpHint(int status) {
@@ -491,12 +550,25 @@ public class AiModelService {
     }
 
     public JsonNode chatJson(List<Message> messages, String modelOverride) {
-        String text = chat(messages, true, modelOverride);
+        return chatJsonWeb(messages, modelOverride, false, null).node();
+    }
+
+    /** AI 自带联网并解析 JSON：webSearchUsed=false 时调用方走后端检索兜底。 */
+    public JsonWebResult chatJsonWeb(List<Message> messages, String modelOverride,
+                                     Consumer<WebEvent> onEvent) {
+        return chatJsonWeb(messages, modelOverride, true, onEvent);
+    }
+
+    private JsonWebResult chatJsonWeb(List<Message> messages, String modelOverride,
+                                      boolean wantWebSearch, Consumer<WebEvent> onEvent) {
+        WebChatResult result = chatCore(messages, true, modelOverride, wantWebSearch, onEvent);
+        String text = result.text();
         String extracted = extractJson(text);
         if (extracted == null)
             throw new ApiException(502, "AI 模型未返回可解析的 JSON\n模型返回原文：" + text);
         try {
-            return json.readTree(extracted);
+            return new JsonWebResult(json.readTree(extracted), result.webSearchUsed(),
+                result.events(), result.citations());
         } catch (Exception error) {
             throw new ApiException(502, "AI 模型返回的 JSON 格式不合法\n异常原文："
                 + exceptionChain(error) + "\n模型返回原文：" + text);
@@ -509,12 +581,24 @@ public class AiModelService {
      * 返回 toolsUnsupported 由调用方降级 JSON 工具协议。其他形式直接走普通对话（JSON 协议）。
      */
     public AgentReply chatAgent(List<Message> messages, ArrayNode tools, String modelOverride) {
+        return chatAgent(messages, tools, modelOverride, null);
+    }
+
+    /**
+     * Agent 一轮（带 AI 自带联网）：Responses 形式 function tools 与 web_search 并存，
+     * 模型可自主搜索/打开官网；过程事件经 onEvent 回调。中转拒绝 web_search 时只去掉它重试
+     * 并记住（function calling 不受影响）；拒绝全部 tools 才返回 toolsUnsupported 降级 JSON 协议。
+     */
+    public AgentReply chatAgent(List<Message> messages, ArrayNode tools, String modelOverride,
+                                Consumer<WebEvent> onEvent) {
         Config config = effectiveConfig(modelOverride);
         if (config == null || !config.configured())
             throw new ApiException(503, "AI 模型未配置，请先在系统配置的「AI 模型」里填写后再用");
-        if (!AiModelSettingsService.FORMAT_RESPONSES.equals(config.format()) || tools == null || tools.isEmpty())
-            return new AgentReply(chat(messages, false, modelOverride), List.of(), true);
-        Options options = initialOptions(config, false);
+        if (!AiModelSettingsService.FORMAT_RESPONSES.equals(config.format()) || tools == null || tools.isEmpty()) {
+            WebChatResult plain = chatCore(messages, false, modelOverride, true, onEvent);
+            return new AgentReply(plain.text(), List.of(), true, plain.webSearchUsed(), plain.citations());
+        }
+        Options options = initialOptions(config, false, true);
         while (true) {
             Request request = buildRequest(config, messages, options, MAX_TOKENS, json, tools);
             Response response;
@@ -530,7 +614,9 @@ public class AiModelService {
                 List<ToolCall> calls = parseToolCalls(response.body(), json);
                 String text = null;
                 try { text = parseResponse(config.format(), response.body(), json); } catch (Exception ignored) {}
-                return new AgentReply(text, calls, false);
+                if (onEvent != null) parseWebEvents(response.body(), json).forEach(onEvent);
+                return new AgentReply(text, calls, false, options.webSearch(),
+                    parseCitations(response.body(), json));
             }
             String detail = errorDetail(response.body(), json);
             // 400 指向可选参数（如 temperature 不支持）：去掉该参数重试，并记住后续轮次直接不传。
@@ -544,6 +630,16 @@ public class AiModelService {
                     rememberDowngrade(config, options);
                     continue;
                 }
+            }
+            if (status == 400 && options.webSearch()
+                    && detail.toLowerCase().matches(".*(tool|function).*")) {
+                // 400 只说 tools 不支持、没点名 web_search：先只去掉 web_search 重试，
+                // 保住 function calling；仍被拒才判定中转不支持工具。
+                log.warn("中转拒绝带 web_search 的 tools（{}），去掉 web_search 重试并记住", detail);
+                options = new Options(options.responseFormat(), options.temperature(),
+                    options.maxTokens(), options.stream(), options.toolChoice(), false);
+                rememberDowngrade(config, options);
+                continue;
             }
             if (status == 400 && detail.toLowerCase().matches(".*(tool|function).*")) {
                 log.warn("中转不支持 function calling（{}），降级 JSON 工具协议", detail);
@@ -586,6 +682,77 @@ public class AiModelService {
         if (name.isBlank()) return;
         String key = item.path("call_id").asText(item.path("id").asText(name));
         calls.put(key, new ToolCall(name, item.path("arguments").asText("{}")));
+    }
+
+    /** 解析 web_search_call（流式 output_item 与非流式 output 数组）：搜索关键词 / 打开页面 URL，去重保序。 */
+    static List<WebEvent> parseWebEvents(String body, ObjectMapper json) {
+        Map<String, WebEvent> events = new LinkedHashMap<>();
+        for (JsonNode node : responseNodes(body, json)) {
+            collectWebEvent(node.path("item"), events);
+            collectWebEvent(node, events);
+            for (JsonNode item : node.path("response").path("output")) collectWebEvent(item, events);
+            for (JsonNode item : node.path("output")) collectWebEvent(item, events);
+        }
+        return List.copyOf(events.values());
+    }
+
+    private static void collectWebEvent(JsonNode item, Map<String, WebEvent> events) {
+        if (item == null || !"web_search_call".equals(item.path("type").asText())) return;
+        JsonNode action = item.path("action");
+        String type = action.path("type").asText("");
+        if ("search".equals(type)) {
+            List<String> queries = new ArrayList<>();
+            if (action.path("queries").isArray())
+                for (JsonNode q : action.path("queries")) if (!q.asText("").isBlank()) queries.add(q.asText().trim());
+            if (queries.isEmpty() && !action.path("query").asText("").isBlank())
+                queries.add(action.path("query").asText().trim());
+            for (String query : queries)
+                events.putIfAbsent("search|" + query, new WebEvent("search", query));
+        } else if ("open_page".equals(type) || "find_in_page".equals(type)) {
+            String url = action.path("url").asText("").trim();
+            if (!url.isBlank()) events.putIfAbsent("open_page|" + url, new WebEvent("open_page", url));
+        }
+    }
+
+    /** 提取 message annotations 的 url_citation 来源（流式与非流式），按 URL 去重。 */
+    static List<Citation> parseCitations(String body, ObjectMapper json) {
+        Map<String, Citation> citations = new LinkedHashMap<>();
+        for (JsonNode node : responseNodes(body, json)) {
+            collectCitations(node.path("item"), citations);
+            collectCitations(node, citations);
+            for (JsonNode item : node.path("response").path("output")) collectCitations(item, citations);
+            for (JsonNode item : node.path("output")) collectCitations(item, citations);
+        }
+        return List.copyOf(citations.values());
+    }
+
+    private static void collectCitations(JsonNode item, Map<String, Citation> citations) {
+        if (item == null) return;
+        for (JsonNode part : item.path("content"))
+            for (JsonNode ann : part.path("annotations")) {
+                if (!"url_citation".equals(ann.path("type").asText())) continue;
+                String url = ann.path("url").asText("").trim();
+                if (!url.isBlank())
+                    citations.putIfAbsent(url, new Citation(ann.path("title").asText("").trim(), url));
+            }
+    }
+
+    /** 响应节点拆分：SSE 逐 data 行解析，非流式整包一个节点。 */
+    private static List<JsonNode> responseNodes(String body, ObjectMapper json) {
+        List<JsonNode> nodes = new ArrayList<>();
+        if (body == null || body.isBlank()) return nodes;
+        if (body.contains("data:") && !body.trim().startsWith("{")) {
+            for (String line : body.split("\\R")) {
+                String data = line.trim();
+                if (!data.startsWith("data:")) continue;
+                data = data.substring(5).trim();
+                if (data.isEmpty() || "[DONE]".equals(data)) continue;
+                try { nodes.add(json.readTree(data)); } catch (Exception ignored) {}
+            }
+        } else {
+            try { nodes.add(json.readTree(body)); } catch (Exception ignored) {}
+        }
+        return nodes;
     }
 
     // ---- 请求构造（静态可测） ----
@@ -654,7 +821,14 @@ public class AiModelService {
                 };
                 arr.addObject().put("role", role).put("content", m.content());
             }
-            if (tools != null && !tools.isEmpty()) { body.set("tools", tools); if (options.toolChoice()) body.put("tool_choice", "auto"); }
+            if ((tools != null && !tools.isEmpty()) || options.webSearch()) {
+                ArrayNode allTools = json.createArrayNode();
+                if (tools != null) tools.forEach(allTools::add);
+                // AI 自带联网：与 function calling 并存，模型自主决定搜索/打开页面。
+                if (options.webSearch()) allTools.addObject().put("type", "web_search");
+                body.set("tools", allTools);
+                if (options.toolChoice()) body.put("tool_choice", "auto");
+            }
             if (options.responseFormat())
                 body.putObject("text").putObject("format").put("type", "json_object");
             if (options.maxTokens() && maxTokens < MAX_TOKENS) body.put("max_output_tokens", maxTokens);

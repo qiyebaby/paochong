@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { Button, Table, TableColumn } from 'ant-design-vue';
 import {
-  aiRaceFieldLabel, formatConfidence, isTrustedRow, type AiProposalRow,
+  aiRaceFieldLabel, formatConfidence, isAiImageField, isImageValue, isTrustedRow, type AiProposalRow,
 } from '../../api/aiRace';
 
 const props = withDefaults(defineProps<{
@@ -60,7 +60,11 @@ const statusClass = (status: string) => {
           <span class="change">
             <span class="old" :class="{ muted: !record.current }">{{ record.current || '（空）' }}</span>
             <span class="arrow">→</span>
-            <span v-if="record.suggested" class="suggested">{{ record.suggested }}</span>
+            <span v-if="record.suggested && isAiImageField(record.field) && isImageValue(record.suggested)" class="suggested image-suggested">
+              <img :src="record.suggested" :alt="record.label || aiRaceFieldLabel(record.field)" />
+              <a :href="record.suggested" target="_blank" rel="noopener noreferrer">查看原图 ↗</a>
+            </span>
+            <span v-else-if="record.suggested" class="suggested">{{ record.suggested }}</span>
             <span v-else class="muted">未查到，留空</span>
           </span>
         </template>
@@ -94,6 +98,9 @@ const statusClass = (status: string) => {
 .old.muted{text-decoration:none}
 .arrow{color:var(--green);font-weight:700;flex-shrink:0}
 .suggested{font-weight:600;color:var(--text);background:var(--green-soft);border-radius:7px;padding:2px 9px;overflow-wrap:anywhere}
+.image-suggested{display:inline-flex;flex-direction:column;gap:6px;padding:8px}
+.image-suggested img{max-width:280px;max-height:160px;object-fit:contain;border-radius:8px;background:var(--surface)}
+.image-suggested a{font-size:12px;font-weight:500}
 .conf{display:inline-block;border-radius:99px;padding:2px 10px;font-size:12px;font-weight:600;background:var(--soft);color:var(--muted)}
 .conf.high{background:var(--green-soft);color:var(--green)}
 .conf.mid{background:#fff4e0;color:#b45309}
