@@ -64,7 +64,10 @@ public class AiModelService {
     }
     /** 拉模型/测试连接总超时上限（秒）：四档 TLS 共享此预算，前端 25 秒超时在其后。 */
     static final int PROBE_BUDGET_SECONDS = 20;
-    public record Response(int status, String body) {}
+    /** 中转响应：状态、响应头、Body 原文（像代理代码一样全量 LOG，失败原文透传前端）。 */
+    public record Response(int status, String body, Map<String, String> headers) {
+        public Response(int status, String body) { this(status, body, Map.of()); }
+    }
 
     private final Supplier<Config> configSupplier;
     private final ObjectMapper json;
@@ -100,7 +103,7 @@ public class AiModelService {
             Request request = buildRequest(config, messages, options, MAX_TOKENS, json);
             Response response;
             try {
-                response = transport.send(request);
+                response = sendLogged("对话", config, request);
             } catch (Exception error) {
                 lastError = error;
                 log.warn("AI 模型请求失败（第 {}/{} 次）: {}", attempt, maxAttempts, describe(error));
@@ -113,8 +116,9 @@ public class AiModelService {
             if (status >= 200 && status < 300) {
                 String text = parseResponse(config.format(), response.body(), json);
                 if (text == null || text.isBlank())
-                    throw new ApiException(502, "AI 模型返回了空内容，请重试或检查模型名称（HTTP "
-                        + status + "，返回摘要：" + abbreviate(stripTags(response.body()), 120) + "）");
+                    throw new ApiException(502, "中转站返回 HTTP " + status + " 但模型内容为空"
+                        + "\n请求地址：" + request.url() + "\n模型：" + config.model()
+                        + "\n中转返回原文：" + redact(response.body(), config));
                 return text;
             }
             String detail = errorDetail(response.body(), json);
@@ -123,15 +127,16 @@ public class AiModelService {
             if (status == 400 && options.any()) {
                 Options downgraded = options.downgrade(detail);
                 if (!downgraded.equals(options)) {
-                    log.warn("AI 模型接口返回 400（{}），降级可选字段后重试：{}", abbreviate(detail, 80), downgraded);
+                    log.warn("AI 模型接口返回 400（{}），降级可选字段后重试：{}", detail, downgraded);
                     options = downgraded;
                     continue;
                 }
             }
             if (isNoChannel(detail)) {
-                throw new ApiException(502, "请求已到达中转站，但该账号分组下没有模型 " + config.model()
-                    + " 的可用渠道（HTTP " + status + "：" + detail + "，请求地址 "
-                    + endpoint(config.baseUrl(), config.format()) + "）。这不是地址或 Key 连通问题，"
+                throw new ApiException(502, "中转站返回 HTTP " + status
+                    + "\n请求地址：" + request.url() + "\n模型：" + config.model()
+                    + "\n中转返回原文：" + redact(response.body(), config)
+                    + "\n说明：请求已到达中转站，但该账号分组下没有此模型的可用渠道，"
                     + "请在聊天窗口换一个模型，或到中转站后台给该 Key 换分组/开通此模型渠道。");
             }
             if ((status >= 500 || status == 429) && attempt < maxAttempts) {
@@ -140,13 +145,91 @@ public class AiModelService {
                 attempt++;
                 continue;
             }
-            throw new ApiException(502, "AI 模型接口返回 HTTP " + status
-                + (detail.isBlank() ? "" : "：" + detail)
-                + "（请求地址 " + endpoint(config.baseUrl(), config.format()) + "，模型 " + config.model()
-                + "），请检查接口地址、API Key 与模型名称");
+            throw new ApiException(502, "中转站返回 HTTP " + status
+                + "\n请求地址：" + request.url() + "\n模型：" + config.model()
+                + "\n中转返回原文：" + redact(response.body(), config)
+                + httpHint(status));
         }
-        throw new ApiException(502, "AI 模型请求失败（已重试 " + config.maxRetries() + " 次）："
-            + classify(lastError, config));
+        throw new ApiException(502, "AI 中转请求异常（已重试 " + config.maxRetries() + " 次）"
+            + "\n请求地址：" + endpoint(config.baseUrl(), config.format())
+            + "\n模型：" + config.model()
+            + "\n异常原文：" + redact(exceptionChain(lastError), config)
+            + "\n说明：" + classify(lastError, config));
+    }
+
+    /**
+     * 统一发送并 LOG（Clark 代理代码同款）：请求地址/模型/接口形式、响应 Status、Headers、
+     * 失败 Body 原文、成功流式事件摘要。Key 只进请求头，日志与错误信息里一律脱敏。
+     */
+    private Response sendLogged(String label, Config config, Request request) throws Exception {
+        log.info("AI 中转请求[{}] {} {} 模型={} 接口形式={}", label, request.method(), request.url(),
+            config == null ? "" : config.model(), config == null ? "" : config.format());
+        long began = System.currentTimeMillis();
+        try {
+            Response response = transport.send(request);
+            long elapsed = System.currentTimeMillis() - began;
+            if (response.status() >= 200 && response.status() < 300) {
+                log.info("AI 中转响应[{}] Status={} 耗时={}ms Headers={} {}",
+                    label, response.status(), elapsed, safeHeaders(response.headers()),
+                    streamSummary(response.body()));
+            } else {
+                log.error("AI 中转响应[{}] Status={} 耗时={}ms Headers={} Body={}",
+                    label, response.status(), elapsed, safeHeaders(response.headers()),
+                    redact(response.body(), config));
+            }
+            return response;
+        } catch (Exception error) {
+            log.error("AI 中转请求[{}] 异常 耗时={}ms {} {}", label,
+                System.currentTimeMillis() - began, exceptionChain(error), request.url(), error);
+            throw error;
+        }
+    }
+
+    /** 成功响应摘要：字节数 + SSE 事件类型计数，不把模型全文打进日志。 */
+    static String streamSummary(String body) {
+        if (body == null || body.isBlank()) return "Body 为空";
+        int bytes = body.getBytes(StandardCharsets.UTF_8).length;
+        if (!body.contains("data:")) return "Body " + bytes + " 字节（非流式）";
+        Map<String, Integer> events = new LinkedHashMap<>();
+        int dataLines = 0;
+        for (String line : body.split("\\R")) {
+            String t = line.trim();
+            if (t.startsWith("event:")) events.merge(t.substring(6).trim(), 1, Integer::sum);
+            else if (t.startsWith("data:")) dataLines++;
+        }
+        return "Body " + bytes + " 字节，SSE data 行 " + dataLines + "，事件 " + events;
+    }
+
+    /** 响应头进日志前脱敏：cookie/鉴权类只留键名。 */
+    static String safeHeaders(Map<String, String> headers) {
+        if (headers == null || headers.isEmpty()) return "{}";
+        Map<String, String> safe = new LinkedHashMap<>();
+        headers.forEach((k, v) -> {
+            String key = k == null ? "" : k.toLowerCase();
+            safe.put(k, key.contains("cookie") || key.contains("authorization")
+                || key.contains("api-key") || key.contains("token") ? "***" : v);
+        });
+        return safe.toString();
+    }
+
+    /** 原文透传前的最后一道脱敏：中转若回显 Key，替换掉。 */
+    static String redact(String text, Config config) {
+        if (text == null) return "";
+        String key = config == null ? null : config.apiKey();
+        return key == null || key.isBlank() ? text : text.replace(key, "***");
+    }
+
+    /** 异常类与原文全链：本地异常（超时/TLS）也原样显示，不包装成固定文案。 */
+    static String exceptionChain(Throwable error) {
+        StringBuilder out = new StringBuilder();
+        for (Throwable t = error; t != null; t = t.getCause()) {
+            if (!out.isEmpty()) out.append(" <- ");
+            out.append(t.getClass().getName());
+            if (t.getMessage() != null && !t.getMessage().isBlank())
+                out.append(": ").append(t.getMessage());
+            if (t.getCause() == t) break;
+        }
+        return out.toString();
     }
 
     private Config effectiveConfig(String modelOverride) {
@@ -184,21 +267,25 @@ public class AiModelService {
         }
         Response response;
         try {
-            response = transport.send(new Request("GET", url, headers, null,
+            response = sendLogged("拉取模型", config, new Request("GET", url, headers, null,
                 PROBE_BUDGET_SECONDS, true));
         } catch (Exception error) {
-            throw new ApiException(502, "拉取模型列表失败：" + classify(error, config, url));
+            throw new ApiException(502, "拉取模型列表异常\n请求地址：" + url
+                + "\n异常原文：" + redact(exceptionChain(error), config)
+                + "\n说明：" + classify(error, config, url));
         }
         if (response.status() < 200 || response.status() >= 300) {
             String detail = errorDetail(response.body(), json);
             throw new ApiException(502, "拉取模型列表失败：中转站返回 HTTP " + response.status()
-                + (detail.isBlank() ? "" : "：" + detail) + httpHint(response.status())
-                + "（请求地址 " + url + "）。也可直接手动填写模型名");
+                + "\n请求地址：" + url
+                + "\n中转返回原文：" + redact(response.body(), config)
+                + httpHint(response.status()) + "。也可直接手动填写模型名");
         }
         List<String> models = parseModelList(response.body(), json);
         if (models.isEmpty())
-            throw new ApiException(502, "中转站模型列表为空或格式无法识别（请求地址 " + url
-                + "，返回摘要：" + abbreviate(stripTags(response.body()), 120) + "）。也可直接手动填写模型名");
+            throw new ApiException(502, "中转站模型列表为空或格式无法识别\n请求地址：" + url
+                + "\n中转返回原文：" + redact(response.body(), config)
+                + "\n也可直接手动填写模型名");
         return new ModelList(models, config.model() == null ? "" : config.model(), url);
     }
 
@@ -255,7 +342,7 @@ public class AiModelService {
                 List.of(Message.user("ping，请只回复 pong")), new Options(false, false, true), 16, json);
             Request timed = new Request("POST", request.url(), request.headers(), request.body(),
                 PROBE_BUDGET_SECONDS, true);
-            Response response = transport.send(timed);
+            Response response = sendLogged("测试连接", config, timed);
             long elapsed = System.currentTimeMillis() - began;
             if (response.status() >= 200 && response.status() < 300) {
                 String text = parseResponse(config.format(), response.body(), json);
@@ -263,19 +350,22 @@ public class AiModelService {
                     endpoint, config.format(), config.model(),
                     text != null && !text.isBlank()
                         ? "连接成功，模型已回复：" + abbreviate(text, 60)
-                        : "已连通（HTTP " + response.status() + "）但模型回复为空，请检查模型名称。返回摘要："
-                            + abbreviate(stripTags(response.body()), 120));
+                        : "已连通（HTTP " + response.status() + "）但模型回复为空，请检查模型名称。"
+                            + "\n中转返回原文：" + redact(response.body(), config));
             }
             String detail = errorDetail(response.body(), json);
             return new TestResult(false, response.status(), elapsed, endpoint, config.format(), config.model(),
-                "中转站返回 HTTP " + response.status() + (detail.isBlank() ? "" : "：" + detail)
+                "中转站返回 HTTP " + response.status()
+                    + "\n中转返回原文：" + redact(response.body(), config)
                     + (isNoChannel(detail)
                         ? "。请求已到达中转站，但该账号分组下没有模型 " + config.model()
                             + " 的可用渠道；请换一个模型，或到中转站后台给该 Key 换分组/开通此模型渠道。"
                         : httpHint(response.status())));
         } catch (Exception error) {
             return new TestResult(false, 0, System.currentTimeMillis() - began, endpoint,
-                config.format(), config.model(), classify(error, config));
+                config.format(), config.model(),
+                "异常原文：" + redact(exceptionChain(error), config)
+                    + "\n说明：" + classify(error, config));
         }
     }
 
@@ -304,13 +394,13 @@ public class AiModelService {
         if (error == null) return "未知错误";
         for (Throwable t = error; t != null; t = t.getCause()) {
             if (t instanceof SSLHandshakeException)
-                return "TLS 握手失败（" + abbreviate(String.valueOf(t.getMessage()), 80)
+                return "TLS 握手失败（" + String.valueOf(t.getMessage())
                     + "），请求地址 " + endpoint + "。常见原因：地址端口与协议不匹配（如中转站实际是 http 或非 443 端口）、"
                     + "中转站 TLS 配置只支持特定版本/需要 SNI、或本地网络代理拦截。请核对中转站给的完整地址与端口；"
                     + "已自动依次降级重试 TLS 档位仍失败，多为本地网络/代理拦截 Java 流量或中转站按 TLS 指纹拒绝；"
                     + "若中转站提供 http 地址可改填 http 试连；也可换一个中转节点。证书校验未关闭。";
             if (t instanceof SSLPeerUnverifiedException)
-                return "TLS 证书校验失败（" + abbreviate(String.valueOf(t.getMessage()), 80)
+                return "TLS 证书校验失败（" + String.valueOf(t.getMessage())
                     + "），请求地址 " + endpoint + "。中转站证书可能过期/自签/域名不匹配，请联系中转站或换节点；不要关闭证书校验。";
             if (t instanceof java.net.http.HttpConnectTimeoutException
                     || t instanceof java.net.ConnectException)
@@ -340,12 +430,12 @@ public class AiModelService {
         String text = chat(messages, true, modelOverride);
         String extracted = extractJson(text);
         if (extracted == null)
-            throw new ApiException(502, "AI 模型未返回可解析的 JSON，请重试（返回开头："
-                + abbreviate(text, 80) + "）");
+            throw new ApiException(502, "AI 模型未返回可解析的 JSON\n模型返回原文：" + text);
         try {
             return json.readTree(extracted);
         } catch (Exception error) {
-            throw new ApiException(502, "AI 模型返回的 JSON 格式不合法，请重试");
+            throw new ApiException(502, "AI 模型返回的 JSON 格式不合法\n异常原文："
+                + exceptionChain(error) + "\n模型返回原文：" + text);
         }
     }
 
@@ -432,7 +522,8 @@ public class AiModelService {
             return new Request(endpoint(config.baseUrl(), config.format()), headers,
                 json.writeValueAsString(body), config.timeoutSeconds());
         } catch (Exception error) {
-            throw new ApiException(500, "AI 模型请求构造失败");
+            log.error("AI 模型请求构造失败", error);
+            throw new ApiException(500, "AI 模型请求构造失败\n异常原文：" + exceptionChain(error));
         }
     }
 
@@ -464,7 +555,10 @@ public class AiModelService {
         }
         JsonNode root;
         try { root = json.readTree(body); }
-        catch (Exception error) { throw new ApiException(502, "AI 模型返回内容无法解析，请检查接口地址是否为模型接口"); }
+        catch (Exception error) {
+            throw new ApiException(502, "AI 模型返回内容无法解析\n异常原文："
+                + exceptionChain(error) + "\n中转返回原文：" + body);
+        }
         if (AiModelSettingsService.FORMAT_ANTHROPIC.equals(format)) {
             JsonNode content = root.path("content");
             if (content.isArray()) {
@@ -537,16 +631,14 @@ public class AiModelService {
             JsonNode root = json.readTree(body);
             String message = root.path("error").path("message").asText("");
             if (message.isBlank()) message = root.path("message").asText("");
-            return abbreviate(message, 160);
+            return message.isBlank() ? body : message;
         } catch (Exception ignored) {
-            return abbreviate(stripTags(body), 160);
+            return body;
         }
     }
 
     private static String describe(Exception error) {
-        if (error == null) return "未知错误";
-        String message = error.getMessage() == null ? "" : error.getMessage();
-        return error.getClass().getSimpleName() + (message.isBlank() ? "" : ": " + abbreviate(message, 100));
+        return error == null ? "未知错误" : exceptionChain(error);
     }
 
     static String abbreviate(String value, int max) {
@@ -707,14 +799,17 @@ public class AiModelService {
             if (!"GET".equalsIgnoreCase(request.method()))
                 http.body(request.body() == null ? "" : request.body());
             try (cn.hutool.http.HttpResponse response = http.execute()) {
-                return new Response(response.getStatus(), response.body());
+                Map<String, String> responseHeaders = new LinkedHashMap<>();
+                response.headers().forEach((name, values) ->
+                    responseHeaders.put(name, String.join(", ", values)));
+                return new Response(response.getStatus(), response.body(), responseHeaders);
             } catch (Exception error) {
                 // 解包 Hutool 异常：握手/超时/连接异常原样抛出，供降级与分类。
                 for (Throwable t = error; t != null; t = t.getCause()) {
                     if (t instanceof SSLHandshakeException handshake) throw handshake;
                     if (t instanceof java.net.SocketTimeoutException)
                         throw new java.net.http.HttpTimeoutException(
-                            "Hutool 请求超时：" + abbreviate(String.valueOf(t.getMessage()), 80));
+                            "Hutool 请求超时：" + String.valueOf(t.getMessage()));
                     if (t instanceof java.net.ConnectException connect) throw connect;
                     if (t instanceof java.net.UnknownHostException unknown) throw unknown;
                 }
@@ -768,7 +863,10 @@ public class AiModelService {
                 request.body() == null ? "" : request.body(), StandardCharsets.UTF_8));
             HttpResponse<String> response = client.send(builder.build(),
                 HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            return new Response(response.statusCode(), response.body());
+            Map<String, String> responseHeaders = new LinkedHashMap<>();
+            response.headers().map().forEach((name, values) ->
+                responseHeaders.put(name, String.join(", ", values)));
+            return new Response(response.statusCode(), response.body(), responseHeaders);
         }
     }
 

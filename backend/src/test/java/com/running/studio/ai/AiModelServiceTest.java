@@ -356,4 +356,38 @@ class AiModelServiceTest {
         assertTrue(error.getMessage().contains("换分组"));
         assertFalse(error.getMessage().contains("请检查接口地址、API Key"));
     }
+
+    @Test void relayErrorBodyPassedThroughVerbatim() {
+        String raw = "{\"error\":{\"code\":\"model_not_found\",\"type\":\"new_api_error\","
+            + "\"message\":\"No available channel for model gpt-x under group default (distributor) "
+            + "(request id: 202612291507360834436128268d9d64p7ppIjM)\"}}";
+        AiModelService service = new AiModelService(() -> openAi("https://anyrouter.top/v1"), json,
+            request -> new Response(503, raw, Map.of("x-request-id", "req-123")));
+        ApiException error = assertThrows(ApiException.class,
+            () -> service.chat(List.of(Message.user("hi")), false));
+        assertTrue(error.getMessage().contains(raw), "中转 Body 原文完整透传，不截断 code/request id");
+        assertTrue(error.getMessage().contains("HTTP 503"));
+        assertFalse(error.getMessage().contains("sk-test"), "Key 不进错误信息");
+    }
+
+    @Test void localExceptionChainPassedThrough() {
+        AiModelService service = new AiModelService(
+            () -> new Config("OPENAI", "https://relay.example.com", "sk-test", "gpt-x", 30, 0, 0.2), json,
+            request -> { throw new java.net.http.HttpTimeoutException("request timed out after 900s"); });
+        ApiException error = assertThrows(ApiException.class,
+            () -> service.chat(List.of(Message.user("hi")), false));
+        assertTrue(error.getMessage().contains("java.net.http.HttpTimeoutException"));
+        assertTrue(error.getMessage().contains("request timed out after 900s"));
+    }
+
+    @Test void streamSummaryAndHeaderRedaction() {
+        String summary = AiModelService.streamSummary(
+            "event: response.created\ndata: {}\n\nevent: response.output_text.delta\ndata: {}\n");
+        assertTrue(summary.contains("SSE data 行 2"));
+        assertTrue(summary.contains("response.output_text.delta"));
+        String headers = AiModelService.safeHeaders(Map.of(
+            "content-type", "text/event-stream", "set-cookie", "session=abc"));
+        assertTrue(headers.contains("text/event-stream"));
+        assertFalse(headers.contains("session=abc"));
+    }
 }
