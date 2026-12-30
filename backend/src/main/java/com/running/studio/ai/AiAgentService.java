@@ -175,8 +175,8 @@ public class AiAgentService {
             }
             List<ToolCall> calls = new ArrayList<>(reply.toolCalls());
             String text = reply.text() == null ? "" : reply.text().trim();
-            if (calls.isEmpty() && !nativeTools) {
-                // JSON 协议：{"tool":"...","args":{...}} 或 {"final":"..."}
+            if (calls.isEmpty()) {
+                // JSON 协议/包装容错：{"tool":...} 或 {"final":"..."}，原生工具模式下模型偶尔也这样回，一律解包不原样显示。
                 JsonNode node = parseJson(text);
                 if (node != null && node.hasNonNull("tool")) {
                     calls.add(new ToolCall(node.path("tool").asText(),
@@ -278,7 +278,7 @@ public class AiAgentService {
                             done.add(Map.of("raceId", raceId, "raceName", proposal.raceName(),
                                 "message", proposal.message(), "rows", proposal.rows()));
                         } catch (Exception error) {
-                            failures.add("赛事 #" + raceId + "：" + firstLine(String.valueOf(error.getMessage())));
+                            failures.add("赛事 #" + raceId + " 补全失败：" + AiModelService.abbreviate(String.valueOf(error.getMessage()), 400));
                         }
                     }
                     result = Map.of("proposals", done, "failures", failures,
@@ -309,7 +309,7 @@ public class AiAgentService {
             }
         } catch (ApiException error) {
             result = Map.of("error", error.getMessage());
-            summary = "工具执行失败：" + firstLine(error.getMessage());
+            summary = "工具执行失败：" + AiModelService.abbreviate(error.getMessage(), 300);
             emit.accept(new AgentEvent("tool_result", null, call.name(), summary,
                 error.getMessage(), null, null, null, null));
             return result;
@@ -421,10 +421,13 @@ public class AiAgentService {
     }
 
     private JsonNode parseJson(String text) {
+        // 先按原文解析（保留 {"final":...} 包装供上层解包显示文本），脏 JSON 再走容错修复。
         if (text == null || text.isBlank()) return null;
         String extracted = AiModelService.extractJson(text);
-        if (extracted == null) return null;
-        try { return json.readTree(extracted); } catch (Exception e) { return null; }
+        if (extracted != null) {
+            try { return json.readTree(extracted); } catch (Exception ignored) { }
+        }
+        return AiModelService.parseJsonText(text, json);
     }
 
     private static String text(JsonNode args, String field) {
