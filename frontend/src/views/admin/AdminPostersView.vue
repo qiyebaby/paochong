@@ -129,6 +129,9 @@ function onDragStart(event: PointerEvent, el: PosterElement) {
 
 // ---- JSON 导出 / 查看 / 导入 ----
 const jsonModal = ref(false); const jsonTitle = ref(''); const jsonText = ref(''); const jsonCode = ref('poster');
+const jsonEditable = ref(false); const jsonError = ref(''); const jsonWarnings = ref<string[]>([]);
+const jsonResult = ref<PosterImportResult | null>(null); const jsonCanvas = ref<HTMLCanvasElement>();
+let jsonTimer: ReturnType<typeof setTimeout> | undefined;
 const importModal = ref(false); const importText = ref(''); const importError = ref('');
 const importResult = ref<PosterImportResult | null>(null); const importCanvas = ref<HTMLCanvasElement>();
 const importTarget = ref<'list' | 'editor'>('list'); const importing = ref(false);
@@ -141,12 +144,40 @@ function downloadJson(code: string, text: string) {
 function exportOf(meta: { code: string; name: string; category?: string; description?: string; sortOrder?: number; enabled?: boolean }, cfg: PosterConfig) {
   return JSON.stringify(buildPosterExport(meta, cfg), null, 2);
 }
-function showJson(title: string, code: string, text: string) {
-  jsonTitle.value = title; jsonCode.value = code; jsonText.value = text; jsonModal.value = true;
+function showJson(title: string, code: string, text: string, editable = false) {
+  jsonTitle.value = title; jsonCode.value = code; jsonText.value = text;
+  jsonEditable.value = editable; jsonError.value = ''; jsonWarnings.value = []; jsonResult.value = null;
+  jsonModal.value = true;
+  if (editable) void nextTick(() => void previewJsonEdit());
+}
+async function previewJsonEdit() {
+  try {
+    jsonResult.value = parsePosterImport(jsonText.value);
+    jsonError.value = ''; jsonWarnings.value = jsonResult.value.warnings;
+    await nextTick();
+    if (jsonCanvas.value) await renderPoster(jsonCanvas.value, jsonResult.value.config, mock, null);
+  } catch (e) {
+    jsonResult.value = null; jsonWarnings.value = [];
+    jsonError.value = e instanceof Error ? e.message : 'JSON 解析失败';
+  }
+}
+watch(jsonText, () => {
+  if (!jsonModal.value || !jsonEditable.value) return;
+  clearTimeout(jsonTimer); jsonTimer = setTimeout(() => void previewJsonEdit(), 400);
+});
+async function applyJsonEdit(saveAfter = false) {
+  await previewJsonEdit();
+  const r = jsonResult.value; if (!r) return;
+  config.value = r.config;
+  Object.assign(form, { code: r.code, name: r.name, category: r.category, description: r.description, sortOrder: r.sortOrder, enabled: r.enabled });
+  selectedId.value = config.value.elements[0]?.elementId;
+  jsonModal.value = false;
+  await nextTick(); fitScale(); await draw();
+  if (saveAfter) await save(); else message.success('JSON 已应用到编辑器，检查后点保存模板');
 }
 function viewTemplateJson(t: PosterTemplate) { showJson(`模板 JSON · ${t.name}`, t.code, exportOf(t, parseConfig(t))); }
 function exportTemplateJson(t: PosterTemplate) { downloadJson(t.code, exportOf(t, parseConfig(t))); message.success('JSON 已导出，可发给 AI 分析修改'); }
-function viewEditorJson() { showJson('当前模板 JSON（未保存内容）', form.code, exportOf(form, config.value)); }
+function viewEditorJson() { showJson('编辑模板 JSON（改完实时预览）', form.code, exportOf(form, config.value), true); }
 function exportEditorJson() { downloadJson(form.code, exportOf(form, config.value)); message.success('JSON 已导出'); }
 async function copyJson() {
   try { await navigator.clipboard.writeText(jsonText.value); message.success('JSON 已复制'); }
@@ -239,7 +270,7 @@ const boxStyle = (el: PosterElement) => ({
         <strong>{{ form.id ? '编辑模板' : '新增模板' }}</strong>
         <span style="flex:1"></span>
         <Button @click="openImport('editor')">导入 JSON</Button>
-        <Button @click="viewEditorJson">查看 JSON</Button>
+        <Button @click="viewEditorJson">JSON 编辑</Button>
         <Button @click="exportEditorJson">导出 JSON</Button>
         <Button @click="draw">刷新预览</Button>
         <Button type="primary" :loading="saving" @click="save">保存模板</Button>
@@ -335,12 +366,24 @@ const boxStyle = (el: PosterElement) => ({
       </div>
     </template>
 
-    <Modal v-model:open="jsonModal" :title="jsonTitle" width="860px" :footer="null">
-      <p class="hint" style="margin:0 0 8px">这是模板完整结构，可复制发给 AI 分析修改，改完用「导入 JSON」导回。</p>
-      <Input.TextArea v-model:value="jsonText" :rows="20" readonly class="json-area" />
+    <Modal v-model:open="jsonModal" :title="jsonTitle" width="980px" :footer="null">
+      <p class="hint" style="margin:0 0 8px">{{ jsonEditable ? '直接改 JSON，右侧实时预览；校验通过后点「应用」回到编辑器，或「应用并保存」直接存模板。也可以复制发给 AI 改。' : '这是模板完整结构，可复制发给 AI 分析修改，改完用「导入 JSON」导回。' }}</p>
+      <div :class="jsonEditable ? 'json-edit-wrap' : ''">
+        <Input.TextArea v-model:value="jsonText" :rows="22" :readonly="!jsonEditable" class="json-area" />
+        <div v-if="jsonEditable" class="json-preview">
+          <canvas ref="jsonCanvas" class="import-canvas"></canvas>
+          <Alert v-if="jsonError" type="error" show-icon :message="jsonError" />
+          <Alert v-else-if="jsonWarnings.length" type="warning" show-icon :message="'已自动处理：' + jsonWarnings.join('；')" />
+          <Alert v-else type="success" show-icon message="JSON 校验通过" />
+        </div>
+      </div>
       <div class="row" style="margin-top:12px;justify-content:flex-end">
         <Button @click="copyJson">复制 JSON</Button>
-        <Button type="primary" @click="downloadJson(jsonCode, jsonText)">下载 .json 文件</Button>
+        <Button @click="downloadJson(jsonCode, jsonText)">下载 .json 文件</Button>
+        <template v-if="jsonEditable">
+          <Button :disabled="!!jsonError" @click="applyJsonEdit(false)">应用到编辑器</Button>
+          <Button type="primary" :disabled="!!jsonError" :loading="saving" @click="applyJsonEdit(true)">应用并保存</Button>
+        </template>
       </div>
     </Modal>
     <Modal v-model:open="importModal" title="导入海报模板 JSON" width="920px" :footer="null">
@@ -393,6 +436,7 @@ const boxStyle = (el: PosterElement) => ({
 .field-grid{display:flex;flex-wrap:wrap;gap:6px}
 .field-grid button{border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:8px;padding:5px 10px;cursor:pointer;font-size:12px}
 .field-grid button:hover{border-color:#16a34a;color:#16a34a}
+.json-edit-wrap{display:flex;gap:16px;align-items:flex-start}.json-edit-wrap .json-area{flex:1}.json-preview{display:flex;flex-direction:column;gap:10px;width:270px;flex-shrink:0}
 .json-area{font-family:Consolas,monospace;font-size:12px}
 .import-preview{display:flex;gap:20px;margin-top:16px;align-items:flex-start}
 .import-canvas{width:270px;height:360px;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.18)}
