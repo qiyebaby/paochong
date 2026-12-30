@@ -88,7 +88,11 @@ const posterData = computed<PosterData>(() => {
   const item = (value: string | null, unit = '') => value == null ? null : { value, unit };
   const date = d.startTime ? new Date(d.startTime) : null;
   const dateText = date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' }).split('/').join('-') : null;
-  return { route: route.value?.segments ?? [], values: {
+  const paceRoute = (route.value?.segments?.length && (samples.value?.samples ?? []).some(x => x.latitude != null && x.longitude != null && x.paceSeconds != null))
+    ? [(samples.value!.samples).filter(x => x.latitude != null && x.longitude != null && !(x.latitude === 0 && x.longitude === 0))
+        .map(x => ({ latitude: x.latitude!, longitude: x.longitude!, paceSeconds: x.paceSeconds }))]
+    : (route.value?.segments ?? []);
+  return { route: paceRoute, values: {
     distance: item(d.distanceM == null ? null : (d.distanceM / 1000).toFixed(2), 'km'),
     duration: item(dur(d.durationS)), avgPace: item(pace(averagePace.value), '/km'),
     bestPace: item(pace(bestPace.value), '/km'),
