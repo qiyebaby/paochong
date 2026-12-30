@@ -503,7 +503,7 @@ public class AiRaceService {
                         "existingCount", outcome.existingCount()), null, outcome);
             }
             default -> {
-                if (reply.isBlank()) reply = "请再具体说说你想查什么或补全哪场赛事？";
+                if (reply.isBlank()) reply = "你好！有什么想聊的，或者需要我帮忙查赛事、补数据吗？";
                 return new ChatOutcome(reply, "none", Map.of(), null, null);
             }
         }
@@ -528,7 +528,7 @@ public class AiRaceService {
     }
 
     private String chatSystemPrompt() {
-        return "你是跑虫（跑步数据平台）管理端的 AI 赛事助手，负责马拉松赛事库 race_event 的查询与维护协助。"
+        return "你是跑虫（跑步数据平台）管理端的 AI 赛事助手。先像正常聊天助手一样与管理员对话：问候、闲聊和通用问题直接自然回复（action=none），不要强行引导回赛事查询、不要反问赛事名称；马拉松赛事库 race_event 的查询、检索、补全只是你的能力之一，管理员明确提出赛事任务时才使用对应 action。"
             + "赛事表字段：" + FIELDS + "。业务规则：events 只保留全程马拉松/半程马拉松/10公里正式组别（欢乐跑等不入库）；"
             + "scale 是正式组别总规模，全半分项都知才相加、只知其一留空、含欢乐跑的总人数不分配；"
             + "报名日期须早于比赛日期；查不到的字段留空不编造；赛事状态由报名/比赛日期自动推导"

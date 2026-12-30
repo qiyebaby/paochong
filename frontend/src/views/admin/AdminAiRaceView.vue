@@ -78,6 +78,7 @@ const chatElapsed = useElapsed();
 const prompt = ref('');
 const searching = ref(false);
 const searchResult = ref<AiSearchResult>();
+const searchError = ref('');
 interface SearchCard { race: AiSearchRace; creating: boolean; createdId: number | null; duplicate: boolean }
 const searchCards = ref<SearchCard[]>([]);
 const promptExamples = [
@@ -88,14 +89,14 @@ const promptExamples = [
 async function runSearch() {
   const text = prompt.value.trim();
   if (!text || searching.value) return;
-  searching.value = true; taskPanelClosed.value = false; searchResult.value = undefined; searchCards.value = [];
+  searching.value = true; taskPanelClosed.value = false; searchResult.value = undefined; searchCards.value = []; searchError.value = '';
   searchElapsed.start();
   try {
     const result = await aiRaceApi.search(text, selectedModel.value || undefined);
     searchResult.value = result;
     searchCards.value = result.races.map(race => ({ race, creating: false, createdId: null, duplicate: false }));
     if (!result.races.length) toast.warning(result.message || '未识别到赛事，可换个说法再试', 6);
-  } catch (e) { toast.error(errorMessage(e), 6); }
+  } catch (e) { searchError.value = errorMessage(e); toast.error(searchError.value, 6); void scrollChatToBottom(); }
   finally { searching.value = false; searchElapsed.stop(); }
 }
 function visibleFields(race: AiSearchRace) {
@@ -127,6 +128,7 @@ const racesLoading = ref(false);
 const selectedRaceId = ref<number>();
 const completing = ref(false);
 const proposal = ref<AiCompleteResult>();
+const completeError = ref('');
 const proposalSelected = ref<string[]>([]);
 const applying = ref(false);
 const appliedDone = ref(false);
@@ -143,14 +145,14 @@ async function loadRaces() {
 }
 async function runComplete() {
   if (!selectedRaceId.value || completing.value) return;
-  completing.value = true; taskPanelClosed.value = false; proposal.value = undefined; proposalSelected.value = []; appliedDone.value = false;
+  completing.value = true; taskPanelClosed.value = false; proposal.value = undefined; proposalSelected.value = []; appliedDone.value = false; completeError.value = '';
   completeElapsed.start();
   try {
     const result = await aiRaceApi.complete(selectedRaceId.value, selectedModel.value || undefined);
     proposal.value = result;
     proposalSelected.value = result.rows.filter(isTrustedRow).map(r => r.field);
     if (!result.rows.length) toast.warning(result.message || '没有查到可补全的字段', 6);
-  } catch (e) { toast.error(errorMessage(e), 6); }
+  } catch (e) { completeError.value = errorMessage(e); toast.error(completeError.value, 6); void scrollChatToBottom(); }
   finally { completing.value = false; completeElapsed.stop(); }
 }
 async function applyProposal(token: string, fields: string[]): Promise<boolean> {
@@ -175,7 +177,7 @@ interface ChatEntry {
   id: string;
   role: 'user' | 'assistant'; content: string;
   proposalToken?: string | null; rows?: AiProposalRow[]; selected: string[];
-  applying?: boolean; applied?: boolean;
+  applying?: boolean; applied?: boolean; error?: boolean;
   cards?: SearchCard[];
 }
 const chatEntries = ref<ChatEntry[]>([]);
@@ -208,7 +210,7 @@ async function sendChat() {
   void scrollChatToBottom();
   chatting.value = true; chatElapsed.start();
   try {
-    const history: AiChatMessage[] = chatEntries.value.map(e => ({ role: e.role, content: e.content }));
+    const history: AiChatMessage[] = chatEntries.value.filter(e => !e.error).map(e => ({ role: e.role, content: e.content }));
     const result = await aiRaceApi.chat(history, selectedModel.value || undefined);
     const entry: ChatEntry = { id: entryId(), role: 'assistant', content: result.reply || '（无回复内容）', selected: [] };
     if (result.proposalToken && result.rows?.length) {
@@ -220,7 +222,13 @@ async function sendChat() {
       entry.cards = result.races.map(race => ({ race, creating: false, createdId: null, duplicate: false }));
     chatEntries.value = [...chatEntries.value, entry];
     void scrollChatToBottom();
-  } catch (e) { toast.error(errorMessage(e), 6); }
+  } catch (e) {
+    // 失败也作为一条 AI 回复留在对话里，红色显示中转返回的 HTTP 状态/错误原文/地址/模型，不只 toast。
+    const detail = errorMessage(e);
+    chatEntries.value = [...chatEntries.value, { id: entryId(), role: 'assistant', content: detail, selected: [], error: true }];
+    toast.error(detail, 6);
+    void scrollChatToBottom();
+  }
   finally { chatting.value = false; chatTaskActive.value = false; chatElapsed.stop(); }
 }
 async function applyChatProposal(entry: ChatEntry) {
@@ -322,6 +330,7 @@ function runQuick(key: string) {
 
 // ================= 任务步骤与右侧面板（真实状态驱动） =================
 const busy = computed(() => searching.value || completing.value || chatting.value);
+watch(busy, (v) => { if (v) void scrollChatToBottom(); });
 const busySeconds = computed(() => searching.value ? searchElapsed.seconds.value
   : completing.value ? completeElapsed.seconds.value : chatElapsed.seconds.value);
 const taskBusy = computed(() => searching.value || completing.value || (chatting.value && chatTaskActive.value));
@@ -477,26 +486,13 @@ onMounted(() => {
         </button>
       </div>
 
-      <!-- 执行步骤：真实状态（已提交/执行中/待执行），不造假进度 -->
-      <section v-if="busy" class="msg-row assistant">
-        <div class="avatar ai-avatar"><StudioIcon name="run" /></div>
-        <div class="msg-body">
-          <div class="msg-name">跑虫 AI <span class="thinking"><i /><i /><i /></span></div>
-          <p class="msg-text muted">{{ taskBusy ? `正在处理，已等待 ${busySeconds} 秒，中转站较慢时会一直等待，请勿重复提交。` : '正在回复…' }}</p>
-          <ol v-if="taskBusy" class="steps">
-            <li v-for="step in taskSteps" :key="step.label" :class="step.state">
-              <span class="step-dot"><StudioIcon v-if="step.state === 'done'" name="check" /></span>{{ step.label }}
-            </li>
-          </ol>
-        </div>
-      </section>
-
       <!-- 智能检索结果 -->
       <template v-if="activeTab === 'search'">
         <div class="examples">
           <span>试试：</span>
           <button v-for="ex in promptExamples" :key="ex" type="button" :disabled="searching" @click="prompt = ex">{{ ex }}</button>
         </div>
+        <div v-if="searchError && !searching" class="error-card"><strong>检索失败</strong><p>{{ searchError }}</p></div>
         <template v-if="searchResult && !searching">
           <section class="panel section">
             <div class="counts">
@@ -553,6 +549,7 @@ onMounted(() => {
             <Button :loading="racesLoading" @click="loadRaces">刷新赛事列表</Button>
             <Button type="primary" :loading="completing" :disabled="!configured || !selectedRaceId" @click="runComplete">AI 补全</Button>
           </div>
+          <div v-if="completeError && !completing" class="error-card"><strong>补全失败</strong><p>{{ completeError }}</p></div>
           <template v-if="proposal && !completing">
             <p v-if="proposal.message" class="result-message">{{ proposal.message }}</p>
             <div class="confirm-card">
@@ -573,8 +570,8 @@ onMounted(() => {
       <template v-else>
         <div v-if="!chatEntries.length" class="welcome">
           <div class="avatar ai-avatar big"><StudioIcon name="run" /></div>
-          <h2>你好，我是跑虫 AI 助手</h2>
-          <p>我可以帮你检索马拉松赛事、完善赛事信息、分析系统数据。修改提案需你勾选确认后才会写入。</p>
+          <h2>你好！我是跑虫管理端 AI 赛事助手</h2>
+          <p>你想查询赛事、检查数据，还是为某场赛事生成补全方案？请告诉我赛事名称或查询范围。也可以直接和我聊天。</p>
           <div class="welcome-prompts">
             <button @click="chatInput = '帮我查 2027 年 4 月江苏的马拉松'">查 2027 年 4 月江苏的马拉松</button>
             <button @click="chatInput = '把横琴马拉松缺失的报名时间补上'">补上横琴马拉松缺失的报名时间</button>
@@ -590,7 +587,8 @@ onMounted(() => {
             <div class="avatar ai-avatar"><StudioIcon name="run" /></div>
             <div class="msg-body">
               <div class="msg-name">跑虫 AI</div>
-              <div class="md" v-html="renderMarkdown(entry.content)" />
+              <div v-if="entry.error" class="error-card"><strong>请求失败</strong><p>{{ entry.content }}</p></div>
+              <div v-else class="md" v-html="renderMarkdown(entry.content)" />
               <div v-if="entry.rows?.length" class="confirm-card">
                 <div class="confirm-head"><StudioIcon name="pen" /><strong>修改确认</strong><span>勾选后应用，未勾选不写入</span></div>
                 <AiRaceProposalTable v-model:selected="entry.selected" :rows="entry.rows" :disabled="entry.applied" />
@@ -614,6 +612,20 @@ onMounted(() => {
           </template>
         </div>
       </template>
+
+      <!-- 执行步骤：真实状态（已提交/执行中/待执行），不造假进度 -->
+      <section v-if="busy" class="msg-row assistant">
+        <div class="avatar ai-avatar"><StudioIcon name="run" /></div>
+        <div class="msg-body">
+          <div class="msg-name">跑虫 AI <span class="thinking"><i /><i /><i /></span></div>
+          <p class="msg-text muted">{{ taskBusy ? `正在处理，已等待 ${busySeconds} 秒，中转站较慢时会一直等待，请勿重复提交。` : '正在回复…' }}</p>
+          <ol v-if="taskBusy" class="steps">
+            <li v-for="step in taskSteps" :key="step.label" :class="step.state">
+              <span class="step-dot"><StudioIcon v-if="step.state === 'done'" name="check" /></span>{{ step.label }}
+            </li>
+          </ol>
+        </div>
+      </section>
 
       <!-- 操作日志 -->
       <section v-if="showLogs" class="panel section">
@@ -712,6 +724,7 @@ onMounted(() => {
 .session-empty{font-size:12px;padding:4px 11px;color:var(--muted);line-height:1.6}
 /* 中间列：对话阅读宽度居中，宽屏不拉散 */
 .chat-main{min-width:0;width:100%;max-width:960px;margin:0 auto;height:100%;min-height:0;display:flex;flex-direction:column}
+.error-card{border:1px solid #f3b8b8;background:#fdf0f0;color:#c81e1e;border-radius:12px;padding:12px 16px;margin:10px 0;font-size:14px;line-height:1.7;word-break:break-word}.error-card p{margin:4px 0 0;white-space:pre-wrap;color:#c81e1e}:root[data-theme=dark] .error-card{background:#3a1717;border-color:#7f2d2d;color:#fca5a5}
 .chat-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:2px 6px 18px 2px;scrollbar-gutter:stable}
 .ai-heading{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:2px 0 14px;flex-shrink:0}
 .ai-heading h1{margin:0;font-size:27px;letter-spacing:.2px}
