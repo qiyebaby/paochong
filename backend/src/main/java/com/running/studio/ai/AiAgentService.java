@@ -1,0 +1,292 @@
+package com.running.studio.ai;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.running.studio.ai.AiModelService.AgentReply;
+import com.running.studio.ai.AiModelService.Message;
+import com.running.studio.ai.AiModelService.ToolCall;
+import com.running.studio.common.ApiException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+/**
+ * AI 接管循环：模型自主决定调用工具（查库/分析/联网检索/生成补全方案），
+ * 后端执行后把结果喂回继续推理，直到给出最终回复或达到轮次上限。
+ * Responses 形式走 function calling，中转不支持时降级 JSON 工具协议。
+ * 铁律：未实际调用工具不得声称已查询/已提交；写入只生成确认卡，确认才落库。
+ */
+@Service
+public class AiAgentService {
+    private static final Logger log = LoggerFactory.getLogger(AiAgentService.class);
+    static final int MAX_ROUNDS = 8;
+
+    /** 流式事件：step/tool/tool_result/text/proposal/search/error/done。 */
+    public record AgentEvent(String type, String text, String tool, String summary,
+                             String detail, Object proposal, Object search) {
+        static AgentEvent of(String type, String text) {
+            return new AgentEvent(type, text, null, null, null, null, null);
+        }
+    }
+
+    private final AiModelService model;
+    private final AiRaceService aiRace;
+    private final ObjectMapper json;
+
+    public AiAgentService(AiModelService model, AiRaceService aiRace, ObjectMapper json) {
+        this.model = model;
+        this.aiRace = aiRace;
+        this.json = json;
+    }
+
+    public void run(List<Message> messages, long actor, String modelOverride,
+                    Consumer<AgentEvent> emit) {
+        try {
+            runLoop(messages, actor, modelOverride, emit);
+        } catch (ApiException error) {
+            emit.accept(AgentEvent.of("error", error.getMessage()));
+        } catch (Exception error) {
+            log.error("AI Agent 执行异常", error);
+            emit.accept(AgentEvent.of("error", "AI 执行异常\n异常原文：" + AiModelService.exceptionChain(error)));
+        } finally {
+            emit.accept(AgentEvent.of("done", ""));
+        }
+    }
+
+    private void runLoop(List<Message> messages, long actor, String modelOverride,
+                         Consumer<AgentEvent> emit) throws Exception {
+        if (messages == null || messages.isEmpty()) throw new ApiException(400, "请先输入问题");
+        List<Message> context = AiModelService.truncate(messages, 12, 24000);
+        Map<String, Object> overview = aiRace.overview();
+        emit.accept(AgentEvent.of("step", "已连接赛事库：共 " + overview.get("total")
+            + " 场，其中 " + overview.get("withMissingFields") + " 场有字段缺失"));
+
+        List<Message> prompt = new ArrayList<>();
+        prompt.add(Message.system(systemPrompt(overview)));
+        prompt.addAll(context);
+
+        boolean nativeTools = true;
+        boolean usedTool = false;
+        for (int round = 1; round <= MAX_ROUNDS; round++) {
+            emit.accept(AgentEvent.of("step", round == 1 ? "AI 正在思考…" : "AI 根据工具结果继续处理（第 " + round + " 轮）…"));
+            AgentReply reply = model.chatAgent(prompt, nativeTools ? toolDefinitions() : null, modelOverride);
+            if (reply.toolsUnsupported() && nativeTools) {
+                nativeTools = false;
+                emit.accept(AgentEvent.of("step", "中转不支持 function calling，切换 JSON 工具协议继续"));
+                continue;
+            }
+            List<ToolCall> calls = new ArrayList<>(reply.toolCalls());
+            String text = reply.text() == null ? "" : reply.text().trim();
+            if (calls.isEmpty() && !nativeTools) {
+                // JSON 协议：{"tool":"...","args":{...}} 或 {"final":"..."}
+                JsonNode node = parseJson(text);
+                if (node != null && node.hasNonNull("tool")) {
+                    calls.add(new ToolCall(node.path("tool").asText(),
+                        node.has("args") ? json.writeValueAsString(node.get("args")) : "{}"));
+                    text = "";
+                } else if (node != null && node.hasNonNull("final")) {
+                    text = node.path("final").asText("");
+                }
+            }
+            if (calls.isEmpty()) {
+                if (text.isBlank()) text = "（模型未返回内容）";
+                emitText(text, emit);
+                return;
+            }
+            for (ToolCall call : calls) {
+                usedTool = true;
+                Object result = executeTool(call, actor, modelOverride, emit);
+                String resultText = json.writeValueAsString(result);
+                if (resultText.length() > 12000) resultText = resultText.substring(0, 12000) + "…（已截断）";
+                prompt.add(Message.assistant("调用工具 " + call.name() + "，参数 " + call.arguments()));
+                prompt.add(Message.user("工具 " + call.name() + " 的真实执行结果（JSON）：\n" + resultText
+                    + "\n请基于此结果继续：需要更多数据就再调用工具；已足够就直接给出最终回复"
+                    + (nativeTools ? "（不要再输出工具调用 JSON）。" : "，最终回复用 {\"final\":\"...\"} 或纯文本。")));
+            }
+        }
+        emit.accept(AgentEvent.of("step", "已达到工具调用轮次上限（" + MAX_ROUNDS + " 轮），停止继续调用"));
+        emitText(usedTool ? "已完成多轮工具查询，细节见上方过程。如需继续，请再发一条指令。"
+            : "未能完成处理，请换个说法重试。", emit);
+    }
+
+    /** 最终文本分段推送，前端逐段追加（终端式）。 */
+    private void emitText(String text, Consumer<AgentEvent> emit) {
+        int chunk = 24;
+        for (int i = 0; i < text.length(); i += chunk)
+            emit.accept(AgentEvent.of("text", text.substring(i, Math.min(text.length(), i + chunk))));
+    }
+
+    private Object executeTool(ToolCall call, long actor, String modelOverride,
+                               Consumer<AgentEvent> emit) {
+        JsonNode args = parseJson(call.arguments());
+        if (args == null) args = json.createObjectNode();
+        String label = toolLabel(call.name());
+        emit.accept(new AgentEvent("tool", "调用工具：" + label, call.name(), null,
+            call.arguments(), null, null));
+        Object result;
+        String summary;
+        try {
+            switch (call.name()) {
+                case "list_races" -> {
+                    var rows = aiRace.listRaces(text(args, "keyword"), intOrNull(args, "year"),
+                        text(args, "province"), args.path("limit").asInt(20));
+                    result = rows;
+                    summary = "查到 " + rows.size() + " 场赛事";
+                }
+                case "race_detail" -> {
+                    long raceId = resolveRaceId(args);
+                    result = aiRace.raceDetail(raceId);
+                    summary = "已读取赛事 #" + raceId + " 详情";
+                }
+                case "stats", "missing", "duplicates", "anomalies", "visibility" -> {
+                    Map<String, Object> data = aiRace.queryData(call.name(), args);
+                    result = data;
+                    summary = String.valueOf(data.getOrDefault("summary", "")).lines().findFirst().orElse("查询完成");
+                }
+                case "web_search" -> {
+                    String promptText = text(args, "prompt");
+                    if (promptText == null || promptText.isBlank())
+                        throw new ApiException(400, "web_search 需要 prompt 参数");
+                    AiRaceService.SearchOutcome outcome = aiRace.search(promptText, modelOverride);
+                    result = Map.of("message", outcome.message(), "total", outcome.total(),
+                        "newCount", outcome.newCount(), "existingCount", outcome.existingCount(),
+                        "races", outcome.races());
+                    summary = outcome.message();
+                    emit.accept(new AgentEvent("search", null, call.name(), summary, null, null, outcome));
+                }
+                case "propose_complete" -> {
+                    long raceId = resolveRaceId(args);
+                    AiRaceService.CompleteOutcome proposal = aiRace.complete(raceId, actor, modelOverride);
+                    result = Map.of("raceId", raceId, "raceName", proposal.raceName(),
+                        "message", proposal.message(), "rows", proposal.rows(),
+                        "note", "补全方案已生成并展示确认卡，管理员勾选确认后才会写入，未确认前不要声称已更新");
+                    summary = proposal.message();
+                    emit.accept(new AgentEvent("proposal", null, call.name(), summary, null, proposal, null));
+                }
+                default -> {
+                    result = Map.of("error", "未知工具 " + call.name());
+                    summary = "未知工具 " + call.name();
+                }
+            }
+        } catch (ApiException error) {
+            result = Map.of("error", error.getMessage());
+            summary = "工具执行失败：" + firstLine(error.getMessage());
+            emit.accept(new AgentEvent("tool_result", null, call.name(), summary,
+                error.getMessage(), null, null));
+            return result;
+        }
+        String detail;
+        try { detail = json.writerWithDefaultPrettyPrinter().writeValueAsString(result); }
+        catch (Exception e) { detail = String.valueOf(result); }
+        if (detail.length() > 6000) detail = detail.substring(0, 6000) + "…";
+        emit.accept(new AgentEvent("tool_result", null, call.name(), summary, detail, null, null));
+        return result;
+    }
+
+    private long resolveRaceId(JsonNode args) {
+        long raceId = args.path("raceId").asLong(0);
+        if (raceId > 0) return raceId;
+        String keyword = text(args, "keyword");
+        if (keyword == null || keyword.isBlank())
+            throw new ApiException(400, "需要 raceId 或赛事名称关键词");
+        var matches = aiRace.listRaces(keyword, intOrNull(args, "year"), null, 10);
+        if (matches.isEmpty()) throw new ApiException(404, "赛事库中没找到「" + keyword + "」");
+        if (matches.size() > 1) {
+            // 多场匹配时优先年份最新的一场，并在结果里说明；同名多届是常态。
+            matches.sort((a, b) -> String.valueOf(b.get("raceDate")).compareTo(String.valueOf(a.get("raceDate"))));
+        }
+        return ((Number) matches.get(0).get("raceId")).longValue();
+    }
+
+    static String toolLabel(String name) {
+        return switch (name) {
+            case "list_races" -> "查询赛事列表";
+            case "race_detail" -> "读取赛事详情";
+            case "stats" -> "赛事库统计";
+            case "missing" -> "检查字段缺失";
+            case "duplicates" -> "检查疑似重复";
+            case "anomalies" -> "检查数据异常";
+            case "visibility" -> "检查前台显示";
+            case "web_search" -> "联网检索官方信息";
+            case "propose_complete" -> "生成补全方案";
+            default -> name;
+        };
+    }
+
+    private String systemPrompt(Map<String, Object> overview) {
+        return "你是跑虫管理端的 AI 赛事助手，具备实际操作赛事库的工具能力。管理员已授权你查看全部赛事数据并处理赛事信息。"
+            + "当前赛事库概览（真实数据）：" + overview + "。"
+            + "铁律：涉及查询、检查、补全、检索时，必须实际调用工具拿到真实结果后再回复；"
+            + "未调用工具前，禁止声称已查询、已提交、正在处理、稍后给出结果，也禁止道歉说刚才没查。"
+            + "管理员说查某场赛事（如横琴马拉松），先 list_races 或 race_detail 查库展示现有数据；"
+            + "说补全/完善某场，调用 propose_complete 生成方案（系统会展示确认卡，管理员确认才写入），"
+            + "你只需基于工具返回说明方案要点，不得声称已写入。"
+            + "问候闲聊和通用问题直接自然回复，不必调用工具。"
+            + "可用工具：list_races(keyword,year,province,limit) 查赛事列表；"
+            + "race_detail(raceId或keyword,year) 读单场全部字段与缺失；"
+            + "stats/missing/duplicates/anomalies(year,province,city) 库内分析；"
+            + "visibility(raceId或keyword) 查前台不显示原因；"
+            + "web_search(prompt) 联网检索官方信息找新赛事；"
+            + "propose_complete(raceId或keyword,year) 生成单场补全方案。"
+            + "若当前接口不支持 function calling，则只输出 JSON 工具协议：{\"tool\":\"工具名\",\"args\":{...}}，"
+            + "最终回复输出 {\"final\":\"回复文本\"}。查不到的数据留空不编造。回复用中文，简洁具体，引用真实数字。";
+    }
+
+    /** Responses function calling 工具定义。 */
+    ArrayNode toolDefinitions() {
+        ArrayNode tools = json.createArrayNode();
+        addTool(tools, "list_races", "按关键词/年份/省份查询赛事库列表",
+            Map.of("keyword", "string", "year", "integer", "province", "string", "limit", "integer"));
+        addTool(tools, "race_detail", "读取单场赛事全部字段与缺失清单",
+            Map.of("raceId", "integer", "keyword", "string", "year", "integer"));
+        addTool(tools, "stats", "赛事库统计", Map.of("year", "integer", "province", "string", "city", "string"));
+        addTool(tools, "missing", "检查关键字段缺失的赛事", Map.of("year", "integer", "province", "string"));
+        addTool(tools, "duplicates", "检查疑似重复赛事", Map.of("year", "integer"));
+        addTool(tools, "anomalies", "检查规模/日期等数据异常", Map.of("year", "integer", "province", "string"));
+        addTool(tools, "visibility", "查某场为何前台不显示", Map.of("raceId", "integer", "keyword", "string"));
+        addTool(tools, "web_search", "联网检索官方赛事信息（找新赛事）", Map.of("prompt", "string"));
+        addTool(tools, "propose_complete", "为某场赛事生成补全方案（确认卡，确认才写入）",
+            Map.of("raceId", "integer", "keyword", "string", "year", "integer"));
+        return tools;
+    }
+
+    private void addTool(ArrayNode tools, String name, String description, Map<String, String> props) {
+        ObjectNode tool = tools.addObject();
+        tool.put("type", "function");
+        tool.put("name", name);
+        tool.put("description", description);
+        ObjectNode params = tool.putObject("parameters");
+        params.put("type", "object");
+        ObjectNode properties = params.putObject("properties");
+        props.forEach((k, v) -> properties.putObject(k).put("type", v));
+        params.putArray("required");
+    }
+
+    private JsonNode parseJson(String text) {
+        if (text == null || text.isBlank()) return null;
+        String extracted = AiModelService.extractJson(text);
+        if (extracted == null) return null;
+        try { return json.readTree(extracted); } catch (Exception e) { return null; }
+    }
+
+    private static String text(JsonNode args, String field) {
+        JsonNode node = args == null ? null : args.get(field);
+        return node == null || node.isNull() ? null : node.asText(null);
+    }
+
+    private static Integer intOrNull(JsonNode args, String field) {
+        JsonNode node = args == null ? null : args.get(field);
+        return node == null || !node.isNumber() ? null : node.asInt();
+    }
+
+    private static String firstLine(String text) {
+        return text == null ? "" : text.lines().findFirst().orElse("");
+    }
+}

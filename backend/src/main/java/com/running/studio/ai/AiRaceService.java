@@ -447,6 +447,57 @@ public class AiRaceService {
             abbreviate(sourceUrl, 500), abbreviate(detail, 1000));
     }
 
+
+    // ================= Agent 工具数据 =================
+
+    /** 系统概览：对话开始注入，让 AI 启动即知道赛事库全貌。 */
+    public Map<String, Object> overview() {
+        List<RaceService.Race> all = races.adminList(null);
+        Map<String, Long> byYear = new TreeMap<>();
+        Map<String, Long> byStatus = new TreeMap<>();
+        long missing = 0;
+        for (RaceService.Race r : all) {
+            byYear.merge(r.raceDate() == null ? "无日期" : String.valueOf(r.raceDate().getYear()), 1L, Long::sum);
+            byStatus.merge(String.valueOf(r.status()), 1L, Long::sum);
+            if (!missingFields(r).isEmpty()) missing++;
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("total", all.size());
+        out.put("byYear", byYear);
+        out.put("byStatus", byStatus);
+        out.put("withMissingFields", missing);
+        out.put("today", today().toString());
+        return out;
+    }
+
+    /** 赛事列表工具：按关键词/年份/省份过滤，限量返回摘要行。 */
+    public List<Map<String, Object>> listRaces(String keyword, Integer year, String province, int limit) {
+        return races.adminList(keyword).stream()
+            .filter(r -> year == null || (r.raceDate() != null && r.raceDate().getYear() == year))
+            .filter(r -> province == null || province.isBlank() || province.equals(r.province()))
+            .limit(Math.max(1, Math.min(limit, 50)))
+            .map(r -> {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("raceId", r.id()); row.put("name", r.name());
+                row.put("raceDate", String.valueOf(r.raceDate())); row.put("province", r.province());
+                row.put("city", r.city()); row.put("events", r.events()); row.put("scale", r.scale());
+                row.put("status", r.status()); row.put("missing", missingFields(r));
+                return row;
+            }).toList();
+    }
+
+    /** 赛事详情工具：全部 AI 可维护字段 + 缺失清单。 */
+    public Map<String, Object> raceDetail(long raceId) {
+        Map<String, String> fields = rowFields(raceRow(raceId));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("raceId", raceId);
+        out.put("fields", fields);
+        List<String> missing = new ArrayList<>();
+        FIELDS.forEach((k, label) -> { if (!fields.containsKey(k)) missing.add(label); });
+        out.put("missingFields", missing);
+        return out;
+    }
+
     // ================= 对话 =================
 
     public ChatOutcome chat(List<Message> messages, long actor, String modelOverride) {
@@ -544,7 +595,7 @@ public class AiRaceService {
     }
 
     /** 查询类动作的后端执行：统计/缺失/重复/异常/前台不显示原因，全部基于真实库数据。 */
-    Map<String, Object> queryData(String action, JsonNode params) {
+    public Map<String, Object> queryData(String action, JsonNode params) {
         List<RaceService.Race> all = races.adminList(null);
         Integer year = intOrNull(params == null ? null : params.get("year"));
         String province = textOrNull(params == null ? null : params.get("province"));

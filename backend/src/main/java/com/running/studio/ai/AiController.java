@@ -15,7 +15,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import java.util.concurrent.Executors;
 
 /**
  * AI 赛事助手管理端接口：模型配置（settings:read/write）与赛事 AI 操作（race:admin）。
@@ -26,11 +29,14 @@ public class AiController {
     private final AiModelSettingsService settings;
     private final AiRaceService aiRace;
     private final AiModelService modelService;
+    private final AiAgentService agent;
 
-    public AiController(AiModelSettingsService settings, AiRaceService aiRace, AiModelService modelService) {
+    public AiController(AiModelSettingsService settings, AiRaceService aiRace, AiModelService modelService,
+                        AiAgentService agent) {
         this.settings = settings;
         this.aiRace = aiRace;
         this.modelService = modelService;
+        this.agent = agent;
     }
 
     public record SettingsUpdate(@Size(max = 20) String format, @Size(max = 300) String baseUrl,
@@ -134,6 +140,30 @@ public class AiController {
             Authentication auth, @RequestBody ChatInput input) {
         StudioPrincipal actor = admin(auth, "race:admin");
         return ApiResponse.success(aiRace.chat(input == null ? null : input.messages(), actor.getId(), input == null ? null : input.model()));
+    }
+
+    /**
+     * AI 接管流式对话（SSE）：工具调用循环全过程实时推送
+     * （step/tool/tool_result/text/proposal/search/error/done），长任务持续等待。
+     */
+    @PostMapping(value = "/api/admin/ai-race/agent/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter agentStream(Authentication auth, @RequestBody ChatInput input) {
+        StudioPrincipal actor = admin(auth, "race:admin");
+        SseEmitter emitter = new SseEmitter(960_000L);
+        Executors.newCachedThreadPool().execute(() -> {
+            try {
+                agent.run(input == null ? null : input.messages(), actor.getId(),
+                    input == null ? null : input.model(),
+                    event -> {
+                        try { emitter.send(SseEmitter.event().name(event.type()).data(event)); }
+                        catch (Exception ignored) { /* 前端断开则静默 */ }
+                    });
+                emitter.complete();
+            } catch (Exception error) {
+                emitter.completeWithError(error);
+            }
+        });
+        return emitter;
     }
 
     @GetMapping("/api/admin/ai-race/logs")
