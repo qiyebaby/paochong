@@ -168,7 +168,7 @@ public class AiAgentService {
                 throw new ApiException(499, "AI 请求已取消");
             emit.accept(AgentEvent.of("step", round == 1 ? "AI 正在思考…" : "AI 根据工具结果继续处理（第 " + round + " 轮）…"));
             AgentReply reply = model.chatAgent(prompt, nativeTools ? toolDefinitions() : null, modelOverride,
-                event -> emit.accept(AgentEvent.of("step", webEventText(event))));
+                event -> emit.accept(webEvent(event)));
             if (reply.toolsUnsupported() && nativeTools) {
                 nativeTools = false;
                 emit.accept(AgentEvent.of("step", "中转不支持 function calling，切换 JSON 工具协议继续"));
@@ -269,7 +269,7 @@ public class AiAgentService {
                     if (promptText == null || promptText.isBlank())
                         throw new ApiException(400, "web_search 需要 prompt 参数");
                     AiRaceService.SearchOutcome outcome = aiRace.search(promptText, modelOverride,
-                        event -> emit.accept(AgentEvent.of("step", webEventText(event))));
+                        event -> emit.accept(webEvent(event)));
                     result = Map.of("message", outcome.message(), "total", outcome.total(),
                         "newCount", outcome.newCount(), "existingCount", outcome.existingCount(),
                         "races", outcome.races());
@@ -293,7 +293,7 @@ public class AiAgentService {
                     for (Long raceId : raceIds) {
                         try {
                             AiRaceService.CompleteOutcome proposal = aiRace.complete(raceId, actor, modelOverride,
-                                event -> emit.accept(AgentEvent.of("step", webEventText(event))));
+                                event -> emit.accept(webEvent(event)));
                             emit.accept(new AgentEvent("proposal", null, call.name(), proposal.message(),
                                 null, proposal, null, null, null));
                             done.add(Map.of("raceId", raceId, "raceName", proposal.raceName(),
@@ -311,7 +311,7 @@ public class AiAgentService {
                     AiRaceService.BatchOutcome outcome = aiRace.batchSearch(text(args, "prompt"),
                         intOrNull(args, "year"), intOrNull(args, "month"), text(args, "province"),
                         modelOverride,
-                        event -> emit.accept(AgentEvent.of("step", webEventText(event))));
+                        event -> emit.accept(webEvent(event)));
                     result = Map.of("message", outcome.message(), "total", outcome.total(),
                         "newCount", outcome.newCount(), "updateCount", outcome.updateCount(),
                         "upToDateCount", outcome.upToDateCount(), "conflictCount", outcome.conflictCount(),
@@ -360,9 +360,18 @@ public class AiAgentService {
 
     /** AI 联网过程事件 → 前端过程行文案（搜索关键词 / 打开页面）。 */
     static String webEventText(AiModelService.WebEvent event) {
-        return "open_page".equals(event.kind())
-            ? "AI 打开页面：" + event.text()
-            : "AI 搜索：" + event.text();
+        return switch (event.kind()) {
+            case "open_page" -> "AI 打开页面：" + event.text();
+            case "retry", "retry_recovered" -> event.text();
+            default -> "AI 搜索：" + event.text();
+        };
+    }
+
+    /** 重试事件单独 type，前端过程行橙色/绿色标记，与普通步骤区分。 */
+    static AgentEvent webEvent(AiModelService.WebEvent event) {
+        String type = "retry".equals(event.kind()) || "retry_recovered".equals(event.kind())
+            ? event.kind() : "step";
+        return AgentEvent.of(type, webEventText(event));
     }
 
     static String toolLabel(String name) {

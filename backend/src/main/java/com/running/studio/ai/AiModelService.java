@@ -54,7 +54,7 @@ public class AiModelService {
         }
     }
 
-    /** AI 联网过程事件：kind=search（搜索关键词）/open_page（打开页面）；text 为关键词或 URL。 */
+    /** AI 过程事件：kind=search/open_page（联网过程）/retry（中转重试中）/retry_recovered（重试后恢复）；text 为展示文案。 */
     public record WebEvent(String kind, String text) {}
     /** 回复引用来源（annotations url_citation）。 */
     public record Citation(String title, String url) {}
@@ -144,6 +144,7 @@ public class AiModelService {
         Options options = initialOptions(config, jsonMode, wantWebSearch);
         int maxAttempts = Math.max(2, config.maxRetries() + 1); // 408/429/空内容至少退避重试一次
         int emptyStage = 0; // 0 未重试，1 已改非流式，2 已退避重试
+        int retriesDone = 0;
         Exception lastError = null;
         for (int attempt = 1; attempt <= maxAttempts; ) {
             Request request = buildRequest(config, messages, options, MAX_TOKENS, json);
@@ -156,6 +157,8 @@ public class AiModelService {
                 lastError = error;
                 log.warn("AI 模型请求失败（第 {}/{} 次）: {}", attempt, maxAttempts, describe(error));
                 if (attempt >= maxAttempts) break;
+                retriesDone++;
+                emitRetry(onEvent, "请求异常（" + describe(error) + "）", retriesDone, maxAttempts - 1);
                 sleepBeforeRetry(attempt, maxAttempts);
                 attempt++;
                 continue;
@@ -172,11 +175,15 @@ public class AiModelService {
                     if (emptyStage == 0 && options.stream()) {
                         // 流式被截断/只回开头：改 stream=false 非流式重试，不直接失败。
                         emptyStage = 1;
+                        retriesDone++;
+                        emitRetry(onEvent, "空内容（流式未完成，改非流式）", retriesDone, retriesDone + 1);
                         options = options.withStream(false);
                         continue;
                     }
                     if (emptyStage < 2) {
                         emptyStage = 2;
+                        retriesDone++;
+                        emitRetry(onEvent, "空内容", retriesDone, retriesDone);
                         sleepBeforeRetry(attempt, attempt + 1);
                         continue;
                     }
@@ -184,6 +191,7 @@ public class AiModelService {
                         + "\n请求地址：" + request.url() + "\n模型：" + config.model()
                         + "\n中转返回原文：" + redact(response.body(), config));
                 }
+                emitRetryRecovered(onEvent, retriesDone);
                 List<WebEvent> events = parseWebEvents(response.body(), json);
                 if (onEvent != null) events.forEach(onEvent);
                 return new WebChatResult(text, options.webSearch(), events,
@@ -210,16 +218,19 @@ public class AiModelService {
             }
             if ((status >= 500 || status == 429 || status == 408) && attempt < maxAttempts) {
                 log.warn("AI 模型接口返回 HTTP {}（第 {}/{} 次），重试中", status, attempt, maxAttempts);
+                retriesDone++;
+                emitRetry(onEvent, "HTTP " + status, retriesDone, maxAttempts - 1);
                 sleepBeforeRetry(attempt, maxAttempts);
                 attempt++;
                 continue;
             }
             throw new ApiException(502, "中转站返回 HTTP " + status
+                + (retriesDone > 0 ? "（已重试 " + retriesDone + " 次仍失败）" : "")
                 + "\n请求地址：" + request.url() + "\n模型：" + config.model()
                 + "\n中转返回原文：" + redact(response.body(), config)
                 + httpHint(status));
         }
-        throw new ApiException(502, "AI 中转请求异常（已重试 " + config.maxRetries() + " 次）"
+        throw new ApiException(502, "AI 中转请求异常（已重试 " + retriesDone + " 次）"
             + "\n请求地址：" + endpoint(config.baseUrl(), config.format())
             + "\n模型：" + config.model()
             + "\n异常原文：" + redact(exceptionChain(lastError), config)
@@ -778,6 +789,7 @@ public class AiModelService {
         int maxAttempts = Math.max(2, config.maxRetries() + 1);
         int attempt = 1;
         int emptyStage = 0;
+        int retriesDone = 0;
         while (true) {
             Request request = buildRequest(config, messages, options, MAX_TOKENS, json, tools);
             Response response;
@@ -785,7 +797,14 @@ public class AiModelService {
             catch (Exception error) {
                 if (error instanceof InterruptedException || Thread.currentThread().isInterrupted())
                     throw new ApiException(499, "AI 请求已取消（页面关闭或闲置断开），中转连接已释放");
-                throw new ApiException(502, "AI 中转请求异常\n请求地址：" + request.url()
+                if (attempt < maxAttempts) {
+                    retriesDone++;
+                    emitRetry(onEvent, "请求异常（" + describe(error) + "）", retriesDone, maxAttempts - 1);
+                    sleepBeforeRetry(attempt, maxAttempts);
+                    attempt++;
+                    continue;
+                }
+                throw new ApiException(502, "AI 中转请求异常（已重试 " + retriesDone + " 次）\n请求地址：" + request.url()
                     + "\n模型：" + config.model() + "\n异常原文：" + redact(exceptionChain(error), config));
             }
             int status = response.status();
@@ -801,11 +820,15 @@ public class AiModelService {
                         streamSummary(response.body()));
                     if (emptyStage == 0 && options.stream()) {
                         emptyStage = 1;
+                        retriesDone++;
+                        emitRetry(onEvent, "空内容（流式未完成，改非流式）", retriesDone, retriesDone + 1);
                         options = options.withStream(false);
                         continue;
                     }
                     if (emptyStage < 2) {
                         emptyStage = 2;
+                        retriesDone++;
+                        emitRetry(onEvent, "空内容", retriesDone, retriesDone);
                         sleepBeforeRetry(1, 2);
                         continue;
                     }
@@ -814,6 +837,7 @@ public class AiModelService {
                         + "\n请求地址：" + request.url() + "\n模型：" + config.model()
                         + "\n中转返回原文：" + redact(response.body(), config));
                 }
+                emitRetryRecovered(onEvent, retriesDone);
                 if (onEvent != null) parseWebEvents(response.body(), json).forEach(onEvent);
                 return new AgentReply(text, calls, false, options.webSearch(),
                     parseCitations(response.body(), json));
@@ -847,11 +871,14 @@ public class AiModelService {
             }
             if ((status >= 500 || status == 429 || status == 408) && attempt < maxAttempts) {
                 log.warn("Agent 接口返回 HTTP {}（第 {}/{} 次），退避重试中", status, attempt, maxAttempts);
+                retriesDone++;
+                emitRetry(onEvent, "HTTP " + status, retriesDone, maxAttempts - 1);
                 sleepBeforeRetry(attempt, maxAttempts);
                 attempt++;
                 continue;
             }
             throw new ApiException(502, "中转站返回 HTTP " + status
+                + (retriesDone > 0 ? "（已重试 " + retriesDone + " 次仍失败）" : "")
                 + "\n请求地址：" + request.url() + "\n模型：" + config.model()
                 + "\n中转返回原文：" + redact(response.body(), config) + httpHint(status));
         }
@@ -1268,6 +1295,19 @@ public class AiModelService {
         if (value == null) return "";
         String text = value.replaceAll("\\s+", " ").trim();
         return text.length() <= max ? text : text.substring(0, max) + "…";
+    }
+
+    /** 重试事件推给前端过程行：中转不稳定时用户能看到状态码与第几次/共几次，而不是干等。 */
+    static void emitRetry(Consumer<WebEvent> onEvent, String reason, int retryNo, int totalRetries) {
+        if (onEvent == null) return;
+        double waitSeconds = 0.6 * retryNo;
+        onEvent.accept(new WebEvent("retry", "中转返回 " + reason + "，第 " + retryNo + "/" + totalRetries
+            + " 次重试中…（约 " + String.format(java.util.Locale.ROOT, "%.1f", waitSeconds) + " 秒后重试）"));
+    }
+
+    static void emitRetryRecovered(Consumer<WebEvent> onEvent, int retries) {
+        if (onEvent != null && retries > 0)
+            onEvent.accept(new WebEvent("retry_recovered", "中转已恢复（重试 " + retries + " 次后成功）"));
     }
 
     private static void sleepBeforeRetry(int attempt, int maxAttempts) {
