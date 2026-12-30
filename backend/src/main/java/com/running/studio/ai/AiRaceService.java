@@ -455,10 +455,7 @@ public class AiRaceService {
         if (context.isEmpty()) throw new ApiException(400, "请先输入问题");
         String lastUserText = context.stream().filter(m -> "user".equals(m.role()))
             .reduce((a, b) -> b).map(Message::content).orElse("");
-        // 聊天优先：问候/闲聊直接回复，不触发检索、补全或任务面板。
-        if (classifyIntent(lastUserText).equals("chat") && isGreeting(lastUserText))
-            return new ChatOutcome("你好，我是跑虫 AI 助手。可以直接和我聊天；需要查赛事、补全数据或统计分析时告诉我即可。",
-                "none", Map.of(), null, null);
+        // 所有聊天（含问候）都走模型真实回复；意图分类只决定是否允许任务动作，不拦截聊天。
         List<Message> prompt = new ArrayList<>();
         prompt.add(Message.system(chatSystemPrompt()));
         prompt.addAll(context);
@@ -468,7 +465,7 @@ public class AiRaceService {
         JsonNode params = decision == null ? null : decision.get("params");
         String lastUser = lastUserText;
         // 规则守卫：无明确任务意图时模型不得擅自升级为检索/补全。
-        if (classifyIntent(lastUser).equals("chat") && ("search".equals(action) || "complete".equals(action)))
+        if (classifyIntent(lastUser).equals("chat") && !"none".equals(action))
             action = "none";
 
         switch (action) {
