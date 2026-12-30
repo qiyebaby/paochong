@@ -64,15 +64,17 @@ const archiveItems = computed(() => {
   const r = race.value;
   if (!r) return [];
   const level = [r.levelCaa ? r.levelCaa + '类' : '', r.levelWa ?? ''].filter(Boolean).join(' · ');
-  const items = [
+  // 起跑+关门合并一行：关门两行格式（全马/半马）压成 · 分隔同行显示，不挤占两行
+  const cutoffInline = r.cutoffTime ? r.cutoffTime.split('\n').map(s => s.trim()).filter(Boolean).join(' · ') : '待官方确认';
+  const items: { icon: string; label: string; value: string; center?: boolean; wide?: boolean }[] = [
     { icon: 'route', label: '官方距离', value: officialDistance.value },
     { icon: 'elevation', label: '累计爬升', value: r.elevationGain ?? '待官方确认' },
-    { icon: 'clock', label: '关门时间', value: r.cutoffTime ?? '待官方确认' },
-    { icon: 'level', label: '赛事级别', value: level || '待官方确认' },
+    { icon: 'clock', label: '起跑/关门', wide: true,
+      value: `${r.startTime ?? '待官方确认'} 起跑 · 关门 ${cutoffInline}` },
     { icon: 'start', label: '起点', value: r.startPoint ?? '待官方确认' },
     { icon: 'finish', label: '终点', value: r.finishPoint ?? '待官方确认' },
     { icon: 'calendar', label: '比赛日期', value: r.raceDate ? `${r.raceDate} ${weekday(r.raceDate)}` : '待官方确认' },
-    { icon: 'clock', label: '起跑时间', value: r.startTime ?? '待官方确认' },
+    { icon: 'level', label: '赛事级别', value: level || '待官方确认' },
     { icon: 'route', label: '项目', value: r.events ?? '待官方确认' },
     { icon: 'users', label: '规模', value: r.scale ? r.scale + ' 人' : '待官方确认' },
     { icon: 'calendar', label: '报名时间', center: true, value: `${r.registrationStart ?? '待官方确认'}\n至\n${r.registrationEnd ?? '待官方确认'}` },
@@ -291,7 +293,7 @@ watch(() => props.id, () => { shareOpen.value = false; load(); });
           </div>
         </div>
         <div class="archive-list">
-          <div v-for="item in archiveItems" :key="item.label" class="kv-row" :class="{ center: item.center }">
+          <div v-for="item in archiveItems" :key="item.label" class="kv-row" :class="{ center: item.center, wide: item.wide }">
             <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons[item.icon]" /></svg></span>
             <span class="kv-label">{{ item.label }}</span>
             <strong class="kv-value" :class="{ 'kv-value-center': item.center }"><span class="kv-value-block"><span v-for="(line, i) in item.value.split('\n')" :key="i">{{ line }}</span></span></strong>
@@ -407,6 +409,8 @@ h2{margin:0;font-size:18px}
 .archive-list{margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:4px 28px;flex:1;align-content:space-evenly}
 @media(max-width:640px){.archive-list{grid-template-columns:1fr}}
 .kv-row{display:flex;align-items:flex-start;gap:9px;min-height:44px;padding:8px 0;border-bottom:1px solid var(--border,#eef1ee);min-width:0}
+.kv-row.wide{grid-column:1/-1;align-items:center;min-height:40px}
+.kv-row.wide .kv-value{white-space:normal}
 
 .kv-icon{margin-top:2px;flex:0 0 20px;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;color:#2e7d4f}
 :global([data-theme='dark'] .kv-icon){color:#7bc79a}
