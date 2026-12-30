@@ -15,6 +15,14 @@ const paths: Record<string, string> = {
   users:'M16 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 20v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8',
   user:'M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
   image:'M4 5h16v14H4zM4 16l5-5 3 3 3-3 5 5M9 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3',share:'M14 4h6v6M20 4l-9 9M20 14v6H4V4h6',
+  eye:'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6',
+  'eye-off':'M3 3l18 18M10.6 5.2A9.8 9.8 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 3.9M6.6 6.9A16.6 16.6 0 0 0 2 12s3.5 7 10 7c1.5 0 2.9-.4 4.1-1M9.9 9.9a3 3 0 0 0 4.2 4.2',
+  lock:'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4', unlock:'M5 11h14v10H5zM8 11V7a4 4 0 0 1 7.8-1.3',
+  layers:'M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5', type:'M5 6V4h14v2M12 4v16M9 20h6',
+  plus:'M12 5v14M5 12h14', minus:'M5 12h14', maximize:'M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5',
+  'chevron-down':'m6 9 6 6 6-6', 'chevron-left':'m15 6-6 6 6 6', 'chevron-right':'m9 6 6 6-6 6',
+  copy:'M9 9h11v11H9zM5 15H4V4h11v1', trash:'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6',
+  play:'M7 4l13 8-13 8z', save:'M5 3h12l4 4v14H5zM8 3v5h8V3M8 21v-8h8v8', x:'M6 6l12 12M18 6L6 18',
   server: 'M3 3h18v7H3zM3 14h18v7H3zM7 6h.1M7 17h.1',
 };
 </script>
