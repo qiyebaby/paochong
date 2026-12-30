@@ -92,19 +92,36 @@ public class AiModelService {
         public Response(int status, String body) { this(status, body, Map.of()); }
     }
 
+    /** 不支持参数持久化：按模型+接口记住，重启不忘（生产存 sys_setting，测试可注入内存实现）。 */
+    interface UnsupportedStore {
+        Map<String, List<String>> load();
+        void save(Map<String, List<String>> unsupported);
+    }
+
     private final Supplier<Config> configSupplier;
     private final ObjectMapper json;
     private final Transport transport;
+    private final UnsupportedStore unsupportedStore;
 
     @Autowired
     public AiModelService(AiModelSettingsService settings, ObjectMapper json) {
-        this(settings::config, json, new HttpTransport());
+        this(settings::config, json, new HttpTransport(), new UnsupportedStore() {
+            public Map<String, List<String>> load() { return settings.loadUnsupportedOptions(); }
+            public void save(Map<String, List<String>> unsupported) { settings.saveUnsupportedOptions(unsupported); }
+        });
     }
 
     AiModelService(Supplier<Config> configSupplier, ObjectMapper json, Transport transport) {
+        this(configSupplier, json, transport, null);
+    }
+
+    AiModelService(Supplier<Config> configSupplier, ObjectMapper json, Transport transport,
+                   UnsupportedStore unsupportedStore) {
         this.configSupplier = configSupplier;
         this.json = json;
         this.transport = transport;
+        this.unsupportedStore = unsupportedStore;
+        ensureUnsupportedLoaded();
     }
 
     /** 对话返回纯文本；json=true 时要求模型只输出 JSON（OpenAI 形式带 response_format，中转站不支持时自动降级重试）。 */
@@ -204,8 +221,8 @@ public class AiModelService {
                 Options downgraded = options.downgrade(detail);
                 if (!downgraded.equals(options)) {
                     log.warn("AI 模型接口返回 400（{}），降级可选字段后重试：{}", detail, downgraded);
+                    rememberDowngrade(config, options, downgraded);
                     options = downgraded;
-                    rememberDowngrade(config, options);
                     continue;
                 }
             }
@@ -220,7 +237,7 @@ public class AiModelService {
                 log.warn("AI 模型接口返回 HTTP {}（第 {}/{} 次），重试中", status, attempt, maxAttempts);
                 retriesDone++;
                 emitRetry(onEvent, "HTTP " + status, retriesDone, maxAttempts - 1);
-                sleepBeforeRetry(attempt, maxAttempts);
+                sleepBeforeRetry(retriesDone, retriesDone + 1, status == 429);
                 attempt++;
                 continue;
             }
@@ -445,16 +462,68 @@ public class AiModelService {
     static Options initialOptions(Config config, boolean jsonMode, boolean wantWebSearch) {
         boolean web = wantWebSearch
             && AiModelSettingsService.FORMAT_RESPONSES.equals(config.format());
-        Options options = new Options(jsonMode, config.temperature() != null, true, true, true, web);
+        // web_search 与 JSON mode（response_format/text.format）不能共存（中转 400 实测）：
+        // 带联网时默认不传 JSON mode，靠提示词+宽松提取拿 JSON，不浪费一次降级调用。
+        Options options = new Options(jsonMode && !web, config.temperature() != null, true, true, true, web);
         Options cached = UNSUPPORTED_OPTIONS.get(optionsKey(config));
         return cached == null ? options : options.intersect(cached);
     }
 
-    /** 测试隔离：清掉已记住的不支持参数。 */
-    static void clearUnsupportedOptions() { UNSUPPORTED_OPTIONS.clear(); }
+    private static volatile boolean unsupportedLoaded;
 
-    private static void rememberDowngrade(Config config, Options options) {
-        UNSUPPORTED_OPTIONS.merge(optionsKey(config), options, Options::intersect);
+    /** 首次使用时从持久化加载已确认不支持的参数（重启不忘）。 */
+    private void ensureUnsupportedLoaded() {
+        if (unsupportedLoaded || unsupportedStore == null) return;
+        synchronized (UNSUPPORTED_OPTIONS) {
+            if (unsupportedLoaded) return;
+            try {
+                unsupportedStore.load().forEach((key, disabled) ->
+                    UNSUPPORTED_OPTIONS.merge(key, optionsFromDisabled(disabled), Options::intersect));
+            } catch (Exception ignored) {}
+            unsupportedLoaded = true;
+        }
+    }
+
+    private static Options optionsFromDisabled(List<String> disabled) {
+        List<String> d = disabled == null ? List.of() : disabled;
+        return new Options(!d.contains("responseFormat"), !d.contains("temperature"),
+            !d.contains("maxTokens"), !d.contains("stream"), !d.contains("toolChoice"),
+            !d.contains("webSearch"));
+    }
+
+    private static List<String> disabledNames(Options options) {
+        List<String> disabled = new ArrayList<>();
+        if (!options.responseFormat()) disabled.add("responseFormat");
+        if (!options.temperature()) disabled.add("temperature");
+        if (!options.maxTokens()) disabled.add("maxTokens");
+        if (!options.stream()) disabled.add("stream");
+        if (!options.toolChoice()) disabled.add("toolChoice");
+        if (!options.webSearch()) disabled.add("webSearch");
+        return disabled;
+    }
+
+    /** 测试隔离：清掉已记住的不支持参数（含已加载标记，下个实例重新从持久化加载）。 */
+    static void clearUnsupportedOptions() {
+        UNSUPPORTED_OPTIONS.clear();
+        unsupportedLoaded = false;
+    }
+
+    /** 只记本次新关掉的参数（before 有、after 没有），不把本次没请求的参数误记为不支持。 */
+    private void rememberDowngrade(Config config, Options before, Options after) {
+        Options delta = new Options(
+            !(before.responseFormat() && !after.responseFormat()),
+            !(before.temperature() && !after.temperature()),
+            !(before.maxTokens() && !after.maxTokens()),
+            !(before.stream() && !after.stream()),
+            !(before.toolChoice() && !after.toolChoice()),
+            !(before.webSearch() && !after.webSearch()));
+        if (delta.equals(new Options(true, true, true, true, true, true))) return;
+        UNSUPPORTED_OPTIONS.merge(optionsKey(config), delta, Options::intersect);
+        if (unsupportedStore != null) {
+            Map<String, List<String>> all = new LinkedHashMap<>();
+            UNSUPPORTED_OPTIONS.forEach((key, value) -> all.put(key, disabledNames(value)));
+            try { unsupportedStore.save(all); } catch (Exception ignored) {}
+        }
     }
 
     /** 测试连接结果：不含 Key，只回状态、耗时、实际请求地址与中转站返回摘要。 */
@@ -486,8 +555,8 @@ public class AiModelService {
                 Options downgraded = options.downgrade(errorDetail(response.body(), json));
                 if (downgraded.equals(options)) break;
                 log.warn("测试连接 400，降级可选字段后重试：{}", downgraded);
+                rememberDowngrade(config, options, downgraded);
                 options = downgraded;
-                rememberDowngrade(config, options);
             }
             long elapsed = System.currentTimeMillis() - began;
             if (response.status() >= 200 && response.status() < 300) {
@@ -850,8 +919,8 @@ public class AiModelService {
                 Options downgraded = options.downgrade(detail);
                 if (!downgraded.equals(options)) {
                     log.warn("Agent 接口返回 400（{}），降级可选字段后重试：{}", detail, downgraded);
+                    rememberDowngrade(config, options, downgraded);
                     options = downgraded;
-                    rememberDowngrade(config, options);
                     continue;
                 }
             }
@@ -860,9 +929,10 @@ public class AiModelService {
                 // 400 只说 tools 不支持、没点名 web_search：先只去掉 web_search 重试，
                 // 保住 function calling；仍被拒才判定中转不支持工具。
                 log.warn("中转拒绝带 web_search 的 tools（{}），去掉 web_search 重试并记住", detail);
-                options = new Options(options.responseFormat(), options.temperature(),
+                Options withoutWeb = new Options(options.responseFormat(), options.temperature(),
                     options.maxTokens(), options.stream(), options.toolChoice(), false);
-                rememberDowngrade(config, options);
+                rememberDowngrade(config, options, withoutWeb);
+                options = withoutWeb;
                 continue;
             }
             if (status == 400 && detail.toLowerCase().matches(".*(tool|function).*")) {
@@ -873,7 +943,7 @@ public class AiModelService {
                 log.warn("Agent 接口返回 HTTP {}（第 {}/{} 次），退避重试中", status, attempt, maxAttempts);
                 retriesDone++;
                 emitRetry(onEvent, "HTTP " + status, retriesDone, maxAttempts - 1);
-                sleepBeforeRetry(attempt, maxAttempts);
+                sleepBeforeRetry(retriesDone, retriesDone + 1, status == 429);
                 attempt++;
                 continue;
             }
@@ -1120,7 +1190,8 @@ public class AiModelService {
                 body.set("tools", allTools);
                 if (options.toolChoice()) body.put("tool_choice", "auto");
             }
-            if (options.responseFormat())
+            // web_search 与 JSON mode 不共存：带联网绝不传 text.format（中转 400 实测）。
+            if (options.responseFormat() && !options.webSearch())
                 body.putObject("text").putObject("format").put("type", "json_object");
             if (options.maxTokens() && maxTokens < MAX_TOKENS) body.put("max_output_tokens", maxTokens);
         } else {
@@ -1300,9 +1371,16 @@ public class AiModelService {
     /** 重试事件推给前端过程行：中转不稳定时用户能看到状态码与第几次/共几次，而不是干等。 */
     static void emitRetry(Consumer<WebEvent> onEvent, String reason, int retryNo, int totalRetries) {
         if (onEvent == null) return;
-        double waitSeconds = 0.6 * retryNo;
-        onEvent.accept(new WebEvent("retry", "中转返回 " + reason + "，第 " + retryNo + "/" + totalRetries
+        // 空内容改非流式等额外重试不占配置预算，总数至少等于当前次数，绝不显示第 3/2 次。
+        int total = Math.max(totalRetries, retryNo);
+        double waitSeconds = retryWaitSeconds(reason, retryNo);
+        onEvent.accept(new WebEvent("retry", "中转返回 " + reason + "，第 " + retryNo + "/" + total
             + " 次重试中…（约 " + String.format(java.util.Locale.ROOT, "%.1f", waitSeconds) + " 秒后重试）"));
+    }
+
+    /** 退避秒数：429 限流加长（2/4/6…秒），其余 1.2 秒递增；提示文案与实际等待一致。 */
+    static double retryWaitSeconds(String reason, int retryNo) {
+        return (reason != null && reason.contains("429") ? 2.0 : 1.2) * Math.max(1, retryNo);
     }
 
     static void emitRetryRecovered(Consumer<WebEvent> onEvent, int retries) {
@@ -1311,8 +1389,12 @@ public class AiModelService {
     }
 
     private static void sleepBeforeRetry(int attempt, int maxAttempts) {
+        sleepBeforeRetry(attempt, maxAttempts, false);
+    }
+
+    private static void sleepBeforeRetry(int attempt, int maxAttempts, boolean rateLimited) {
         if (attempt >= maxAttempts) return;
-        try { Thread.sleep(600L * attempt); }
+        try { Thread.sleep((rateLimited ? 2000L : 1200L) * attempt); }
         catch (InterruptedException e) { Thread.currentThread().interrupt(); }
     }
 

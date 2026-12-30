@@ -419,6 +419,58 @@ class AiModelServiceTest {
         assertFalse(json.readTree(sent.get(2).body()).has("temperature"));
     }
 
+    @Test void webSearchNeverSendsJsonMode() throws Exception {
+        // Clark 日志：Web Search cannot be used with JSON mode 400。带联网默认不传 response_format/text.format。
+        List<Request> sent = new ArrayList<>();
+        AiModelService service = new AiModelService(
+            () -> new Config("RESPONSES", "https://relay-web.example.com", "sk-test",
+                "gpt-web-json", 900, 0, null), json,
+            request -> { sent.add(request); return new Response(200,
+                "data: {\"type\":\"response.output_text.delta\",\"delta\":\"{\\\"ok\\\":true}\"}\ndata: [DONE]\n"); });
+        service.chatWeb(List.of(Message.user("hi")), true, null, null);
+        var body = json.readTree(sent.get(0).body());
+        assertTrue(sent.get(0).body().contains("web_search"));
+        assertFalse(body.has("text"), "带 web_search 不传 JSON mode");
+        assertFalse(body.has("response_format"));
+    }
+
+    @Test void unsupportedOptionsPersistAcrossRestart() throws Exception {
+        // 首次降级记住并持久化；清内存模拟重启后新实例从持久化加载，直接不传 temperature。
+        Map<String, List<String>> store = new ConcurrentHashMap<>();
+        AiModelService.UnsupportedStore fake = new AiModelService.UnsupportedStore() {
+            public Map<String, List<String>> load() { return store; }
+            public void save(Map<String, List<String>> unsupported) { store.clear(); store.putAll(unsupported); }
+        };
+        java.util.function.Supplier<Config> cfg = () -> new Config("RESPONSES",
+            "https://relay-persist.example.com", "sk-test", "gpt-persist", 900, 0, 0.2);
+        List<Request> sent = new ArrayList<>();
+        AiModelService.Transport transport = request -> {
+            sent.add(request);
+            if (request.body().contains("\"temperature\""))
+                return new Response(400, "{\"error\":{\"message\":\"Unsupported parameter: 'temperature'\"}}");
+            return new Response(200, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\ndata: [DONE]\n");
+        };
+        assertEquals("ok", new AiModelService(cfg, json, transport, fake)
+            .chat(List.of(Message.user("hi")), false));
+        assertEquals(2, sent.size());
+        assertTrue(store.values().stream().anyMatch(d -> d.contains("temperature")),
+            "降级应持久化，实际 " + store);
+        AiModelService.clearUnsupportedOptions(); // 模拟重启：内存没了
+        sent.clear();
+        assertEquals("ok", new AiModelService(cfg, json, transport, fake)
+            .chat(List.of(Message.user("again")), false));
+        assertEquals(1, sent.size(), "重启后直接不传 temperature，不再先吃 400");
+        assertFalse(json.readTree(sent.get(0).body()).has("temperature"));
+    }
+
+    @Test void retryCountNeverExceedsTotal() {
+        // Clark 实测显示第 3/2 次：空内容额外重试后总数须跟上当前次数。
+        List<AiModelService.WebEvent> events = new ArrayList<>();
+        AiModelService.emitRetry(events::add, "HTTP 429", 3, 2);
+        assertTrue(events.get(0).text().contains("第 3/3 次重试中"), events.get(0).text());
+        assertTrue(events.get(0).text().contains("6.0 秒"), "429 退避加长，实际 " + events.get(0).text());
+    }
+
     @Test void nullTemperatureNotSentByDefault() throws Exception {
         List<Request> sent = new ArrayList<>();
         AiModelService service = new AiModelService(

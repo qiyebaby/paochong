@@ -6,6 +6,8 @@ import com.running.studio.common.ApiException;
 import com.running.studio.security.CredentialCipher;
 import java.net.URI;
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -32,6 +34,7 @@ public class AiModelSettingsService {
     public static final String DEFAULT_USER_AGENT =
         "codex-tui/0.140.0 (Linux Mint 22.3.0; x86_64) gnome-terminal (codex-tui; 0.140.0)";
     private static final String SETTING = "ai.model";
+    private static final String UNSUPPORTED_SETTING = "ai.model.unsupported";
     private static final String PURPOSE = "AI_MODEL";
 
     record Saved(String format, String baseUrl, String keyCiphertext, String model,
@@ -166,6 +169,36 @@ public class AiModelSettingsService {
         jdbc.update("INSERT INTO sys_admin_audit(actor_id,operation,target) VALUES(?,?,?)",
             actor, "SETTINGS_UPDATE", SETTING);
         return view();
+    }
+
+    /** 已确认不支持的可选参数（按接口形式+地址+模型）：持久化到 sys_setting，重启后直接不传，不再先吃 400。 */
+    public Map<String, List<String>> loadUnsupportedOptions() {
+        try {
+            var values = jdbc.query("SELECT setting_value FROM sys_setting WHERE setting_key=?",
+                (row, index) -> row.getString(1), UNSUPPORTED_SETTING);
+            if (values.isEmpty() || values.get(0) == null || values.get(0).isBlank()) return Map.of();
+            return json.readValue(values.get(0),
+                new com.fasterxml.jackson.core.type.TypeReference<Map<String, List<String>>>() {});
+        } catch (Exception error) {
+            return Map.of(); // 读不到只影响少一次降级，不阻断 AI 调用
+        }
+    }
+
+    public void saveUnsupportedOptions(Map<String, List<String>> unsupported) {
+        try {
+            String value = json.writeValueAsString(unsupported);
+            if (value.length() > 8000) return;
+            var existing = jdbc.query("SELECT setting_value FROM sys_setting WHERE setting_key=?",
+                (row, index) -> row.getString(1), UNSUPPORTED_SETTING);
+            if (existing.isEmpty())
+                jdbc.update("INSERT INTO sys_setting(id,setting_key,setting_value) VALUES(?,?,?)",
+                    IdWorker.getId(), UNSUPPORTED_SETTING, value);
+            else
+                jdbc.update("UPDATE sys_setting SET setting_value=?,updated_at=CURRENT_TIMESTAMP WHERE setting_key=?",
+                    value, UNSUPPORTED_SETTING);
+        } catch (Exception ignored) {
+            // 持久化失败不阻断本次降级重试，内存缓存仍生效
+        }
     }
 
     static String defaultBase(String format) {
