@@ -1,5 +1,6 @@
 package com.running.studio.ai;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.running.studio.ai.AiModelService.Message;
@@ -85,39 +86,39 @@ public class AiRaceService {
                             List<String> conflicts, boolean announced, Long existingRaceId,
                             List<String> notes) {
         /** 前端展示用：校验说明合并为一句。 */
-        public String note() { return notes == null ? "" : String.join("；", notes); }
+        @JsonProperty public String note() { return notes == null ? "" : String.join("；", notes); }
     }
     public record SearchOutcome(String prompt, Map<String, Object> intent, List<Candidate> races,
                                 List<Source> sources, int total, int newCount, int existingCount,
                                 int announcedCount, String message) {
-        public int sourceCount() { return sources == null ? 0 : sources.size(); }
-        public int identifiedCount() { return total; }
-        public int confirmedCount() { return announcedCount; }
-        public int pendingCount() { return newCount; }
+        @JsonProperty public int sourceCount() { return sources == null ? 0 : sources.size(); }
+        @JsonProperty public int identifiedCount() { return total; }
+        @JsonProperty public int confirmedCount() { return announcedCount; }
+        @JsonProperty public int pendingCount() { return newCount; }
     }
     public record Row(String field, String label, String current, String suggested,
                       String sourceUrl, String confidence, String status) {}
     public record CompleteOutcome(String token, long raceId, String raceName, List<Row> rows,
                                   List<String> conflicts, List<Source> sources, String message,
                                   String expiresAt) {
-        public String proposalToken() { return token; }
+        @JsonProperty public String proposalToken() { return token; }
     }
     public record ApplyOutcome(boolean applied, boolean alreadyApplied, long raceId,
                                List<String> changedFields, String message) {
-        public List<String> appliedFields() { return changedFields; }
+        @JsonProperty public List<String> appliedFields() { return changedFields; }
     }
     public record CreateOutcome(boolean created, boolean duplicate, Long raceId, Long existingRaceId,
                                 List<String> notes, String message) {}
     public record ChatOutcome(String reply, String action, Map<String, Object> data,
                               CompleteOutcome proposal, SearchOutcome search) {
-        public String proposalToken() { return proposal == null ? null : proposal.token(); }
-        public List<Row> rows() { return proposal == null ? null : proposal.rows(); }
-        public List<Candidate> races() { return search == null ? null : search.races(); }
+        @JsonProperty public String proposalToken() { return proposal == null ? null : proposal.token(); }
+        @JsonProperty public List<Row> rows() { return proposal == null ? null : proposal.rows(); }
+        @JsonProperty public List<Candidate> races() { return search == null ? null : search.races(); }
     }
     public record LogEntry(long id, long actorId, String action, Long raceId, String field,
                            String oldValue, String newValue, String sourceUrl, String detail,
                            String createdAt) {
-        public String fieldName() { return field; }
+        @JsonProperty public String fieldName() { return field; }
     }
 
     private final JdbcTemplate jdbc;
@@ -447,6 +448,372 @@ public class AiRaceService {
             abbreviate(sourceUrl, 500), abbreviate(detail, 1000));
     }
 
+
+    // ================= 批量补全 / 批量更新 =================
+
+    /** 批量补全结果：每场独立方案（各自 token），失败逐场列明不阻断其他场。 */
+    public record CompleteBatchOutcome(List<CompleteOutcome> proposals, List<String> failures,
+                                       String message) {}
+    /** 批量更新清单项：status=NEW 新赛事 / UPDATE 已有可更新 / UP_TO_DATE 已最新 / CONFLICT 冲突不自动合并。 */
+    public record BatchItem(String key, String status, String name, String raceDate, String province,
+                            String city, Long existingRaceId, String existingName,
+                            Map<String, String> fields, Map<String, FieldSource> fieldSources,
+                            List<String> conflicts, List<Row> rows, boolean defaultSelected,
+                            boolean announced, String note) {}
+    public record BatchOutcome(String prompt, List<BatchItem> items, List<Source> sources, int total,
+                               int newCount, int updateCount, int upToDateCount, int conflictCount,
+                               String message) {}
+    public record BatchExecuteItem(String mode, Long existingRaceId, Map<String, String> fields,
+                                   Map<String, FieldSource> fieldSources) {}
+    /** 逐场执行结果：action=CREATED/UPDATED/SKIPPED/CONFLICT/FAILED。 */
+    public record BatchItemResult(String name, String action, Long raceId,
+                                  List<String> changedFields, String message) {}
+    public record BatchExecuteOutcome(List<BatchItemResult> results, int created, int updated,
+                                      int skipped, int conflict, int failed, String message) {}
+
+    /** 官方变更可覆盖的字段（其余非空字段视为人工填写不覆盖，除非此前由 AI 写入）。 */
+    static final Set<String> OFFICIAL_CHANGE_FIELDS = Set.of("raceDate", "startTime",
+        "registrationStart", "registrationEnd", "lotteryDate", "paymentDeadline",
+        "statusOverride", "statusNote");
+    static final int MAX_BATCH_COMPLETE = 20;
+
+    /** 多场批量补全：逐场生成独立确认方案（各自 token），单场失败不影响其他场。 */
+    public CompleteBatchOutcome completeBatch(List<Long> raceIds, long actor, String modelOverride) {
+        if (raceIds == null || raceIds.isEmpty()) throw new ApiException(400, "请至少选择一场赛事");
+        List<Long> ids = new ArrayList<>(new LinkedHashSet<>(raceIds));
+        ids.removeIf(id -> id == null || id <= 0);
+        if (ids.isEmpty()) throw new ApiException(400, "请至少选择一场赛事");
+        if (ids.size() > MAX_BATCH_COMPLETE)
+            throw new ApiException(400, "一次最多批量补全 " + MAX_BATCH_COMPLETE + " 场，请分批进行");
+        List<CompleteOutcome> proposals = new ArrayList<>();
+        List<String> failures = new ArrayList<>();
+        for (Long id : ids) {
+            try { proposals.add(complete(id, actor, modelOverride)); }
+            catch (Exception error) {
+                failures.add("赛事 #" + id + "：" + AiModelService.abbreviate(error.getMessage(), 120));
+            }
+        }
+        return new CompleteBatchOutcome(proposals, failures,
+            "批量补全完成：已生成 " + proposals.size() + " 场确认方案"
+                + (failures.isEmpty() ? "" : "，失败 " + failures.size() + " 场（见明细）")
+                + "，每场方案独立勾选确认后应用");
+    }
+
+    /**
+     * 按月/省份批量检索清单：复用自然语言检索，再逐场与库中比对分类
+     * （新赛事 / 已有可更新 / 已最新 / 同年同名日期不同冲突），不直接写入。
+     */
+    public BatchOutcome batchSearch(String prompt, Integer year, Integer month, String province,
+                                    String modelOverride) {
+        String ask = prompt == null ? "" : prompt.trim();
+        String provinceFilter = province == null || province.isBlank() ? null : cleanProvince(province);
+        if (ask.isBlank()) {
+            int y = year == null ? today().getYear() : year;
+            ask = y + "年" + (month == null ? "" : month + "月")
+                + (province == null || province.isBlank() ? "全国" : province)
+                + "马拉松赛事官方信息（比赛日期、报名时间、规模、官网）";
+        }
+        SearchOutcome outcome = search(ask, modelOverride);
+        List<Candidate> candidates = outcome.races().stream()
+            .filter(c -> month == null || parseDate(c.fields().get("raceDate")) == null
+                || parseDate(c.fields().get("raceDate")).getMonthValue() == month)
+            .filter(c -> provinceFilter == null || c.fields().get("province") == null
+                || provinceFilter.equals(c.fields().get("province")))
+            .toList();
+        List<RaceService.Race> existing = races.adminList(null);
+        Map<Long, Set<String>> aiWritten = new LinkedHashMap<>();
+        for (Candidate c : candidates) {
+            Match match = matchBatch(existing, c.fields());
+            if (match.race() != null)
+                aiWritten.computeIfAbsent(match.race().id(), this::aiWrittenFields);
+        }
+        List<BatchItem> items = classifyBatch(candidates, existing, aiWritten);
+        int newCount = countStatus(items, "NEW");
+        int updateCount = countStatus(items, "UPDATE");
+        int upToDateCount = countStatus(items, "UP_TO_DATE");
+        int conflictCount = countStatus(items, "CONFLICT");
+        String message = items.isEmpty()
+            ? "本次批量检索未识别到符合范围的赛事，可调整月份/省份或换个说法重试"
+            : "批量清单共 " + items.size() + " 场：新赛事 " + newCount + "、已有可更新 " + updateCount
+                + "、已最新跳过 " + upToDateCount + "、冲突待人工确认 " + conflictCount
+                + "。默认已勾选可信项，确认后逐场执行并写操作日志";
+        return new BatchOutcome(ask, items, outcome.sources(), items.size(),
+            newCount, updateCount, upToDateCount, conflictCount, message);
+    }
+
+    private static int countStatus(List<BatchItem> items, String status) {
+        return (int) items.stream().filter(i -> status.equals(i.status())).count();
+    }
+
+    /** 此前由 AI 写入过的字段（操作日志有记录）：这类字段不是人工填写，批量更新可再更新。 */
+    private Set<String> aiWrittenFields(long raceId) {
+        try {
+            return new LinkedHashSet<>(jdbc.queryForList(
+                "SELECT DISTINCT field FROM ai_operation_log WHERE race_id=? AND field IS NOT NULL",
+                String.class, raceId));
+        } catch (Exception error) {
+            return Set.of();
+        }
+    }
+
+    record Match(String status, RaceService.Race race, String reason) {}
+
+    /**
+     * 去重判定：同城+核心名+年份为同一场；同城不同核心名是不同赛事；
+     * 同核心名同年但比赛日期不同标冲突（不自动合并）；候选无日期时按核心名+年份（名称含年份）匹配。
+     */
+    static Match matchBatch(List<RaceService.Race> existing, Map<String, String> fields) {
+        String core = coreName(fields.get("name"));
+        LocalDate date = parseDate(fields.get("raceDate"));
+        String city = fields.get("city");
+        int year = date != null ? date.getYear() : yearOf(null, fields.get("name"));
+        RaceService.Race sameCoreYear = null;
+        for (RaceService.Race r : existing) {
+            if (core.isBlank() || !core.equals(coreName(r.name()))) continue;
+            if (date != null && date.equals(r.raceDate()))
+                return new Match("SAME", r, "同核心名同比赛日期");
+            int raceYear = r.raceDate() != null ? r.raceDate().getYear() : yearOf(null, r.name());
+            if (raceYear == year) {
+                // 同城优先：同城同核心名同年即同一场候选；异城同名同年也记下但次优先。
+                if (city != null && city.equals(r.city())) sameCoreYear = r;
+                else if (sameCoreYear == null) sameCoreYear = r;
+            }
+        }
+        if (sameCoreYear != null) {
+            if (date == null || sameCoreYear.raceDate() == null)
+                return new Match("SAME", sameCoreYear, "同核心名同年（一方无比赛日期）");
+            return new Match("CONFLICT", sameCoreYear,
+                "同年同名但比赛日期不同（库中 " + sameCoreYear.raceDate() + " / 检索 " + date
+                    + "），不自动合并，请人工确认是改期还是另一场");
+        }
+        return new Match("NEW", null, "库中无同核心名同年赛事");
+    }
+
+    /** 候选清单分类：同批内同核心名同年不同日期互标冲突，完全重复只保留一场。 */
+    static List<BatchItem> classifyBatch(List<Candidate> candidates, List<RaceService.Race> existing,
+                                         Map<Long, Set<String>> aiWrittenByRace) {
+        // 同批去重：同核心名+同日期只留第一场；同核心名+同年多日期组内全部标冲突。
+        Map<String, List<Candidate>> byCoreYear = new LinkedHashMap<>();
+        List<Candidate> deduped = new ArrayList<>();
+        Set<String> seenExact = new LinkedHashSet<>();
+        for (Candidate c : candidates) {
+            String exact = coreName(c.fields().get("name")) + "|" + c.fields().getOrDefault("raceDate", "");
+            if (!seenExact.add(exact)) continue;
+            deduped.add(c);
+            LocalDate d = parseDate(c.fields().get("raceDate"));
+            int y = d != null ? d.getYear() : yearOf(null, c.fields().get("name"));
+            byCoreYear.computeIfAbsent(coreName(c.fields().get("name")) + "|" + y,
+                k -> new ArrayList<>()).add(c);
+        }
+        Set<Candidate> intraConflict = new LinkedHashSet<>();
+        for (List<Candidate> group : byCoreYear.values()) {
+            Set<String> dates = new LinkedHashSet<>();
+            group.forEach(c -> { if (c.fields().get("raceDate") != null) dates.add(c.fields().get("raceDate")); });
+            if (dates.size() > 1) intraConflict.addAll(group);
+        }
+        List<BatchItem> items = new ArrayList<>();
+        int seq = 0;
+        for (Candidate c : deduped) {
+            Map<String, String> fields = c.fields();
+            Match match = matchBatch(existing, fields);
+            String status;
+            List<Row> rows = List.of();
+            List<String> conflicts = new ArrayList<>(c.conflicts());
+            String note = c.note();
+            if (intraConflict.contains(c)) {
+                status = "CONFLICT";
+                conflicts.add("同批检索到同名同年多个比赛日期，无法判定哪场为准，不自动合并");
+            } else if ("CONFLICT".equals(match.status())) {
+                status = "CONFLICT";
+                conflicts.add(match.reason());
+            } else if ("NEW".equals(match.status())) {
+                status = "NEW";
+            } else {
+                rows = planUpdateRows(raceFields(match.race()), fields, c.fieldSources(),
+                    aiWrittenByRace.getOrDefault(match.race().id(), Set.of()));
+                boolean actionable = rows.stream().anyMatch(AiRaceService::isActionableRow);
+                status = actionable ? "UPDATE" : "UP_TO_DATE";
+                if (!actionable) note = joinNote(note, "与库中数据一致或仅人工填写字段不同，已最新，跳过");
+            }
+            boolean selected = defaultSelected(status, c);
+            items.add(new BatchItem("batch-" + (++seq), status, fields.getOrDefault("name", ""),
+                fields.get("raceDate"), fields.get("province"), fields.get("city"),
+                match.race() == null ? null : match.race().id(),
+                match.race() == null ? null : match.race().name(),
+                fields, c.fieldSources(), conflicts, rows, selected, c.announced(), note));
+        }
+        return items;
+    }
+
+    private static String joinNote(String a, String b) {
+        return a == null || a.isBlank() ? b : a + "；" + b;
+    }
+
+    /** 默认勾选：新赛事/可更新且可信（已官宣或有官方/多源/单一可靠字段、无冲突）才默认选；冲突与已最新不选。 */
+    static boolean defaultSelected(String status, Candidate candidate) {
+        if (!"NEW".equals(status) && !"UPDATE".equals(status)) return false;
+        if (!candidate.conflicts().isEmpty()) return false;
+        if (candidate.announced()) return true;
+        return candidate.fieldSources().values().stream().anyMatch(fs ->
+            Set.of("官方确认", "多源一致", "单一可靠").contains(fs.confidence()));
+    }
+
+    static boolean isActionableRow(Row row) {
+        return "补全".equals(row.status()) || "官方变更".equals(row.status());
+    }
+
+    /**
+     * 更新计划：只补空缺；非空不同值仅当官方变更字段且来源官方确认/多源一致、或该字段此前由 AI 写入时才更新，
+     * 其余标记保留人工不覆盖。名称永不覆盖已有值。
+     */
+    static List<Row> planUpdateRows(Map<String, String> current, Map<String, String> suggested,
+                                    Map<String, FieldSource> sourcesByField, Set<String> aiWritten) {
+        List<Row> rows = new ArrayList<>();
+        for (String field : FIELDS.keySet()) {
+            String suggestion = suggested.get(field);
+            if (suggestion == null || suggestion.isBlank()) continue;
+            String cur = current.getOrDefault(field, "");
+            FieldSource fs = sourcesByField == null ? new FieldSource("", "暂无")
+                : sourcesByField.getOrDefault(field, new FieldSource("", "暂无"));
+            String status;
+            if (cur.isBlank()) status = "补全";
+            else if (cur.equals(suggestion)) status = "一致";
+            else if (!"name".equals(field) && aiWritten != null && aiWritten.contains(field))
+                status = "官方变更";
+            else if (OFFICIAL_CHANGE_FIELDS.contains(field)
+                    && Set.of("官方确认", "多源一致").contains(fs.confidence()))
+                status = "官方变更";
+            else status = "保留人工";
+            rows.add(new Row(field, FIELDS.get(field), cur, suggestion,
+                fs.sourceUrl(), fs.confidence(), status));
+        }
+        return rows;
+    }
+
+    /** 执行更新前的冲突守卫：目标赛事与候选同年同名但日期不同（或核心名不符）则拒绝合并。 */
+    static String updateRefusalReason(RaceService.Race target, Map<String, String> fields) {
+        if (target == null) return "目标赛事不存在";
+        if (!coreName(fields.get("name")).equals(coreName(target.name())))
+            return "候选与目标赛事核心名不一致，不自动合并";
+        LocalDate date = parseDate(fields.get("raceDate"));
+        if (date != null && target.raceDate() != null && !date.equals(target.raceDate())
+                && date.getYear() == target.raceDate().getYear())
+            return "同年同名但比赛日期不同（库中 " + target.raceDate() + " / 检索 " + date
+                + "），冲突不自动合并，请人工确认";
+        if (date != null && target.raceDate() != null && date.getYear() != target.raceDate().getYear())
+            return "候选年份与目标赛事年份不同，不自动合并";
+        return null;
+    }
+
+    /**
+     * 批量执行清单中勾选的项：新赛事入库、已有只补空缺/官方变更、冲突与已最新跳过，
+     * 逐场返回结果并写操作日志；单场失败不影响其他场。执行时重新校验去重，不信任前端状态。
+     */
+    public BatchExecuteOutcome executeBatch(List<BatchExecuteItem> items, long actor) {
+        if (items == null || items.isEmpty()) throw new ApiException(400, "请至少勾选一场赛事");
+        if (items.size() > 100) throw new ApiException(400, "一次最多执行 100 场，请分批进行");
+        List<BatchItemResult> results = new ArrayList<>();
+        for (BatchExecuteItem item : items) {
+            String name = item.fields() == null ? "" : item.fields().getOrDefault("name", "");
+            try {
+                results.add(executeBatchItem(item, actor));
+            } catch (Exception error) {
+                results.add(new BatchItemResult(name, "FAILED", item.existingRaceId(), List.of(),
+                    "执行失败：" + AiModelService.abbreviate(error.getMessage(), 160)));
+            }
+        }
+        int created = countAction(results, "CREATED");
+        int updated = countAction(results, "UPDATED");
+        int skipped = countAction(results, "SKIPPED");
+        int conflict = countAction(results, "CONFLICT");
+        int failed = countAction(results, "FAILED");
+        return new BatchExecuteOutcome(results, created, updated, skipped, conflict, failed,
+            "批量执行完成：新入库 " + created + " 场、更新 " + updated + " 场、跳过 " + skipped
+                + " 场、冲突未合并 " + conflict + " 场、失败 " + failed + " 场，明细见逐场结果与操作日志");
+    }
+
+    private static int countAction(List<BatchItemResult> results, String action) {
+        return (int) results.stream().filter(r -> action.equals(r.action())).count();
+    }
+
+    private BatchItemResult executeBatchItem(BatchExecuteItem item, long actor) {
+        Map<String, String> raw = item.fields() == null ? Map.of() : new LinkedHashMap<>(item.fields());
+        Validated validated = validate(raw, null, null, null, null, false);
+        Map<String, String> fields = validated.fields();
+        String name = fields.getOrDefault("name", raw.getOrDefault("name", ""));
+        if (name.isBlank())
+            return new BatchItemResult(name, "FAILED", null, List.of(), "赛事名称缺失，未执行");
+        Map<String, FieldSource> sourcesByField = item.fieldSources() == null ? Map.of() : item.fieldSources();
+        if ("update".equals(item.mode())) {
+            if (item.existingRaceId() == null)
+                return new BatchItemResult(name, "FAILED", null, List.of(), "更新项缺少目标赛事标识，未执行");
+            RaceService.Race target = races.adminList(null).stream()
+                .filter(r -> r.id() == item.existingRaceId()).findFirst().orElse(null);
+            String refusal = updateRefusalReason(target, fields);
+            if (refusal != null) {
+                log(actor, "BATCH_CONFLICT", item.existingRaceId(), null, null, name, null, refusal);
+                return new BatchItemResult(name, "CONFLICT", item.existingRaceId(), List.of(), refusal);
+            }
+            Map<String, Object> row = raceRow(target.id());
+            Map<String, String> current = rowFields(row);
+            List<Row> rows = planUpdateRows(current, fields, sourcesByField, aiWrittenFields(target.id()));
+            List<Row> actionable = rows.stream().filter(AiRaceService::isActionableRow).toList();
+            if (actionable.isEmpty()) {
+                log(actor, "BATCH_SKIP", target.id(), null, null, name, null, "批量更新：已最新，跳过");
+                return new BatchItemResult(name, "SKIPPED", target.id(), List.of(),
+                    "已最新（无空缺可补、人工字段不覆盖），跳过");
+            }
+            Map<String, String> merged = new LinkedHashMap<>(current);
+            actionable.forEach(r -> merged.put(r.field(), r.suggested()));
+            Validated checked = validate(merged, null, null, null, null, false);
+            Map<String, String> finalFields = new LinkedHashMap<>(current);
+            for (Row r : actionable)
+                if (checked.fields().containsKey(r.field())) finalFields.put(r.field(), checked.fields().get(r.field()));
+            races.adminUpdate(target.id(), toInput(finalFields, str(row.get("image_url")), str(row.get("series_key"))));
+            Map<String, String> after = rowFields(raceRow(target.id()));
+            List<String> changed = new ArrayList<>();
+            for (Row r : actionable) {
+                String oldValue = current.getOrDefault(r.field(), "");
+                String newValue = after.getOrDefault(r.field(), "");
+                if (!oldValue.equals(newValue)) changed.add(r.field());
+                log(actor, "BATCH_UPDATE", target.id(), r.field(), oldValue, newValue, r.sourceUrl(),
+                    "批量更新（" + r.status() + "，可信度：" + r.confidence() + "）");
+            }
+            return new BatchItemResult(name, "UPDATED", target.id(), changed,
+                "已更新 " + changed.size() + " 个字段（只补空缺/官方变更，人工填写未覆盖）");
+        }
+        // create：复用入库去重（同核心名同日期已存在则跳过不重复建）
+        CreateOutcome created = create(fields, actor);
+        if (created.duplicate()) {
+            log(actor, "BATCH_SKIP", created.existingRaceId(), null, null, name, null,
+                "批量入库：库中已存在同名同日期赛事，跳过");
+            return new BatchItemResult(name, "SKIPPED", created.existingRaceId(), List.of(),
+                "库中已存在同名同日期赛事（#" + created.existingRaceId() + "），跳过未重复入库");
+        }
+        log(actor, "BATCH_CREATE", created.raceId(), null, null, name, fields.get("sourceUrl"),
+            "批量更新清单确认入库");
+        return new BatchItemResult(name, "CREATED", created.raceId(), List.of(),
+            "新赛事已入库（#" + created.raceId() + "）");
+    }
+
+    /** Race 记录 → 字段 Map（批量分类比对用，空值不放）。 */
+    static Map<String, String> raceFields(RaceService.Race r) {
+        Map<String, String> map = new LinkedHashMap<>();
+        put(map, "name", r.name()); put(map, "shortName", r.shortName()); put(map, "edition", r.edition());
+        put(map, "raceDate", r.raceDate()); put(map, "startTime", r.startTime());
+        put(map, "province", r.province()); put(map, "city", r.city()); put(map, "district", r.district());
+        put(map, "countryRegion", r.countryRegion()); put(map, "startPoint", r.startPoint());
+        put(map, "finishPoint", r.finishPoint()); put(map, "events", r.events()); put(map, "scale", r.scale());
+        put(map, "levelWa", r.levelWa()); put(map, "levelCaa", r.levelCaa());
+        put(map, "registrationStart", r.registrationStart()); put(map, "registrationEnd", r.registrationEnd());
+        put(map, "lotteryDate", r.lotteryDate()); put(map, "paymentDeadline", r.paymentDeadline());
+        put(map, "entryFee", r.entryFee()); put(map, "officialWebsite", r.officialWebsite());
+        put(map, "registrationUrl", r.registrationUrl()); put(map, "routeMapUrl", r.routeMapUrl());
+        put(map, "statusNote", r.statusNote()); put(map, "sourceUrl", r.sourceUrl());
+        put(map, "landmark", r.landmark()); put(map, "courseIntro", r.courseIntro());
+        put(map, "elevationGain", r.elevationGain()); put(map, "cutoffTime", r.cutoffTime());
+        return map;
+    }
 
     // ================= Agent 工具数据 =================
 

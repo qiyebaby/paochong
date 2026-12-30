@@ -47,8 +47,36 @@ export interface AiProposalRow {
   sourceUrl: string | null; confidence: number | string | null; status: string;
 }
 export interface AiCompleteResult {
-  proposalToken: string; raceId: number; message: string;
-  sources: AiRaceSource[]; rows: AiProposalRow[];
+  proposalToken?: string; token?: string; raceId: number; raceName?: string; message: string;
+  sources: AiRaceSource[]; rows: AiProposalRow[]; conflicts?: string[];
+}
+/** 确认卡方案标识：兼容 proposalToken/token 两种字段名，缺失返回空串由界面明确提示、不发空请求。 */
+export const proposalTokenOf = (r: { proposalToken?: string | null; token?: string | null } | null | undefined) =>
+  (r?.proposalToken || r?.token || '').trim();
+export interface AiCompleteBatchResult {
+  proposals: AiCompleteResult[]; failures: string[]; message: string;
+}
+export type AiBatchStatus = 'NEW' | 'UPDATE' | 'UP_TO_DATE' | 'CONFLICT';
+export interface AiBatchItem {
+  key: string; status: AiBatchStatus; name: string; raceDate?: string | null;
+  province?: string | null; city?: string | null;
+  existingRaceId: number | null; existingName?: string | null;
+  fields: AiRaceFields; fieldSources: Record<string, AiFieldSource>;
+  conflicts: string[]; rows: AiProposalRow[]; defaultSelected: boolean;
+  announced: boolean; note?: string;
+}
+export interface AiBatchResult {
+  prompt: string; items: AiBatchItem[]; sources: AiRaceSource[];
+  total: number; newCount: number; updateCount: number; upToDateCount: number;
+  conflictCount: number; message: string;
+}
+export interface AiBatchItemResult {
+  name: string; action: 'CREATED' | 'UPDATED' | 'SKIPPED' | 'CONFLICT' | 'FAILED';
+  raceId: number | null; changedFields: string[]; message: string;
+}
+export interface AiBatchExecuteResult {
+  results: AiBatchItemResult[]; created: number; updated: number; skipped: number;
+  conflict: number; failed: number; message: string;
 }
 export interface AiApplyResult { raceId: number; appliedFields: string[]; alreadyApplied: boolean }
 export interface AiCreateResult { raceId: number; duplicate: boolean }
@@ -121,6 +149,13 @@ export const aiRaceApi = {
     send<AiSearchResult>('POST', '/admin/ai-race/search', { prompt, model: model || undefined }, { timeout: AI_TIMEOUT }),
   complete: (raceId: number, model?: string) =>
     send<AiCompleteResult>('POST', '/admin/ai-race/complete', { raceId, model: model || undefined }, { timeout: AI_TIMEOUT }),
+  completeBatch: (raceIds: number[], model?: string) =>
+    send<AiCompleteBatchResult>('POST', '/admin/ai-race/complete-batch', { raceIds, model: model || undefined }, { timeout: AI_TIMEOUT }),
+  batchSearch: (body: { prompt?: string; year?: number; month?: number; province?: string; model?: string }) =>
+    send<AiBatchResult>('POST', '/admin/ai-race/batch-search', body, { timeout: AI_TIMEOUT }),
+  batchExecute: (items: { mode: 'create' | 'update'; existingRaceId: number | null;
+      fields: AiRaceFields; fieldSources: Record<string, AiFieldSource> }[]) =>
+    send<AiBatchExecuteResult>('POST', '/admin/ai-race/batch-execute', { items }, { timeout: AI_TIMEOUT }),
   apply: (proposalToken: string, fields: string[]) =>
     send<AiApplyResult>('POST', '/admin/ai-race/apply', { proposalToken, fields }, { timeout: AI_TIMEOUT }),
   create: (fields: AiRaceFields) =>
@@ -145,13 +180,14 @@ export interface AiConversationDetail {
 
 /** AI 接管 Agent 流式事件（POST /api/admin/ai-race/agent/stream，SSE）。 */
 export interface AiAgentProposal {
-  proposalToken: string; raceId: number; message: string; rows: AiProposalRow[];
+  proposalToken?: string; token?: string; raceId: number; raceName?: string;
+  message: string; rows: AiProposalRow[]; conflicts?: string[];
 }
 export interface AiAgentEvent {
-  type: 'step' | 'tool' | 'tool_result' | 'text' | 'proposal' | 'search' | 'error' | 'done' | 'conversation' | 'heartbeat';
+  type: 'step' | 'tool' | 'tool_result' | 'text' | 'proposal' | 'search' | 'batch' | 'error' | 'done' | 'conversation' | 'heartbeat';
   conversationId?: string;
   text?: string; tool?: string; summary?: string; detail?: string;
-  proposal?: AiAgentProposal; search?: AiSearchResult;
+  proposal?: AiAgentProposal; search?: AiSearchResult; batch?: AiBatchResult;
 }
 
 /**

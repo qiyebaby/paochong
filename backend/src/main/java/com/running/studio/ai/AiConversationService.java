@@ -145,6 +145,7 @@ public class AiConversationService {
                 case "tool_result" -> "工具结果" + (m.toolName() == null ? "" : " " + m.toolName());
                 case "proposal" -> "生成补全确认卡";
                 case "search" -> "联网检索候选";
+                case "batch" -> "批量更新清单";
                 default -> "user".equals(m.role()) ? "用户" : "AI";
             };
             String text = m.content() == null ? "" : m.content().replaceAll("\\s+", " ").trim();
@@ -175,6 +176,8 @@ public class AiConversationService {
                     "已生成补全确认卡：" + abbreviate(content, 1000)));
                 case "search" -> out.add(Message.assistant(
                     "已联网检索并展示候选：" + abbreviate(content, 1000)));
+                case "batch" -> out.add(Message.assistant(
+                    "已生成批量更新清单卡：" + abbreviate(content, 1000)));
                 default -> {
                     if (!content.isBlank())
                         out.add("user".equals(m.role()) ? Message.user(content) : Message.assistant(content));

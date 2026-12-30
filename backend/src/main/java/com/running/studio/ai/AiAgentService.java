@@ -28,14 +28,15 @@ public class AiAgentService {
     private static final Logger log = LoggerFactory.getLogger(AiAgentService.class);
     static final int MAX_ROUNDS = 8;
 
-    /** 流式事件：step/tool/tool_result/text/proposal/search/error/done。 */
+    /** 流式事件：step/tool/tool_result/text/proposal（每场一张独立确认卡）/search/batch（批量更新清单卡）/error/done。 */
     public record AgentEvent(String type, String text, String tool, String summary,
-                             String detail, Object proposal, Object search, String conversationId) {
+                             String detail, Object proposal, Object search, Object batch,
+                             String conversationId) {
         static AgentEvent of(String type, String text) {
-            return new AgentEvent(type, text, null, null, null, null, null, null);
+            return new AgentEvent(type, text, null, null, null, null, null, null, null);
         }
         static AgentEvent conversation(long id) {
-            return new AgentEvent("conversation", null, null, null, null, null, null, String.valueOf(id));
+            return new AgentEvent("conversation", null, null, null, null, null, null, null, String.valueOf(id));
         }
     }
 
@@ -121,6 +122,8 @@ public class AiAgentService {
                     event.summary(), json.writeValueAsString(event.proposal()));
                 case "search" -> conversations.append(convId, "assistant", "search", event.tool(),
                     event.summary(), json.writeValueAsString(event.search()));
+                case "batch" -> conversations.append(convId, "assistant", "batch", event.tool(),
+                    event.summary(), json.writeValueAsString(event.batch()));
                 case "error" -> conversations.append(convId, "assistant", "error", null,
                     event.text(), null);
                 default -> { /* step/text/done 不落库：过程行恢复时由工具消息重现，正文单独存 */ }
@@ -218,7 +221,7 @@ public class AiAgentService {
         if (args == null) args = json.createObjectNode();
         String label = toolLabel(call.name());
         emit.accept(new AgentEvent("tool", "调用工具：" + label, call.name(), null,
-            call.arguments(), null, null, null));
+            call.arguments(), null, null, null, null));
         Object result;
         String summary;
         try {
@@ -248,16 +251,52 @@ public class AiAgentService {
                         "newCount", outcome.newCount(), "existingCount", outcome.existingCount(),
                         "races", outcome.races());
                     summary = outcome.message();
-                    emit.accept(new AgentEvent("search", null, call.name(), summary, null, null, outcome, null));
+                    emit.accept(new AgentEvent("search", null, call.name(), summary, null, null, outcome, null, null));
                 }
                 case "propose_complete" -> {
-                    long raceId = resolveRaceId(args);
-                    AiRaceService.CompleteOutcome proposal = aiRace.complete(raceId, actor, modelOverride);
-                    result = Map.of("raceId", raceId, "raceName", proposal.raceName(),
-                        "message", proposal.message(), "rows", proposal.rows(),
-                        "note", "补全方案已生成并展示确认卡，管理员勾选确认后才会写入，未确认前不要声称已更新");
-                    summary = proposal.message();
-                    emit.accept(new AgentEvent("proposal", null, call.name(), summary, null, proposal, null, null));
+                    // 支持多场：raceIds 数组逐场生成独立确认卡（各自 token），单场失败不影响其他场。
+                    List<Long> raceIds = new ArrayList<>();
+                    JsonNode idsNode = args.get("raceIds");
+                    if (idsNode != null && idsNode.isArray())
+                        for (JsonNode idNode : idsNode) {
+                            long id = idNode.asLong(0);
+                            if (id > 0 && !raceIds.contains(id)) raceIds.add(id);
+                        }
+                    if (raceIds.isEmpty()) raceIds.add(resolveRaceId(args));
+                    if (raceIds.size() > AiRaceService.MAX_BATCH_COMPLETE)
+                        throw new ApiException(400, "一次最多补全 " + AiRaceService.MAX_BATCH_COMPLETE + " 场，请分批进行");
+                    List<Map<String, Object>> done = new ArrayList<>();
+                    List<String> failures = new ArrayList<>();
+                    for (Long raceId : raceIds) {
+                        try {
+                            AiRaceService.CompleteOutcome proposal = aiRace.complete(raceId, actor, modelOverride);
+                            emit.accept(new AgentEvent("proposal", null, call.name(), proposal.message(),
+                                null, proposal, null, null, null));
+                            done.add(Map.of("raceId", raceId, "raceName", proposal.raceName(),
+                                "message", proposal.message(), "rows", proposal.rows()));
+                        } catch (Exception error) {
+                            failures.add("赛事 #" + raceId + "：" + firstLine(String.valueOf(error.getMessage())));
+                        }
+                    }
+                    result = Map.of("proposals", done, "failures", failures,
+                        "note", "每场补全方案已生成独立确认卡，管理员逐场勾选确认后才会写入，未确认前不要声称已更新");
+                    summary = "已生成 " + done.size() + " 场补全方案"
+                        + (failures.isEmpty() ? "" : "，失败 " + failures.size() + " 场");
+                }
+                case "batch_update" -> {
+                    AiRaceService.BatchOutcome outcome = aiRace.batchSearch(text(args, "prompt"),
+                        intOrNull(args, "year"), intOrNull(args, "month"), text(args, "province"),
+                        modelOverride);
+                    result = Map.of("message", outcome.message(), "total", outcome.total(),
+                        "newCount", outcome.newCount(), "updateCount", outcome.updateCount(),
+                        "upToDateCount", outcome.upToDateCount(), "conflictCount", outcome.conflictCount(),
+                        "items", outcome.items().stream().map(i -> Map.of(
+                            "name", i.name(), "status", i.status(),
+                            "raceDate", String.valueOf(i.raceDate()),
+                            "defaultSelected", i.defaultSelected())).toList(),
+                        "note", "批量更新清单已展示，管理员勾选确认后才逐场执行，未确认前不要声称已入库/已更新");
+                    summary = outcome.message();
+                    emit.accept(new AgentEvent("batch", null, call.name(), summary, null, null, null, outcome, null));
                 }
                 default -> {
                     result = Map.of("error", "未知工具 " + call.name());
@@ -268,14 +307,14 @@ public class AiAgentService {
             result = Map.of("error", error.getMessage());
             summary = "工具执行失败：" + firstLine(error.getMessage());
             emit.accept(new AgentEvent("tool_result", null, call.name(), summary,
-                error.getMessage(), null, null, null));
+                error.getMessage(), null, null, null, null));
             return result;
         }
         String detail;
         try { detail = json.writerWithDefaultPrettyPrinter().writeValueAsString(result); }
         catch (Exception e) { detail = String.valueOf(result); }
         if (detail.length() > 6000) detail = detail.substring(0, 6000) + "…";
-        emit.accept(new AgentEvent("tool_result", null, call.name(), summary, detail, null, null, null));
+        emit.accept(new AgentEvent("tool_result", null, call.name(), summary, detail, null, null, null, null));
         return result;
     }
 
@@ -305,6 +344,7 @@ public class AiAgentService {
             case "visibility" -> "检查前台显示";
             case "web_search" -> "联网检索官方信息";
             case "propose_complete" -> "生成补全方案";
+            case "batch_update" -> "批量检索更新清单";
             default -> name;
         };
     }
@@ -323,7 +363,10 @@ public class AiAgentService {
             + "stats/missing/duplicates/anomalies(year,province,city) 库内分析；"
             + "visibility(raceId或keyword) 查前台不显示原因；"
             + "web_search(prompt) 联网检索官方信息找新赛事；"
-            + "propose_complete(raceId或keyword,year) 生成单场补全方案。"
+            + "propose_complete(raceId或keyword,year，或raceIds数组多场) 生成补全方案，多场时逐场独立确认卡；"
+            + "batch_update(prompt或year,month,province) 按月/省份批量检索生成更新清单卡（新赛事入库、已有只补空缺、已最新跳过、冲突不自动合并，管理员勾选确认才执行）。"
+            + "管理员要求批量补全多场时，先 list_races 拿到 raceId 列表再一次调用 propose_complete 传 raceIds；"
+            + "要求按月/省份批量更新时调用 batch_update。"
             + "若当前接口不支持 function calling，则只输出 JSON 工具协议：{\"tool\":\"工具名\",\"args\":{...}}，"
             + "最终回复输出 {\"final\":\"回复文本\"}。查不到的数据留空不编造。回复用中文，简洁具体，引用真实数字。";
     }
@@ -341,8 +384,10 @@ public class AiAgentService {
         addTool(tools, "anomalies", "检查规模/日期等数据异常", Map.of("year", "integer", "province", "string"));
         addTool(tools, "visibility", "查某场为何前台不显示", Map.of("raceId", "integer", "keyword", "string"));
         addTool(tools, "web_search", "联网检索官方赛事信息（找新赛事）", Map.of("prompt", "string"));
-        addTool(tools, "propose_complete", "为某场赛事生成补全方案（确认卡，确认才写入）",
-            Map.of("raceId", "integer", "keyword", "string", "year", "integer"));
+        addTool(tools, "propose_complete", "为一场或多场赛事生成补全方案（每场独立确认卡，确认才写入）",
+            Map.of("raceId", "integer", "raceIds", "array", "keyword", "string", "year", "integer"));
+        addTool(tools, "batch_update", "按月/省份批量检索赛事并生成更新清单（新赛事/可更新/已最新/冲突，勾选确认才执行）",
+            Map.of("prompt", "string", "year", "integer", "month", "integer", "province", "string"));
         return tools;
     }
 
@@ -354,7 +399,10 @@ public class AiAgentService {
         ObjectNode params = tool.putObject("parameters");
         params.put("type", "object");
         ObjectNode properties = params.putObject("properties");
-        props.forEach((k, v) -> properties.putObject(k).put("type", v));
+        props.forEach((k, v) -> {
+            ObjectNode prop = properties.putObject(k).put("type", v);
+            if ("array".equals(v)) prop.putObject("items").put("type", "integer");
+        });
         params.putArray("required");
     }
 

@@ -54,6 +54,10 @@ public class AiController {
         String effectiveToken() { return token != null && !token.isBlank() ? token : proposalToken; }
     }
     public record CreateInput(Map<String, String> fields) {}
+    public record CompleteBatchInput(List<Long> raceIds, @Size(max = 100) String model) {}
+    public record BatchSearchInput(@Size(max = 500) String prompt, Integer year, Integer month,
+                                   @Size(max = 20) String province, @Size(max = 100) String model) {}
+    public record BatchExecuteInput(List<AiRaceService.BatchExecuteItem> items) {}
     public record ChatInput(List<Message> messages, @Size(max = 100) String model, String conversationId) {}
 
     private StudioPrincipal admin(Authentication auth, String permission) {
@@ -128,6 +132,33 @@ public class AiController {
         StudioPrincipal actor = admin(auth, "race:admin");
         if (input == null) throw new ApiException(400, "缺少方案标识");
         return ApiResponse.success(aiRace.apply(input.effectiveToken(), input.fields(), actor.getId()));
+    }
+
+    /** 多场批量补全：逐场生成独立确认方案（各自 token），单场失败不影响其他场。 */
+    @PostMapping("/api/admin/ai-race/complete-batch")
+    public ApiResponse<AiRaceService.CompleteBatchOutcome> completeBatch(
+            Authentication auth, @RequestBody CompleteBatchInput input) {
+        StudioPrincipal actor = admin(auth, "race:admin");
+        return ApiResponse.success(aiRace.completeBatch(
+            input == null ? null : input.raceIds(), actor.getId(), input == null ? null : input.model()));
+    }
+
+    /** 按月/省份批量检索清单：分类新赛事/可更新/已最新/冲突，不直接写入。 */
+    @PostMapping("/api/admin/ai-race/batch-search")
+    public ApiResponse<AiRaceService.BatchOutcome> batchSearch(
+            Authentication auth, @RequestBody BatchSearchInput input) {
+        admin(auth, "race:admin");
+        return ApiResponse.success(aiRace.batchSearch(input == null ? null : input.prompt(),
+            input == null ? null : input.year(), input == null ? null : input.month(),
+            input == null ? null : input.province(), input == null ? null : input.model()));
+    }
+
+    /** 批量执行清单勾选项：新入库/只补空缺更新/冲突跳过，逐场结果+操作日志。 */
+    @PostMapping("/api/admin/ai-race/batch-execute")
+    public ApiResponse<AiRaceService.BatchExecuteOutcome> batchExecute(
+            Authentication auth, @RequestBody BatchExecuteInput input) {
+        StudioPrincipal actor = admin(auth, "race:admin");
+        return ApiResponse.success(aiRace.executeBatch(input == null ? null : input.items(), actor.getId()));
     }
 
     /** 候选赛事确认入库（同名核心+同日期已存在则返回 duplicate，不重复创建）。 */

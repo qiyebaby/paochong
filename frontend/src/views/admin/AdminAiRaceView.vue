@@ -4,14 +4,15 @@ import { Alert, Button, Input, Select, Spin, Table, TableColumn, message as toas
 import { errorMessage } from '../../api/client';
 import { raceApi, type Race } from '../../api/race';
 import {
-  AI_RACE_FIELDS, agentStream, aiRaceApi, aiRaceFieldLabel, formatConfidence, isTrustedRow,
-  type AiAgentEvent, type AiChatMessage, type AiCompleteResult, type AiModelSettings, type AiProposalRow,
-  type AiRaceLog, type AiSearchRace, type AiSearchResult,
+  AI_RACE_FIELDS, agentStream, aiRaceApi, aiRaceFieldLabel, formatConfidence, isTrustedRow, proposalTokenOf,
+  type AiAgentEvent, type AiBatchResult, type AiChatMessage, type AiCompleteResult, type AiModelSettings,
+  type AiProposalRow, type AiRaceLog, type AiSearchRace, type AiSearchResult,
 } from '../../api/aiRace';
 import AiRaceProposalTable from './AiRaceProposalTable.vue';
+import AiBatchChecklist from './AiBatchChecklist.vue';
 import StudioIcon from '../../components/StudioIcon.vue';
 
-const activeTab = ref<'search' | 'complete' | 'chat'>('chat'); // 聊天优先：默认普通对话，不预设检索任务
+const activeTab = ref<'search' | 'complete' | 'batch' | 'chat'>('chat'); // 聊天优先：默认普通对话，不预设检索任务
 
 // ---- 模型配置状态：未配置明确引导去系统配置；读取失败不冒充未配置 ----
 const model = ref<AiModelSettings>();
@@ -119,23 +120,36 @@ async function createFromCard(card: SearchCard) {
 }
 function goComplete(raceId: number) {
   activeTab.value = 'complete';
-  selectedRaceId.value = raceId;
+  selectedRaceIds.value = [raceId];
 }
 
-// ================= 数据补全 =================
+// ================= 数据补全（可多选批量，每场独立确认卡） =================
 const races = ref<Race[]>([]);
 const racesLoading = ref(false);
-const selectedRaceId = ref<number>();
+const selectedRaceIds = ref<number[]>([]);
 const completing = ref(false);
-const proposal = ref<AiCompleteResult>();
 const completeError = ref('');
-const proposalSelected = ref<string[]>([]);
-const applying = ref(false);
-const appliedDone = ref(false);
+const completeMessage = ref('');
+const completeFailures = ref<string[]>([]);
+interface ProposalCard {
+  token: string; raceId: number; raceName: string; message?: string;
+  rows: AiProposalRow[]; selected: string[]; applying: boolean; applied: boolean;
+}
+const proposalCards = ref<ProposalCard[]>([]);
 const raceOptions = computed(() => races.value.map(r => ({
   value: r.id,
   label: `${r.name}${r.raceDate ? ' · ' + r.raceDate : ''}${r.city ? ' · ' + r.city : ''}`,
 })));
+function toProposalCard(result: AiCompleteResult | import('../../api/aiRace').AiAgentProposal): ProposalCard {
+  const rows = result.rows ?? [];
+  return {
+    token: proposalTokenOf(result), raceId: result.raceId,
+    raceName: result.raceName || ('赛事 #' + result.raceId),
+    message: result.message || undefined, rows,
+    selected: rows.filter(isTrustedRow).map(r => r.field),
+    applying: false, applied: false,
+  };
+}
 async function loadRaces() {
   if (racesLoading.value) return;
   racesLoading.value = true;
@@ -144,15 +158,18 @@ async function loadRaces() {
   finally { racesLoading.value = false; }
 }
 async function runComplete() {
-  if (!selectedRaceId.value || completing.value) return;
-  completing.value = true; proposal.value = undefined; proposalSelected.value = []; appliedDone.value = false; completeError.value = '';
+  if (!selectedRaceIds.value.length || completing.value) return;
+  if (selectedRaceIds.value.length > 20) { toast.warning('一次最多批量补全 20 场，请分批进行'); return; }
+  completing.value = true; proposalCards.value = []; completeError.value = '';
+  completeMessage.value = ''; completeFailures.value = [];
   completeElapsed.start();
   try {
-    const result = await aiRaceApi.complete(selectedRaceId.value, selectedModel.value || undefined);
-    proposal.value = result;
-    proposalSelected.value = result.rows.filter(isTrustedRow).map(r => r.field);
-    if (!result.rows.length) toast.warning(result.message || '没有查到可补全的字段', 6);
-  } catch (e) { completeError.value = errorMessage(e); toast.error(completeError.value, 6); void scrollChatToBottom(); }
+    const result = await aiRaceApi.completeBatch([...selectedRaceIds.value], selectedModel.value || undefined);
+    proposalCards.value = result.proposals.map(toProposalCard);
+    completeMessage.value = result.message;
+    completeFailures.value = result.failures ?? [];
+    if (!result.proposals.length) toast.warning(result.message || '没有生成补全方案', 6);
+  } catch (e) { completeError.value = errorMessage(e); toast.error(completeError.value, 6); }
   finally { completing.value = false; completeElapsed.stop(); }
 }
 async function applyProposal(token: string, fields: string[]): Promise<boolean> {
@@ -162,15 +179,62 @@ async function applyProposal(token: string, fields: string[]): Promise<boolean> 
   void loadLogs(); void loadRaces();
   return true;
 }
-async function applyComplete() {
-  if (!proposal.value || !proposalSelected.value.length || applying.value) return;
-  applying.value = true;
+/** 应用单张确认卡：token 缺失明确提示且不发空请求（修复「缺少方案标识」）。 */
+async function applyCard(card: ProposalCard) {
+  if (card.applying || card.applied || !card.selected.length) return;
+  if (!card.token) {
+    toast.error(`「${card.raceName}」确认卡缺少方案标识（token），无法应用，请重新生成补全方案`, 6);
+    return;
+  }
+  card.applying = true;
   try {
-    await applyProposal(proposal.value.proposalToken, [...proposalSelected.value]);
-    appliedDone.value = true; proposalSelected.value = [];
+    await applyProposal(card.token, [...card.selected]);
+    card.applied = true; card.selected = [];
   } catch (e) { toast.error(errorMessage(e), 6); }
-  finally { applying.value = false; }
+  finally { card.applying = false; }
 }
+const applyingAll = ref(false);
+async function applyAllCards() {
+  if (applyingAll.value) return;
+  applyingAll.value = true;
+  try {
+    for (const card of proposalCards.value)
+      if (!card.applied && card.selected.length) await applyCard(card);
+  } finally { applyingAll.value = false; }
+}
+
+// ================= 批量更新（按月/省份清单卡） =================
+const batchYear = ref<number>(new Date().getFullYear());
+const batchMonth = ref<number>();
+const batchProvince = ref<string>();
+const batchPrompt = ref('');
+const batchSearching = ref(false);
+const batchError = ref('');
+const batchOutcome = ref<AiBatchResult>();
+const yearOptions = computed(() => {
+  const y = new Date().getFullYear();
+  return [y - 1, y, y + 1, y + 2].map(v => ({ value: v, label: v + ' 年' }));
+});
+const monthOptions = Array.from({ length: 12 }, (_, i) => ({ value: i + 1, label: (i + 1) + ' 月' }));
+const provinceOptions = ['北京', '天津', '上海', '重庆', '河北', '山西', '辽宁', '吉林', '黑龙江',
+  '江苏', '浙江', '安徽', '福建', '江西', '山东', '河南', '湖北', '湖南', '广东', '海南', '四川',
+  '贵州', '云南', '陕西', '甘肃', '青海', '内蒙古', '广西', '西藏', '宁夏', '新疆', '香港', '澳门', '台湾']
+  .map(v => ({ value: v, label: v }));
+async function runBatchSearch() {
+  if (batchSearching.value) return;
+  batchSearching.value = true; batchError.value = ''; batchOutcome.value = undefined;
+  searchElapsed.start();
+  try {
+    batchOutcome.value = await aiRaceApi.batchSearch({
+      prompt: batchPrompt.value.trim() || undefined,
+      year: batchYear.value, month: batchMonth.value, province: batchProvince.value,
+      model: selectedModel.value || undefined,
+    });
+    if (!batchOutcome.value.items.length) toast.warning(batchOutcome.value.message, 6);
+  } catch (e) { batchError.value = errorMessage(e); toast.error(batchError.value, 6); }
+  finally { batchSearching.value = false; searchElapsed.stop(); }
+}
+function onBatchExecuted() { void loadLogs(); void loadRaces(); }
 
 // ================= AI 对话（Agent SSE 流式：过程行实时追加、回复逐段渲染） =================
 interface ProcessLine {
@@ -179,11 +243,10 @@ interface ProcessLine {
 interface ChatEntry {
   id: string;
   role: 'user' | 'assistant'; content: string;
-  proposalToken?: string | null; rows?: AiProposalRow[]; selected: string[];
-  applying?: boolean; applied?: boolean; error?: boolean;
+  proposals: ProposalCard[]; batch?: AiBatchResult; error?: boolean;
   cards?: SearchCard[];
   process?: ProcessLine[]; streaming?: boolean;
-  errorText?: string; proposalMessage?: string; searchMessage?: string;
+  errorText?: string; searchMessage?: string;
 }
 const chatEntries = ref<ChatEntry[]>([]);
 let entrySeq = 0;
@@ -201,7 +264,7 @@ const chatTaskActive = ref(false);
 function isTaskIntent(text: string): boolean {
   const t = text.trim().toLowerCase();
   if (/^(hi|hello|hey|你好|您好|哈喽|在吗|早上好|下午好|晚上好|谢谢|好的|嗯|ok)[\s!！。,.，~～?？]*$/.test(t)) return false;
-  return /(补全|补上|完善|检索|查找|搜一下|搜索|查一下|找一下|有哪些|统计|多少场|重复|异常|完整性|缺失|没有.*日期|报名时间|官网)/.test(t)
+  return /(补全|补上|完善|批量|检索|查找|搜一下|搜索|查一下|找一下|有哪些|统计|多少场|重复|异常|完整性|缺失|没有.*日期|报名时间|官网)/.test(t)
     || (/(马拉松|半马|全马|赛事)/.test(t) && /(20\d\d|广东|上海|北京|江苏|浙江|福建|山东|四川|湖北|湖南|河南|河北|安徽|江西|陕西|重庆|天津)/.test(t));
 }
 let chatAbort: AbortController | undefined;
@@ -244,12 +307,12 @@ async function sendChat() {
   idleAborted = false;
   noteChatActivity();
   chatTaskActive.value = isTaskIntent(text);
-  chatEntries.value = [...chatEntries.value, { id: entryId(), role: 'user', content: text, selected: [] }];
+  chatEntries.value = [...chatEntries.value, { id: entryId(), role: 'user', content: text, proposals: [] }];
   // 对话记忆在后端：只发本轮新消息 + 会话 ID，后端拼完整历史上下文（超长摘要+近期）。
   const history: AiChatMessage[] = [{ role: 'user', content: text }];
   // 先放一条流式占位回复：过程行与正文都实时追加到它上面，长等待也看得见进度。
   chatEntries.value = [...chatEntries.value,
-    { id: entryId(), role: 'assistant', content: '', selected: [], process: [], streaming: true }];
+    { id: entryId(), role: 'assistant', content: '', proposals: [], process: [], streaming: true }];
   const entry = chatEntries.value[chatEntries.value.length - 1];
   void scrollChatToBottom();
   chatting.value = true; chatElapsed.start();
@@ -283,14 +346,20 @@ async function sendChat() {
     } else if (event.type === 'text') {
       entry.content += event.text ?? '';
     } else if (event.type === 'proposal' && event.proposal) {
+      // 每场一张独立确认卡追加，不覆盖先前方案（修复多 proposal 互相覆盖 token/rows）。
       chatTaskActive.value = true;
-      entry.proposalToken = event.proposal.proposalToken;
-      entry.rows = event.proposal.rows;
-      entry.selected = event.proposal.rows.filter(isTrustedRow).map(r => r.field);
-      entry.proposalMessage = event.proposal.message || undefined;
+      const card = toProposalCard(event.proposal);
+      if (!entry.proposals.some(c => c.token && c.token === card.token))
+        entry.proposals = [...entry.proposals, card];
+    } else if (event.type === 'batch' && event.batch) {
+      chatTaskActive.value = true;
+      entry.batch = entry.batch
+        ? { ...event.batch, items: [...entry.batch.items, ...event.batch.items] }
+        : event.batch;
     } else if (event.type === 'search' && event.search) {
       chatTaskActive.value = true;
-      entry.cards = event.search.races.map(race => ({ race, creating: false, createdId: null, duplicate: false }));
+      entry.cards = [...(entry.cards ?? []),
+        ...event.search.races.map(race => ({ race, creating: false, createdId: null, duplicate: false }))];
       entry.searchMessage = event.search.message || undefined;
     } else if (event.type === 'error') {
       // 错误原文留在对话里红色显示，不只 toast；已流出的正文/过程行保留。
@@ -302,7 +371,7 @@ async function sendChat() {
   };
   try {
     await agentStream(history, selectedModel.value || undefined, onEvent, chatAbort.signal, activeSessionId.value || undefined);
-    if (!entry.content && !entry.errorText && !entry.cards?.length && !entry.rows?.length)
+    if (!entry.content && !entry.errorText && !entry.cards?.length && !entry.proposals.length && !entry.batch)
       entry.content = '（无回复内容）';
   } catch (e) {
     if ((e as Error)?.name === 'AbortError' && idleAborted && !entry.errorText) {
@@ -319,15 +388,7 @@ async function sendChat() {
     void scrollChatToBottom();
   }
 }
-async function applyChatProposal(entry: ChatEntry) {
-  if (!entry.proposalToken || !entry.selected.length || entry.applying || entry.applied) return;
-  entry.applying = true;
-  try {
-    await applyProposal(entry.proposalToken, [...entry.selected]);
-    entry.applied = true; entry.selected = [];
-  } catch (e) { toast.error(errorMessage(e), 6); }
-  finally { entry.applying = false; }
-}
+async function applyChatProposal(card: ProposalCard) { await applyCard(card); }
 
 // ================= 操作日志 =================
 const logs = ref<AiRaceLog[]>([]);
@@ -358,14 +419,14 @@ function entriesFromStored(messages: import('../../api/aiRace').AiStoredMessage[
   let current: ChatEntry | undefined;
   const ensureAssistant = () => {
     if (!current) {
-      current = { id: entryId(), role: 'assistant', content: '', selected: [], process: [], streaming: false };
+      current = { id: entryId(), role: 'assistant', content: '', proposals: [], process: [], streaming: false };
       out.push(current);
     }
     return current;
   };
   for (const m of messages) {
     if (m.role === 'user' && m.kind === 'text') {
-      out.push({ id: 'm' + m.id, role: 'user', content: m.content ?? '', selected: [] });
+      out.push({ id: 'm' + m.id, role: 'user', content: m.content ?? '', proposals: [] });
       current = undefined;
     } else if (m.kind === 'tool' || m.kind === 'tool_result') {
       const entry = ensureAssistant();
@@ -375,18 +436,22 @@ function entriesFromStored(messages: import('../../api/aiRace').AiStoredMessage[
           : (m.content || '工具执行完成'),
         detail: m.detail || undefined,
       }];
-    } else if (m.kind === 'proposal' || m.kind === 'search') {
+    } else if (m.kind === 'proposal' || m.kind === 'search' || m.kind === 'batch') {
       const entry = ensureAssistant();
       try {
         const payload = JSON.parse(m.detail || '{}');
         if (m.kind === 'proposal') {
-          entry.proposalToken = payload.proposalToken ?? payload.token;
-          entry.rows = payload.rows;
-          entry.selected = (payload.rows ?? []).filter(isTrustedRow).map((r: AiProposalRow) => r.field);
-          entry.proposalMessage = payload.message || m.content || undefined;
+          // 恢复时每条 proposal 消息一张独立卡，不互相覆盖。
+          const card = toProposalCard({ ...payload, message: payload.message || m.content || '' });
+          if (!entry.proposals.some(c => c.token && c.token === card.token))
+            entry.proposals = [...entry.proposals, card];
+        } else if (m.kind === 'batch') {
+          entry.batch = entry.batch
+            ? { ...payload, items: [...entry.batch.items, ...(payload.items ?? [])] }
+            : payload;
         } else {
-          entry.cards = (payload.races ?? []).map((race: AiSearchRace) =>
-            ({ race, creating: false, createdId: null, duplicate: false }));
+          entry.cards = [...(entry.cards ?? []), ...(payload.races ?? []).map((race: AiSearchRace) =>
+            ({ race, creating: false, createdId: null, duplicate: false }))];
           entry.searchMessage = payload.message || m.content || undefined;
         }
       } catch { entry.content += m.content ?? ''; }
@@ -403,7 +468,7 @@ function entriesFromStored(messages: import('../../api/aiRace').AiStoredMessage[
 function newSession() {
   activeSessionId.value = '';
   chatEntries.value = []; chatInput.value = ''; prompt.value = '';
-  searchResult.value = undefined; searchCards.value = []; proposal.value = undefined;
+  searchResult.value = undefined; searchCards.value = []; proposalCards.value = []; batchOutcome.value = undefined;
   activeTab.value = 'chat';
 }
 async function openSession(session: AiSession) {
@@ -412,7 +477,7 @@ async function openSession(session: AiSession) {
     activeSessionId.value = detail.id;
     activeTab.value = 'chat';
     chatEntries.value = entriesFromStored(detail.messages);
-    searchResult.value = undefined; searchCards.value = []; proposal.value = undefined;
+    searchResult.value = undefined; searchCards.value = []; proposalCards.value = []; batchOutcome.value = undefined;
     void scrollChatToBottom();
   } catch (e) { toast.error(errorMessage(e)); }
 }
@@ -427,26 +492,29 @@ async function removeSession(id: string) {
 // ================= 快捷卡片 =================
 const quickCards = [
   { key: 'search', icon: 'trophy' as const, title: '智能赛事检索', desc: '搜索全国马拉松赛事，整理官方赛事信息。' },
-  { key: 'complete', icon: 'database' as const, title: '赛事数据补全', desc: '自动检查缺失字段，查找可靠来源并完善数据。' },
+  { key: 'complete', icon: 'database' as const, title: '赛事数据补全', desc: '可多选批量补全，每场独立确认卡勾选应用。' },
+  { key: 'batch', icon: 'list' as const, title: '批量更新清单', desc: '按月/省份检索：新赛事入库、已有补空缺、冲突不合并。' },
   { key: 'analysis', icon: 'chart' as const, title: '数据智能分析', desc: '统计赛事数据，识别异常和重复记录。' },
   { key: 'query', icon: 'zap' as const, title: '数据库智能查询', desc: '使用自然语言查询和分析系统数据。' },
 ];
 function runQuick(key: string) {
   if (key === 'search') { activeTab.value = 'search'; if (!prompt.value) prompt.value = '帮我检索 2027 年广东省已经公布的马拉松赛事，并整理完整的赛事信息。'; }
   else if (key === 'complete') activeTab.value = 'complete';
+  else if (key === 'batch') activeTab.value = 'batch';
   else if (key === 'analysis') { activeTab.value = 'chat'; chatInput.value = '检查赛事数据完整性，找出可能重复和规模异常的赛事'; }
   else { activeTab.value = 'chat'; chatInput.value = '今年有多少场全马赛事？广东省目前有哪些半马赛事？'; }
 }
 
 // ================= 任务步骤（聊天流内真实状态） =================
-const busy = computed(() => searching.value || completing.value || chatting.value);
+const busy = computed(() => searching.value || completing.value || batchSearching.value || chatting.value);
 watch(busy, (v) => { if (v) void scrollChatToBottom(); });
-const busySeconds = computed(() => searching.value ? searchElapsed.seconds.value
+const busySeconds = computed(() => searching.value || batchSearching.value ? searchElapsed.seconds.value
   : completing.value ? completeElapsed.seconds.value : chatElapsed.seconds.value);
-const taskBusy = computed(() => searching.value || completing.value || (chatting.value && chatTaskActive.value));
+const taskBusy = computed(() => searching.value || completing.value || batchSearching.value || (chatting.value && chatTaskActive.value));
 const taskSteps = computed(() => {
   // 无后端流式阶段回报时只显示当前真实阶段，不写死五步假进度。
-  const label = completing.value ? '正在联网核验并生成补全方案…'
+  const label = completing.value ? '正在联网核验并逐场生成补全方案…'
+    : batchSearching.value ? '正在按月/省份批量检索并与库中比对分类…'
     : searching.value ? '正在联网检索并交叉核验赛事信息…'
     : '正在处理任务（检索 / 查询 / 分析）…';
   return [{ label, state: 'active' as 'active' | 'done' | 'pending' }];
@@ -512,6 +580,7 @@ onMounted(() => {
       <div class="session-nav">
         <button :class="{ on: activeTab === 'search' }" @click="activeTab = 'search'"><StudioIcon name="trophy" />赛事数据检索</button>
         <button :class="{ on: activeTab === 'complete' }" @click="activeTab = 'complete'"><StudioIcon name="database" />赛事信息补全</button>
+        <button :class="{ on: activeTab === 'batch' }" @click="activeTab = 'batch'"><StudioIcon name="list" />批量更新</button>
         <button :class="{ on: activeTab === 'chat' }" @click="activeTab = 'chat'"><StudioIcon name="zap" />AI 对话</button>
         <button :class="{ on: showLogs }" @click="showLogs = !showLogs; if (showLogs) loadLogs()"><StudioIcon name="list" />操作日志</button>
       </div>
@@ -601,13 +670,14 @@ onMounted(() => {
         </template>
       </template>
 
-      <!-- 数据补全 -->
+      <!-- 数据补全（多选批量，每场独立确认卡） -->
       <template v-else-if="activeTab === 'complete'">
         <section class="panel section">
           <div class="complete-row">
-            <Select v-model:value="selectedRaceId" show-search allow-clear class="race-select"
-              placeholder="选择或搜索要补全的赛事（名称 / 日期 / 城市）"
+            <Select v-model:value="selectedRaceIds" mode="multiple" show-search allow-clear class="race-select"
+              placeholder="选择或搜索要补全的赛事，可多选（最多 20 场）"
               :options="raceOptions" :loading="racesLoading" :disabled="completing"
+              :max-tag-count="3"
               :filter-option="(input: string, option: any) => String(option?.label ?? '').includes(input)" />
             <Select class="model-switch" :dropdown-match-select-width="false" popup-class-name="model-dropdown" :value="selectedModel || undefined" show-search placeholder="选择模型"
               :options="modelOptions" :loading="modelsPulling" :disabled="completing"
@@ -616,22 +686,59 @@ onMounted(() => {
               @change="(v: any) => chooseModel(String(v ?? ''))" />
             <Button :loading="modelsPulling" title="重新拉取中转站模型列表" @click="pullModels(true)">拉取模型</Button>
             <Button :loading="racesLoading" @click="loadRaces">刷新赛事列表</Button>
-            <Button type="primary" :loading="completing" :disabled="!configured || !selectedRaceId" @click="runComplete">AI 补全</Button>
+            <Button type="primary" :loading="completing" :disabled="!configured || !selectedRaceIds.length" @click="runComplete">
+              AI 补全{{ selectedRaceIds.length > 1 ? '（' + selectedRaceIds.length + ' 场）' : '' }}
+            </Button>
           </div>
           <div v-if="completeError && !completing" class="error-card"><strong>补全失败</strong><p>{{ completeError }}</p></div>
-          <template v-if="proposal && !completing">
-            <p v-if="proposal.message" class="result-message">{{ proposal.message }}</p>
-            <div class="confirm-card">
-              <div class="confirm-head"><StudioIcon name="pen" /><strong>补全确认</strong><span>原值 → 建议值，勾选后应用</span></div>
-              <AiRaceProposalTable v-model:selected="proposalSelected" :rows="proposal.rows" :disabled="appliedDone" />
-            </div>
-            <div class="card-actions">
-              <span v-if="appliedDone" class="tag success">已应用，重新补全可再查一轮</span>
-              <Button type="primary" :loading="applying" :disabled="appliedDone || !proposalSelected.length" @click="applyComplete">
-                确认应用所选 {{ proposalSelected.length }} 个字段
+          <template v-if="!completing && (proposalCards.length || completeMessage)">
+            <p v-if="completeMessage" class="result-message">{{ completeMessage }}</p>
+            <div v-if="completeFailures.length" class="error-card"><strong>以下赛事补全失败</strong><p>{{ completeFailures.join('\n') }}</p></div>
+            <div v-if="proposalCards.length > 1" class="card-actions">
+              <Button type="primary" :loading="applyingAll"
+                :disabled="!proposalCards.some(c => !c.applied && c.selected.length)" @click="applyAllCards">
+                逐场应用全部已勾选方案
               </Button>
             </div>
+            <div v-for="card in proposalCards" :key="card.token || card.raceId" class="confirm-card">
+              <div class="confirm-head"><StudioIcon name="pen" /><strong>补全确认 · {{ card.raceName }}</strong><span>原值 → 建议值，勾选后应用</span></div>
+              <p v-if="card.message" class="result-message">{{ card.message }}</p>
+              <Alert v-if="!card.token" type="error" show-icon class="card-alert"
+                message="该确认卡缺少方案标识（token），无法应用，请重新生成补全方案。" />
+              <AiRaceProposalTable v-model:selected="card.selected" :rows="card.rows" :disabled="card.applied" />
+              <div class="card-actions">
+                <span v-if="card.applied" class="tag success">已应用，重新补全可再查一轮</span>
+                <Button type="primary" :loading="card.applying" :disabled="card.applied || !card.selected.length" @click="applyCard(card)">
+                  确认应用所选 {{ card.selected.length }} 个字段
+                </Button>
+              </div>
+            </div>
           </template>
+        </section>
+      </template>
+
+      <!-- 批量更新（按月/省份清单卡） -->
+      <template v-else-if="activeTab === 'batch'">
+        <section class="panel section">
+          <div class="complete-row">
+            <Select v-model:value="batchYear" class="batch-select" :options="yearOptions" :disabled="batchSearching" />
+            <Select v-model:value="batchMonth" allow-clear class="batch-select" placeholder="全部月份"
+              :options="monthOptions" :disabled="batchSearching" />
+            <Select v-model:value="batchProvince" allow-clear show-search class="batch-select" placeholder="全部省份"
+              :options="provinceOptions" :disabled="batchSearching" />
+            <Select class="model-switch" :dropdown-match-select-width="false" popup-class-name="model-dropdown" :value="selectedModel || undefined" show-search placeholder="选择模型"
+              :options="modelOptions" :loading="modelsPulling" :disabled="batchSearching"
+              :filter-option="(input: string, option: any) => String(option?.value ?? '').toLowerCase().includes(input.toLowerCase())"
+              @dropdown-visible-change="(open: boolean) => { if (open) pullModels(); }"
+              @change="(v: any) => chooseModel(String(v ?? ''))" />
+            <Button type="primary" :loading="batchSearching" :disabled="!configured" @click="runBatchSearch">检索批量清单</Button>
+          </div>
+          <Input v-model:value="batchPrompt" class="batch-prompt" :disabled="batchSearching"
+            placeholder="可选：补充检索需求，如「2027年4月江苏马拉松官方报名信息」（留空按上方年月/省份检索）"
+            @keydown.enter.exact.prevent="runBatchSearch" />
+          <p class="result-message">清单分类：新赛事一键入库、已有只补空缺/官方变更（不覆盖人工填写）、已最新跳过、同年同名日期不同标冲突不自动合并。默认全选可信，冲突与低可信默认不选，执行逐场出结果并写操作日志。</p>
+          <div v-if="batchError && !batchSearching" class="error-card"><strong>批量检索失败</strong><p>{{ batchError }}</p></div>
+          <AiBatchChecklist v-if="batchOutcome && !batchSearching" :outcome="batchOutcome" @executed="onBatchExecuted" />
         </section>
       </template>
 
@@ -645,6 +752,7 @@ onMounted(() => {
             <button @click="chatInput = '帮我查 2027 年 4 月江苏的马拉松'">查 2027 年 4 月江苏的马拉松</button>
             <button @click="chatInput = '把横琴马拉松缺失的报名时间补上'">补上横琴马拉松缺失的报名时间</button>
             <button @click="chatInput = '找出没有举办日期的赛事'">找出没有举办日期的赛事</button>
+            <button @click="chatInput = '批量更新 2027 年 4 月江苏的马拉松'">批量更新 2027 年 4 月江苏马拉松</button>
           </div>
         </div>
         <div v-for="entry in chatEntries" :key="entry.id" class="msg-row" :class="entry.role">
@@ -670,17 +778,20 @@ onMounted(() => {
               <div v-if="entry.content && !entry.error" class="md" v-html="renderMarkdown(entry.content)" />
               <div v-if="entry.error || entry.errorText" class="error-card"><strong>请求失败</strong><p>{{ entry.errorText || entry.content }}</p></div>
               <p v-if="entry.streaming" class="stream-wait">正在处理，已等待 {{ chatElapsed.seconds }} 秒，中转站较慢时会一直等待，请勿重复提交。</p>
-              <div v-if="entry.rows?.length" class="confirm-card">
-                <div class="confirm-head"><StudioIcon name="pen" /><strong>修改确认</strong><span>勾选后应用，未勾选不写入</span></div>
-                <p v-if="entry.proposalMessage" class="result-message">{{ entry.proposalMessage }}</p>
-                <AiRaceProposalTable v-model:selected="entry.selected" :rows="entry.rows" :disabled="entry.applied" />
+              <div v-for="card in entry.proposals" :key="card.token || card.raceId" class="confirm-card">
+                <div class="confirm-head"><StudioIcon name="pen" /><strong>修改确认 · {{ card.raceName }}</strong><span>勾选后应用，未勾选不写入</span></div>
+                <p v-if="card.message" class="result-message">{{ card.message }}</p>
+                <Alert v-if="!card.token" type="error" show-icon class="card-alert"
+                  message="该确认卡缺少方案标识（token），无法应用，请重新生成补全方案。" />
+                <AiRaceProposalTable v-model:selected="card.selected" :rows="card.rows" :disabled="card.applied" />
                 <div class="card-actions">
-                  <span v-if="entry.applied" class="tag success">已应用</span>
-                  <Button type="primary" :loading="entry.applying" :disabled="entry.applied || !entry.selected.length" @click="applyChatProposal(entry)">
-                    确认应用所选 {{ entry.selected.length }} 个字段
+                  <span v-if="card.applied" class="tag success">已应用</span>
+                  <Button type="primary" :loading="card.applying" :disabled="card.applied || !card.selected.length" @click="applyChatProposal(card)">
+                    确认应用所选 {{ card.selected.length }} 个字段
                   </Button>
                 </div>
               </div>
+              <AiBatchChecklist v-if="entry.batch" :outcome="entry.batch" @executed="onBatchExecuted" />
               <p v-if="entry.searchMessage && entry.cards?.length" class="result-message">{{ entry.searchMessage }}</p>
               <div v-for="(card, j) in entry.cards ?? []" :key="j" class="chat-race">
                 <div class="chat-race-main">
@@ -697,7 +808,7 @@ onMounted(() => {
       </template>
 
       <!-- 执行步骤：检索/补全的真实状态；聊天走流式占位回复内的过程行，不再重复一块 -->
-      <section v-if="searching || completing" class="msg-row assistant">
+      <section v-if="searching || completing || batchSearching" class="msg-row assistant">
         <div class="avatar ai-avatar"><StudioIcon name="run" /></div>
         <div class="msg-body">
           <div class="msg-name">跑虫 AI <span class="thinking"><i /><i /><i /></span></div>
@@ -728,7 +839,7 @@ onMounted(() => {
 
       </div>
       <!-- 输入区 -->
-      <div v-if="activeTab !== 'complete'" class="composer">
+      <div v-if="activeTab !== 'complete' && activeTab !== 'batch'" class="composer">
         <span class="composer-mode">{{ activeTab === 'search' ? '智能检索' : 'AI 对话' }}</span>
         <Select class="model-switch composer-model" :dropdown-match-select-width="false" popup-class-name="model-dropdown" :value="selectedModel || undefined" show-search placeholder="选择模型"
           :options="modelOptions" :loading="modelsPulling"
@@ -748,7 +859,7 @@ onMounted(() => {
           <StudioIcon name="arrow" />{{ activeTab === 'search' ? '检索' : '发送' }}
         </Button>
       </div>
-      <p v-if="activeTab !== 'complete'" class="composer-hint">支持自然语言提问，如：「统计近三年上海马拉松的参赛人数趋势」「找出没有举办日期的赛事」</p>
+      <p v-if="activeTab !== 'complete' && activeTab !== 'batch'" class="composer-hint">支持自然语言提问，如：「统计近三年上海马拉松的参赛人数趋势」「找出没有举办日期的赛事」</p>
     </main>
   </div>
 </template>
@@ -885,6 +996,8 @@ details.process-line pre{margin:5px 0 7px 16px;padding:9px 11px;background:var(-
 .empty{color:var(--muted);font-size:13px;text-align:center;padding:22px 10px}
 .complete-row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
 .race-select{flex:1;min-width:280px}
+.batch-select{width:128px;flex-shrink:0}
+.batch-prompt{margin-top:12px}
 .chat-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
 .confirm-card{margin-top:14px;border:1px solid var(--border);border-radius:14px;padding:16px 18px;background:var(--surface);box-shadow:var(--shadow)}
 .confirm-head{display:flex;align-items:center;gap:9px;margin-bottom:12px}
