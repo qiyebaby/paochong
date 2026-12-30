@@ -94,10 +94,10 @@ const statusClass = (status: string) => {
 .proposal :deep(.ant-table-thead>tr>th){background:var(--soft);font-size:12.5px;color:var(--muted);font-weight:600}
 .proposal :deep(.ant-table-tbody>tr>td){padding:11px 12px}
 .change{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.old{color:var(--muted);text-decoration:line-through;text-decoration-color:#00000030;overflow-wrap:anywhere}
+.old{white-space:pre-line;color:var(--muted);text-decoration:line-through;text-decoration-color:#00000030;overflow-wrap:anywhere}
 .old.muted{text-decoration:none}
 .arrow{color:var(--green);font-weight:700;flex-shrink:0}
-.suggested{font-weight:600;color:var(--text);background:var(--green-soft);border-radius:7px;padding:2px 9px;overflow-wrap:anywhere}
+.suggested{white-space:pre-line;font-weight:600;color:var(--text);background:var(--green-soft);border-radius:7px;padding:2px 9px;overflow-wrap:anywhere}
 .image-suggested{display:inline-flex;flex-direction:column;gap:6px;padding:8px}
 .image-suggested img{max-width:280px;max-height:160px;object-fit:contain;border-radius:8px;background:var(--surface)}
 .image-suggested a{font-size:12px;font-weight:500}

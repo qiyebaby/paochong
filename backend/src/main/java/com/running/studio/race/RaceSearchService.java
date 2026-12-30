@@ -948,7 +948,7 @@ public class RaceSearchService {
         }
         // 报名费：只全马/半马，剔除欢乐跑费用段
         String fee = parseFee(t);
-        if (fee != null) f.put("entryFee", fee);
+        if (fee != null) f.put("entryFee", RaceFieldFormat.normalizeEntryFee(fee));
         // 起点/终点：起终点合写、分别标注、路线串（起点）…（终点）等形态
         String[] points = parsePoints(t);
         if (points[0] != null) f.put("startPoint", points[0]);
@@ -978,15 +978,10 @@ public class RaceSearchService {
         }
         // 关门时间
         String cutoff = parseCutoff(t, events);
-        if (cutoff != null) f.put("cutoffTime", cutoff);
+        if (cutoff != null) f.put("cutoffTime", RaceFieldFormat.normalizeCutoff(cutoff));
         Matcher gain = Pattern.compile("(?:累计爬升|总爬升)[^。；]{0,12}?(\\d+(?:\\s*-\\s*\\d+)?\\s*(?:m|米))").matcher(t);
         if (gain.find()) f.put("elevationGain", gain.group(1).replaceAll("\\s+", " "));
-        // 赛道介绍：比赛路线/赛道描述句（截断防整页塞入）
-        Matcher intro = Pattern.compile("(?:比赛路线|赛道介绍|路线描述)[:：]\\s*([^。]{10,600})。").matcher(t);
-        if (intro.find()) {
-            String v = intro.group(1).trim();
-            f.put("courseIntro", v.length() > 280 ? v.substring(0, 280) : v);
-        }
+        // courseIntro 赛道介绍已下线：不再提取（字段保留兼容存量）
         Matcher edition = Pattern.compile("第(\\d+)届").matcher(t);
         if (edition.find()) f.put("edition", "第" + edition.group(1) + "届");
         else {
