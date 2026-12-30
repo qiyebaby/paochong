@@ -8,6 +8,7 @@ export interface PosterElement {
   textAlign: 'left' | 'center' | 'right'; opacity: number; zIndex: number;
   showLabel?: boolean; label?: string; labelSize?: number; labelColor?: string;
   showUnit?: boolean; unitSize?: number; lineWidth?: number;
+  visible?: boolean; locked?: boolean;
 }
 export interface PosterBackground { type: 'gradient' | 'image'; from?: string; to?: string; angle?: number; url?: string; overlay?: number; }
 export interface PosterConfig { width: number; height: number; background: PosterBackground; elements: PosterElement[]; }
@@ -102,7 +103,7 @@ export async function renderPoster(canvas: HTMLCanvasElement, config: PosterConf
   if (bg.overlay && bg.overlay > 0) { ctx.fillStyle = `rgba(0,0,0,${Math.min(bg.overlay, 0.8)})`; ctx.fillRect(0, 0, W, H); }
 
   const isBrand = (el: PosterElement) => el.elementId === 'brand' || el.elementId === 'slogan' || /跑虫|PAOCHONG/i.test(el.text ?? '');
-  const elements = [...config.elements].filter(el => showBrand || !isBrand(el)).sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0));
+  const elements = [...config.elements].filter(el => el.visible !== false && (showBrand || !isBrand(el))).sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0));
   for (const el of elements) {
     ctx.save();
     ctx.globalAlpha = el.opacity ?? 1;
@@ -263,6 +264,7 @@ export function parsePosterImport(text: string): PosterImportResult {
       color: color(e.color, '#FFFFFF', warnings, `元素 ${id} `),
       textAlign: ['left', 'center', 'right'].includes(e.textAlign) ? e.textAlign : 'left',
       opacity: num(e.opacity, 1, 0.05, 1), zIndex: num(e.zIndex, 2, -10, 99),
+      visible: e.visible !== false, locked: e.locked === true,
       showLabel: e.showLabel !== false, label: typeof e.label === 'string' ? e.label.slice(0, 30) : '',
       labelSize: num(e.labelSize, 26, 10, 120),
       labelColor: color(e.labelColor, '#E8F5E9', warnings, `元素 ${id} 标签`),
