@@ -381,6 +381,7 @@ public class AiAgentService {
             + "管理员要求批量补全多场时，先 list_races 拿到 raceId 列表再一次调用 propose_complete 传 raceIds；"
             + "要求按月/省份批量更新时调用 batch_update。"
             + "若当前接口不支持 function calling，则只输出 JSON 工具协议：{\"tool\":\"工具名\",\"args\":{...}}，"
+            + "涉及赛事字段时按字段映射理解与展示：" + AiRaceService.FIELD_MAPPING
             + "最终回复输出 {\"final\":\"回复文本\"}。查不到的数据留空不编造。回复用中文，简洁具体，引用真实数字。";
     }
 

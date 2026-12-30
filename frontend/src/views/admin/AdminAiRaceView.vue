@@ -1000,7 +1000,7 @@ details.process-line pre{margin:5px 0 7px 16px;padding:9px 11px;background:var(-
 .field-image img{max-width:340px;max-height:190px;object-fit:contain;border-radius:8px;border:1px solid var(--border)}
 .field-image a{font-size:12px}
 .field-item small{color:var(--muted);font-size:12px}
-.field-value{font-size:14px;font-weight:550;overflow-wrap:anywhere}
+.field-value{font-size:14px;font-weight:550;overflow-wrap:anywhere;white-space:pre-line}
 .field-source{display:flex;gap:10px;font-size:12px;color:var(--muted)}
 .card-actions{display:flex;gap:10px;justify-content:flex-end;align-items:center;margin-top:17px;flex-wrap:wrap}
 .empty{color:var(--muted);font-size:13px;text-align:center;padding:22px 10px}

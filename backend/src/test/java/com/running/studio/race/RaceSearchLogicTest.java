@@ -134,7 +134,7 @@ class RaceSearchLogicTest {
         assertEquals("沙河西路后海二桥（深圳人才公园东门）", f.get("startPoint"));
         assertEquals("海德三道（深圳湾体育中心）", f.get("finishPoint"));
         assertEquals("https://www.szns-marathon.com", f.get("officialWebsite"));
-        assertEquals("半马3小时10分", f.get("cutoffTime"), "取分枪时长不取第二枪钟点");
+        assertEquals("半马：3小时10分", f.get("cutoffTime"), "取分枪时长不取第二枪钟点");
     }
 
     /** 关门时间多种写法 + 起跑时间写法。 */
@@ -143,19 +143,19 @@ class RaceSearchLogicTest {
         var a = RaceSearchService.parseFields(
             "2025横琴马拉松 全程马拉松 半程马拉松 关门时间：半程马拉松 21.0975公里 3小时、马拉松 42.195公里 6小时。第一枪7:30发令。",
             2025, "横琴马拉松", "珠海", "广东");
-        assertEquals("全马6小时、半马3小时", a.get("cutoffTime"));
+        assertEquals("全马：6小时\n半马：3小时", a.get("cutoffTime"));
         assertEquals("07:30", a.get("startTime"));
         // 分枪发令后双值
         var b = RaceSearchService.parseFields(
             "2025横琴马拉松 全程马拉松 半程马拉松 关门时间为分枪发令后6小时15分/3小时15分。比赛时间：2025年12月28日 7:30。",
             2025, "横琴马拉松", "珠海", "广东");
-        assertEquals("全马6小时15分、半马3小时15分", b.get("cutoffTime"));
+        assertEquals("全马：6小时15分\n半马：3小时15分", b.get("cutoffTime"));
         assertEquals("07:30", b.get("startTime"));
         // 分段关门表取终点行，不取 5 公里行
         var c = RaceSearchService.parseFields(
             "2025横琴马拉松 全程马拉松 分段关门时间：5公里 50分钟，10公里 1小时30分，终点 6小时。7时30分发令。",
             2025, "横琴马拉松", "珠海", "广东");
-        assertEquals("全马6小时", c.get("cutoffTime"));
+        assertEquals("全马：6小时", c.get("cutoffTime"));
         assertEquals("07:30", c.get("startTime"));
     }
 
@@ -281,7 +281,7 @@ class RaceSearchLogicTest {
             + "25公里 3小时35分 40公里 5小时45分 42.195公里 6小时。"
             + "报名费：马拉松项目 人民币200元 半程马拉松 人民币200元。";
         var f = RaceSearchService.parseFields(text, 2025, "横琴马拉松", "", "");
-        assertEquals("全马6小时、半马3小时", f.get("cutoffTime"));
+        assertEquals("全马：6小时\n半马：3小时", f.get("cutoffTime"));
         assertTrue(f.get("entryFee").contains("200"), f.get("entryFee"));
         assertEquals("第六届", f.get("edition"));
     }
@@ -309,7 +309,7 @@ class RaceSearchLogicTest {
         assertEquals("珠海", result.fields().get("city"));
         assertEquals("16000", result.fields().get("scale"));
         assertEquals("2025-09-26", result.fields().get("registrationStart"), "官网规程报名日期应覆盖聚合站串值");
-        assertEquals("全马6小时、半马3小时", result.fields().get("cutoffTime"));
+        assertEquals("全马：6小时\n半马：3小时", result.fields().get("cutoffTime"));
         assertTrue(result.fields().get("sourceUrl").contains("hengqinmarathon.com"),
             "核实来源应为组委会官网而非聚合站：" + result.fields().get("sourceUrl"));
     }
@@ -343,7 +343,7 @@ class RaceSearchLogicTest {
         assertEquals("16000", result.fields().get("scale"), "不得混入3月规模14000");
         assertEquals("2025-09-26", result.fields().get("registrationStart"), "不得混入3月报名日期");
         assertEquals("2025横琴人寿保险横琴马拉松", result.fields().get("name"), "全称取最长含保险");
-        assertEquals("全马6小时、半马3小时", result.fields().get("cutoffTime"),
+        assertEquals("全马：6小时\n半马：3小时", result.fields().get("cutoffTime"),
             "规程页已更新为下一届也应补关门时间");
         assertTrue(result.note().contains("同年多场") && result.note().contains("2025-12-28"), result.note());
         // 检索检查锚点：已有日期为3月时只取3月场次
@@ -365,7 +365,7 @@ class RaceSearchLogicTest {
         var g = RaceSearchService.parseFields(
             "2025横琴 人寿 保险 横琴马拉松 全程马拉松 半程马拉松 关门时间：21.0975 公里 3 小时，42.195 公里 6 小时。",
             2025, "横琴马拉松", "", "");
-        assertEquals("全马6小时、半马3小时", g.get("cutoffTime"));
+        assertEquals("全马：6小时\n半马：3小时", g.get("cutoffTime"));
         assertEquals("2025横琴人寿保险横琴马拉松", g.get("name"), "汉字间空格归一化后全称含保险");
     }
 
@@ -418,7 +418,7 @@ class RaceSearchLogicTest {
         assertEquals("2025-09-26", result.fields().get("registrationStart"), "报名须知页深挖报名期");
         assertEquals("2025-10-08", result.fields().get("registrationEnd"));
         assertTrue(result.fields().getOrDefault("entryFee", "").contains("200"), result.fields().toString());
-        assertEquals("全马6小时、半马3小时", result.fields().get("cutoffTime"), "规程页深挖关门");
+        assertEquals("全马：6小时\n半马：3小时", result.fields().get("cutoffTime"), "规程页深挖关门");
         assertEquals("16000", result.fields().get("scale"), "规程页分项相加");
         assertEquals("A", result.fields().get("levelCaa"));
     }

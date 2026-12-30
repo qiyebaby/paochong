@@ -172,7 +172,7 @@ async function execute() {
 .field-image img{max-width:320px;max-height:180px;object-fit:contain;border-radius:8px;border:1px solid var(--border)}
 .field-image a{font-size:12px}
 .field-item small{color:var(--muted);font-size:11.5px}
-.field-value{font-size:13px;overflow-wrap:anywhere}
+.field-value{font-size:13px;overflow-wrap:anywhere;white-space:pre-line}
 .field-source{display:flex;gap:9px;font-size:11.5px;color:var(--muted)}
 .row-list{margin-top:10px;display:flex;flex-direction:column;gap:6px;font-size:12.5px}
 .row-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}

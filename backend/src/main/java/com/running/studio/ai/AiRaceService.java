@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.running.studio.ai.AiModelService.Message;
 import com.running.studio.common.ApiException;
 import com.running.studio.race.CityCoordinates;
+import com.running.studio.race.RaceFieldFormat;
 import com.running.studio.race.RaceImageDownloader;
 import com.running.studio.race.RaceRouteService;
 import com.running.studio.race.RaceSearchService;
@@ -69,12 +70,37 @@ public class AiRaceService {
         FIELDS.put("statusNote", "状态备注");
         FIELDS.put("sourceUrl", "来源链接");
         FIELDS.put("landmark", "地标");
-        FIELDS.put("courseIntro", "赛道介绍");
         FIELDS.put("elevationGain", "累计爬升");
         FIELDS.put("cutoffTime", "关门时间");
         FIELDS.put("intro", "赛事简介");
         FIELDS.put("imageUrl", "宣传主图");
     }
+
+    /**
+     * 字段映射说明（提取/聊天/Agent 共用同一份，Clark 2026-12-30）：
+     * 跟 AI 说清每字段格式、示例与长度上限，AI 按映射返回，后端 validate 再兜底清洗。
+     */
+    static final String FIELD_MAPPING =
+        "【字段映射，必须严格按格式与长度返回，超长会被后端截断或丢弃】"
+        + "name 赛事官方全称含年份（如「2026横琴人寿保险横琴马拉松」，≤200字）；"
+        + "shortName 简称（如「横琴马拉松」，≤100字）；edition 届次（如「第8届」，≤50字）；"
+        + "raceDate/registrationStart/registrationEnd/lotteryDate/paymentDeadline 日期一律 yyyy-MM-dd（如 2026-12-27），报名须早于比赛；"
+        + "startTime 起跑时间 HH:mm（如 07:30，≤20字，分枪只写第一枪）；"
+        + "province 标准省名不带后缀（如 广东、北京，≤50字）；city 城市名（如 珠海，≤50字）；district 区县（如 横琴粤澳深度合作区，≤50字）；countryRegion 国家/地区（如 中国大陆，≤50字）；"
+        + "startPoint/finishPoint 起终点只写地点名（如 横琴金融岛中央公园，≤200字，不要写路线串）；"
+        + "events 只写正式组别顿号分隔（如「全程马拉松、半程马拉松」，欢乐跑/亲子跑不写，≤200字）；"
+        + "scale 正式组别总规模整数（人）；fullScale/halfScale/tenScale 各组别人数整数，totalScale 来源总人数，含欢乐跑时 totalIncludesFunRun=true，不自行拆分；"
+        + "levelWa 世界田联等级（如 金标/精英标/标牌，≤20字）；levelCaa 田协等级只写 A/B/C（≤20字）；"
+        + "statusOverride 仅 延期/取消/抽签中/待缴费 之一（≤20字），正常状态不要填；"
+        + "entryFee 报名费短值：全马半马不同价固定两行「全马：200元/人\\n半马：150元/人」，同价或无区分只一行「200元/人」，每行简短、总长≤50字，不要写缴费说明长句；"
+        + "cutoffTime 关门时间短值：全马半马不同固定两行「全马：6小时\\n半马：3小时」（可带分如 6小时15分），无区分只一行「6小时」，总长≤50字，不要写分枪发令/终点钟点/分段关门等长说明；"
+        + "elevationGain 累计爬升（如 30-50 m，≤50字）；landmark 当地地标名（如 横琴口岸，≤100字）；"
+        + "intro 赛事简介一段80-120字（概括定位/历史/特色，不要罗列服务细节，不要超120字）；"
+        + "不要输出 courseIntro 赛道介绍（已下线）；"
+        + "officialWebsite/registrationUrl/sourceUrl 完整 http(s) 链接（≤500字）；"
+        + "imageUrl 宣传主图、routeMapUrl 官方路线图只给官网图片直链（jpg/png/webp），不要网页链接；"
+        + "statusNote 状态备注一句话（≤500字）。查不到的字段不要输出，不要编造、不要用往年数据冒充本届。";
+
     private static final Set<String> DATE_FIELDS = Set.of(
         "raceDate", "registrationStart", "registrationEnd", "lotteryDate", "paymentDeadline");
     private static final Set<String> URL_FIELDS = Set.of(
@@ -1269,7 +1295,7 @@ public class AiRaceService {
 
     private String chatSystemPrompt() {
         return "你是跑虫（跑步数据平台）管理端的 AI 赛事助手。先像正常聊天助手一样与管理员对话：问候、闲聊和通用问题直接自然回复（action=none），不要强行引导回赛事查询、不要反问赛事名称；马拉松赛事库 race_event 的查询、检索、补全只是你的能力之一，管理员明确提出赛事任务时才使用对应 action。"
-            + "赛事表字段：" + FIELDS + "。业务规则：events 只保留全程马拉松/半程马拉松/10公里正式组别（欢乐跑等不入库）；"
+            + "赛事数据按字段映射理解与回复：" + FIELD_MAPPING + "业务规则：events 只保留正式组别（欢乐跑等不入库）；"
             + "scale 是正式组别总规模，全半分项都知才相加、只知其一留空、含欢乐跑的总人数不分配；"
             + "报名日期须早于比赛日期；查不到的字段留空不编造；赛事状态由报名/比赛日期自动推导"
             + "（未开始/报名中/已截止/已完赛/待官方确认），statusOverride 仅延期/取消/抽签中/待缴费。"
@@ -1558,18 +1584,22 @@ public class AiRaceService {
         if (out.containsKey("statusOverride")
                 && !Set.of("延期", "取消", "抽签中", "待缴费").contains(out.get("statusOverride")))
             out.remove("statusOverride");
-        for (String field : List.of("shortName", "edition", "levelWa", "levelCaa", "landmark",
-                "elevationGain", "cutoffTime"))
-            if (out.containsKey(field) && out.get(field).length() > 100)
-                out.put(field, out.get(field).substring(0, 100));
-        if (out.containsKey("entryFee") && out.get("entryFee").length() > 200)
-            out.put("entryFee", out.get("entryFee").substring(0, 200));
-        if (out.containsKey("courseIntro") && out.get("courseIntro").length() > 1000)
-            out.put("courseIntro", out.get("courseIntro").substring(0, 1000));
-        if (out.containsKey("intro")) {
-            String intro = out.get("intro").replaceAll("\\s+", " ").trim();
-            out.put("intro", intro.length() > 1000 ? intro.substring(0, 1000) : intro);
-        }
+        // 长度上限与 FIELD_MAPPING/数据库列宽对齐，超长截断兜底
+        Map<String, Integer> caps = Map.ofEntries(
+            Map.entry("shortName", 100), Map.entry("edition", 50), Map.entry("startTime", 20),
+            Map.entry("province", 50), Map.entry("city", 50), Map.entry("district", 50),
+            Map.entry("countryRegion", 50), Map.entry("startPoint", 200), Map.entry("finishPoint", 200),
+            Map.entry("events", 200), Map.entry("levelWa", 20), Map.entry("levelCaa", 20),
+            Map.entry("statusOverride", 20), Map.entry("statusNote", 500),
+            Map.entry("landmark", 100), Map.entry("elevationGain", 50));
+        caps.forEach((field, cap) -> {
+            if (out.containsKey(field) && out.get(field).length() > cap)
+                out.put(field, out.get(field).substring(0, cap));
+        });
+        // 关门/报名费统一短格式：有组别区分两行「全马：x\n半马：y」，无区分一行（防 50 字列溢出）
+        if (out.containsKey("cutoffTime")) out.put("cutoffTime", RaceFieldFormat.normalizeCutoff(out.get("cutoffTime")));
+        if (out.containsKey("entryFee")) out.put("entryFee", RaceFieldFormat.normalizeEntryFee(out.get("entryFee")));
+        if (out.containsKey("intro")) out.put("intro", RaceFieldFormat.normalizeIntro(out.get("intro")));
         return new Validated(out, notes);
     }
 
@@ -1707,14 +1737,8 @@ public class AiRaceService {
             ? "你是马拉松赛事数据提取器。你已启用联网搜索：必须先搜索并打开组委会官网、田协、政府体育局等官方页面核实，"
                 + "优先官网规程/报名须知/赛事介绍页；查不到的字段一律不要输出、不要编造、不要用往年数据冒充本届、不要凭记忆作答。"
             : "你是马拉松赛事数据提取器，只能依据下面给出的联网来源提取，来源里没有的字段一律不要输出、不要编造、不要用往年数据冒充本届。")
-            + "对照赛事表全部字段尽量查全。字段名与含义：" + FIELDS + "。日期格式 yyyy-MM-dd；报名日期须早于比赛日期。"
-            + "events 只写正式组别（全程马拉松/半程马拉松/10公里），欢乐跑/亲子跑等不要写进 events。"
-            + "规模：fullScale/halfScale/tenScale 分别填各正式组别人数（来源明确才填），totalScale 填来源给出的总人数，"
-            + "若总人数包含欢乐跑等非正式组别，totalIncludesFunRun=true；不要自行把总人数拆分到组别。"
-            + "province 用标准省名（如广东、北京），city 用城市名（如广州、深圳）；name 用赛事官方全称（含年份）。"
-            + "intro 赛事简介写一段话（100-300字）：依据官网赛事介绍概括赛事定位/历史/特色/赛道亮点，官网无介绍则不要输出、不要自行编造宣传语。"
-            + "imageUrl 宣传主图与 routeMapUrl 官方路线图只给官网页面里的图片直链（以 .jpg/.jpeg/.png/.webp 结尾或明确的图片地址），"
-            + "不要给网页链接、不要给搜索结果缩略图、查不到不要输出。"
+            + "对照赛事表全部字段尽量查全，按下面字段映射的格式、示例与长度上限返回：" + FIELD_MAPPING
+            + "intro 依据官网介绍概括，官网无介绍则不要输出；图片只给官网直链、不要搜索缩略图。"
             + "每个字段在 fieldSources 里标注来源 URL 与可信度：官方确认（组委会官网/田协/政府）/多源一致/单一可靠/非官方/冲突/暂无；"
             + "不同来源说法不一致时把冲突写进 conflicts 并选官方来源的值。只输出 JSON，不要解释。今天是 " + today() + "。";
     }

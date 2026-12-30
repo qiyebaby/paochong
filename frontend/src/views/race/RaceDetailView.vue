@@ -290,13 +290,11 @@ watch(() => props.id, () => { shareOpen.value = false; load(); });
             </button>
           </div>
         </div>
-        <p v-if="race.courseIntro" class="course-intro">{{ race.courseIntro }}</p>
-        <p v-else class="course-intro muted">赛道介绍待官方确认</p>
         <div class="archive-list">
           <div v-for="item in archiveItems" :key="item.label" class="kv-row" :class="{ center: item.center }">
             <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons[item.icon]" /></svg></span>
             <span class="kv-label">{{ item.label }}</span>
-            <strong class="kv-value" :class="{ 'kv-value-center': item.center }"><span v-if="item.center" class="kv-value-block"><span v-for="(line, i) in item.value.split('\n')" :key="i">{{ line }}</span></span><template v-else>{{ item.value }}</template></strong>
+            <strong class="kv-value" :class="{ 'kv-value-center': item.center }"><span class="kv-value-block"><span v-for="(line, i) in item.value.split('\n')" :key="i">{{ line }}</span></span></strong>
           </div>
           <div v-if="race.officialWebsite" class="kv-row">
           <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons.globe" /></svg></span>
@@ -421,8 +419,6 @@ h2{margin:0;font-size:18px}
 .kv-value-block{display:flex;flex-direction:column;align-items:flex-start;width:fit-content;max-width:100%;text-align:left}
 .kv-value-block>span,.kv-value-block>a{display:block;text-align:left}
 .verified{display:block;font-weight:400;color:var(--muted,#84938a);font-size:12px;line-height:1.5}
-.course-intro{margin:12px 0 6px;font-size:14.5px;line-height:1.8;color:var(--text,#26352d)}
-.course-intro.muted{color:var(--muted,#84938a);font-size:13px}
 .detail-columns{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:stretch}
 .route-panel,.profile-panel{display:flex;flex-direction:column;height:100%}
 @media(max-width:1100px){.detail-columns{grid-template-columns:1fr}}

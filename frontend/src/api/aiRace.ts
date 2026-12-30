@@ -107,7 +107,7 @@ export const AI_RACE_FIELDS: { key: string; label: string }[] = [
   { key: 'registrationUrl', label: '官方报名链接' }, { key: 'sourceUrl', label: '核实来源' },
   { key: 'intro', label: '赛事简介' }, { key: 'imageUrl', label: '宣传主图' },
   { key: 'routeMapUrl', label: '官方路线图' }, { key: 'landmark', label: '地标' },
-  { key: 'courseIntro', label: '赛道介绍' }, { key: 'elevationGain', label: '累计爬升' },
+  { key: 'elevationGain', label: '累计爬升' },
   { key: 'cutoffTime', label: '关门时间' }, { key: 'seriesKey', label: '系列标识' },
 ];
 export const aiRaceFieldLabel = (key: string) =>
