@@ -1179,3 +1179,25 @@ CREATE TABLE IF NOT EXISTS ai_operation_log (
   KEY idx_ai_operation_log_race (race_id, created_at),
   KEY idx_ai_operation_log_actor (actor_id, created_at)
 );
+
+-- V012 AI 对话记忆（见 V012__ai_conversation.sql）：会话与消息持久化。
+CREATE TABLE IF NOT EXISTS ai_conversation (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  actor_id BIGINT NOT NULL,
+  title VARCHAR(200) NOT NULL DEFAULT '新对话',
+  summary LONGTEXT,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  KEY idx_ai_conversation_actor (actor_id, updated_at)
+);
+CREATE TABLE IF NOT EXISTS ai_conversation_message (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  conversation_id BIGINT NOT NULL,
+  role VARCHAR(20) NOT NULL,
+  kind VARCHAR(20) NOT NULL DEFAULT 'text',
+  tool_name VARCHAR(80),
+  content LONGTEXT,
+  detail LONGTEXT,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  KEY idx_ai_conv_msg (conversation_id, id)
+);

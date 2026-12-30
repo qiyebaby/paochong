@@ -26,7 +26,8 @@ public class AiModelSettingsService {
     public static final String DEFAULT_ANTHROPIC_BASE = "https://api.anthropic.com";
     public static final int DEFAULT_TIMEOUT_SECONDS = 900;
     public static final int DEFAULT_MAX_RETRIES = 2;
-    public static final double DEFAULT_TEMPERATURE = 0.2;
+    /** 温度默认留空不传：部分模型（如 gpt-6.1-sol）不支持 temperature 参数，传了直接 400。 */
+    public static final Double DEFAULT_TEMPERATURE = null;
     /** 中转站常按 UA 放行（Clark 本地代理实测可用值），默认带此 UA，可在系统配置改。 */
     public static final String DEFAULT_USER_AGENT =
         "codex-tui/0.140.0 (Linux Mint 22.3.0; x86_64) gnome-terminal (codex-tui; 0.140.0)";
@@ -34,17 +35,17 @@ public class AiModelSettingsService {
     private static final String PURPOSE = "AI_MODEL";
 
     record Saved(String format, String baseUrl, String keyCiphertext, String model,
-                 int timeoutSeconds, int maxRetries, double temperature, String userAgent,
+                 int timeoutSeconds, int maxRetries, Double temperature, String userAgent,
                  long revision, Instant updatedAt) {}
     /** 管理端视图：不含 Key 本体，只告诉是否已配置。 */
     public record View(String format, String baseUrl, boolean configured, String model,
-                       int timeoutSeconds, int maxRetries, double temperature, String userAgent,
+                       int timeoutSeconds, int maxRetries, Double temperature, String userAgent,
                        long revision, Instant updatedAt) {}
     /** 后端内部使用（含解密后的 Key），绝不经接口返回、绝不进日志。 */
     public record Config(String format, String baseUrl, String apiKey, String model,
-                         int timeoutSeconds, int maxRetries, double temperature, String userAgent) {
+                         int timeoutSeconds, int maxRetries, Double temperature, String userAgent) {
         public Config(String format, String baseUrl, String apiKey, String model,
-                      int timeoutSeconds, int maxRetries, double temperature) {
+                      int timeoutSeconds, int maxRetries, Double temperature) {
             this(format, baseUrl, apiKey, model, timeoutSeconds, maxRetries, temperature, DEFAULT_USER_AGENT);
         }
         /** 实际发送的 UA：配置为空时用默认中转站放行值。 */
@@ -139,8 +140,8 @@ public class AiModelSettingsService {
         int retries = maxRetries == null ? DEFAULT_MAX_RETRIES : maxRetries;
         if (retries < 0 || retries > 10)
             throw new ApiException(400, "重试次数须在 0–10 之间");
-        double temp = temperature == null ? DEFAULT_TEMPERATURE : temperature;
-        if (temp < 0 || temp > 2)
+        Double temp = temperature; // 留空 = 不传 temperature，部分模型不支持该参数
+        if (temp != null && (temp < 0 || temp > 2))
             throw new ApiException(400, "温度须在 0–2 之间");
         String ua = userAgent == null || userAgent.isBlank() ? DEFAULT_USER_AGENT : userAgent.trim();
         if (ua.length() > 300 || ua.contains("\n") || ua.contains("\r"))
@@ -201,8 +202,8 @@ public class AiModelSettingsService {
     private static int clamp(int value, int min, int max, int fallback) {
         return value < min || value > max ? fallback : value;
     }
-    private static double clampTemperature(double value) {
-        return value < 0 || value > 2 ? DEFAULT_TEMPERATURE : value;
+    private static Double clampTemperature(Double value) {
+        return value == null || value < 0 || value > 2 ? null : value;
     }
     private static boolean blank(String value) { return value == null || value.isBlank(); }
 }

@@ -174,7 +174,7 @@ async function applyComplete() {
 
 // ================= AI 对话（Agent SSE 流式：过程行实时追加、回复逐段渲染） =================
 interface ProcessLine {
-  id: string; kind: 'step' | 'tool' | 'tool_result'; text: string; detail?: string;
+  id: string; kind: 'step' | 'tool' | 'tool_result'; text: string; detail?: string; done?: boolean;
 }
 interface ChatEntry {
   id: string;
@@ -206,17 +206,49 @@ function isTaskIntent(text: string): boolean {
     || (/(马拉松|半马|全马|赛事)/.test(t) && /(20\d\d|广东|上海|北京|江苏|浙江|福建|山东|四川|湖北|湖南|河南|河北|安徽|江西|陕西|重庆|天津)/.test(t));
 }
 let chatAbort: AbortController | undefined;
-onBeforeUnmount(() => chatAbort?.abort());
+// 闲置断开：5 分钟无消息/无事件自动断开链接不占用中转，发消息自动重连；关窗口/离开页面立即取消。
+const IDLE_MS = 5 * 60 * 1000;
+const linkConnected = ref(true);
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
+let idleAborted = false;
+function armIdleTimer() {
+  if (idleTimer) clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    linkConnected.value = false;
+    if (chatting.value) {
+      idleAborted = true;
+      chatAbort?.abort();
+    }
+    toast.warning('已闲置 5 分钟，AI 链接已断开；发送消息将自动重连');
+  }, IDLE_MS);
+}
+function noteChatActivity() { linkConnected.value = true; armIdleTimer(); }
+function disconnectChat() {
+  if (idleTimer) clearTimeout(idleTimer);
+  chatAbort?.abort();
+}
+onMounted(() => {
+  armIdleTimer();
+  window.addEventListener('pagehide', disconnectChat);
+  window.addEventListener('beforeunload', disconnectChat);
+});
+onBeforeUnmount(() => {
+  disconnectChat();
+  window.removeEventListener('pagehide', disconnectChat);
+  window.removeEventListener('beforeunload', disconnectChat);
+});
 async function sendChat() {
   const text = chatInput.value.trim();
   if (!text || chatting.value) return;
   chatInput.value = '';
+  if (!linkConnected.value) toast.success('AI 链接已重新连接');
+  idleAborted = false;
+  noteChatActivity();
   chatTaskActive.value = isTaskIntent(text);
   if (chatTaskActive.value) taskPanelClosed.value = false;
   chatEntries.value = [...chatEntries.value, { id: entryId(), role: 'user', content: text, selected: [] }];
-  const history: AiChatMessage[] = chatEntries.value
-    .filter(e => !e.error && !e.errorText && e.content)
-    .map(e => ({ role: e.role, content: e.content }));
+  // 对话记忆在后端：只发本轮新消息 + 会话 ID，后端拼完整历史上下文（超长摘要+近期）。
+  const history: AiChatMessage[] = [{ role: 'user', content: text }];
   // 先放一条流式占位回复：过程行与正文都实时追加到它上面，长等待也看得见进度。
   chatEntries.value = [...chatEntries.value,
     { id: entryId(), role: 'assistant', content: '', selected: [], process: [], streaming: true }];
@@ -224,7 +256,23 @@ async function sendChat() {
   void scrollChatToBottom();
   chatting.value = true; chatElapsed.start();
   chatAbort = new AbortController();
+  // SSE 结束/错误后过程行收尾：思考状态清理、每行标记完成，不再停在「AI 正在思考…」。
+  const finishProcess = (failed: boolean) => {
+    entry.streaming = false;
+    entry.process = (entry.process ?? []).map(line => ({
+      ...line, done: true,
+      text: line.text.replace(/AI 正在思考…$/, failed ? 'AI 处理结束（失败）' : 'AI 思考完成')
+        .replace(/AI 根据工具结果继续处理（第 (\d+) 轮）…$/,
+          failed ? 'AI 处理结束（失败）' : 'AI 已根据工具结果处理（第 $1 轮）'),
+    }));
+  };
   const onEvent = (event: AiAgentEvent) => {
+    if (event.type === 'heartbeat') return; // 心跳只探活，不算聊天活动、不重置闲置计时
+    noteChatActivity();
+    if (event.type === 'conversation' && event.conversationId) {
+      activeSessionId.value = event.conversationId;
+      return;
+    }
     if (event.type === 'step' || event.type === 'tool' || event.type === 'tool_result') {
       const label = event.type === 'step'
         ? (event.text || event.summary || '')
@@ -232,6 +280,8 @@ async function sendChat() {
       if (label) entry.process = [...(entry.process ?? []),
         { id: entryId(), kind: event.type, text: label, detail: event.detail || undefined }];
       if (event.type !== 'step' && !chatTaskActive.value) { chatTaskActive.value = true; taskPanelClosed.value = false; }
+    } else if (event.type === 'done') {
+      finishProcess(!!entry.errorText);
     } else if (event.type === 'text') {
       entry.content += event.text ?? '';
     } else if (event.type === 'proposal' && event.proposal) {
@@ -247,23 +297,27 @@ async function sendChat() {
     } else if (event.type === 'error') {
       // 错误原文留在对话里红色显示，不只 toast；已流出的正文/过程行保留。
       entry.errorText = event.text || event.summary || event.detail || '请求失败';
+      finishProcess(true);
       toast.error(entry.errorText, 6);
     }
     void scrollChatToBottom();
   };
   try {
-    await agentStream(history, selectedModel.value || undefined, onEvent, chatAbort.signal);
+    await agentStream(history, selectedModel.value || undefined, onEvent, chatAbort.signal, activeSessionId.value || undefined);
     if (!entry.content && !entry.errorText && !entry.cards?.length && !entry.rows?.length)
       entry.content = '（无回复内容）';
   } catch (e) {
-    if ((e as Error)?.name !== 'AbortError' && !entry.errorText) {
+    if ((e as Error)?.name === 'AbortError' && idleAborted && !entry.errorText) {
+      entry.errorText = '已闲置 5 分钟自动断开链接，中转请求已取消。发送消息将自动重连，对话记忆保留。';
+    } else if ((e as Error)?.name !== 'AbortError' && !entry.errorText) {
       entry.errorText = errorMessage(e);
       toast.error(entry.errorText, 6);
     }
   }
   finally {
-    entry.streaming = false;
+    finishProcess(!!entry.errorText);
     chatting.value = false; chatTaskActive.value = false; chatElapsed.stop();
+    void loadSessions(false);
     void scrollChatToBottom();
   }
 }
@@ -289,69 +343,88 @@ async function loadLogs() {
 }
 
 
-// ================= 会话列表（前端本地会话，刷新保留） =================
-interface AiSession { id: string; title: string; updatedAt: number; mode: 'search' | 'complete' | 'chat';
-  prompt: string; chatEntries: ChatEntry[] }
-const SESSION_KEY = 'paochong-ai-race-sessions';
+// ================= 会话列表（后端持久化：刷新/隔天回来恢复同一对话） =================
+interface AiSession { id: string; title: string; updatedAt: string; messageCount: number }
 const sessions = ref<AiSession[]>([]);
 const activeSessionId = ref('');
 const showLogs = ref(false);
-let restoringSession = false;
-function normalizeEntries(entries: ChatEntry[] | undefined): ChatEntry[] {
-  const seen = new Set<string>(); const out: ChatEntry[] = [];
-  (entries ?? []).forEach((e, i) => {
-    const id = e.id || 'legacy-' + i + '-' + e.role;
-    if (seen.has(id)) return; // 恢复时按消息 id 去重，避免重复追加渲染
-    seen.add(id); out.push({ ...e, id, selected: e.selected ?? [], process: e.process ?? [], streaming: false });
-  });
+async function loadSessions(openLatest: boolean) {
+  try {
+    sessions.value = await aiRaceApi.conversations(30);
+    if (openLatest && sessions.value.length && !chatEntries.value.length)
+      await openSession(sessions.value[0]);
+  } catch { /* 会话列表加载失败不阻断聊天，新对话仍可发送 */ }
+}
+function entriesFromStored(messages: import('../../api/aiRace').AiStoredMessage[]): ChatEntry[] {
+  const out: ChatEntry[] = [];
+  let current: ChatEntry | undefined;
+  const ensureAssistant = () => {
+    if (!current) {
+      current = { id: entryId(), role: 'assistant', content: '', selected: [], process: [], streaming: false };
+      out.push(current);
+    }
+    return current;
+  };
+  for (const m of messages) {
+    if (m.role === 'user' && m.kind === 'text') {
+      out.push({ id: 'm' + m.id, role: 'user', content: m.content ?? '', selected: [] });
+      current = undefined;
+    } else if (m.kind === 'tool' || m.kind === 'tool_result') {
+      const entry = ensureAssistant();
+      entry.process = [...(entry.process ?? []), {
+        id: 'm' + m.id, kind: m.kind, done: true,
+        text: m.kind === 'tool' ? (m.content || ('调用工具 ' + (m.toolName ?? '')))
+          : (m.content || '工具执行完成'),
+        detail: m.detail || undefined,
+      }];
+    } else if (m.kind === 'proposal' || m.kind === 'search') {
+      const entry = ensureAssistant();
+      try {
+        const payload = JSON.parse(m.detail || '{}');
+        if (m.kind === 'proposal') {
+          entry.proposalToken = payload.proposalToken ?? payload.token;
+          entry.rows = payload.rows;
+          entry.selected = (payload.rows ?? []).filter(isTrustedRow).map((r: AiProposalRow) => r.field);
+          entry.proposalMessage = payload.message || m.content || undefined;
+        } else {
+          entry.cards = (payload.races ?? []).map((race: AiSearchRace) =>
+            ({ race, creating: false, createdId: null, duplicate: false }));
+          entry.searchMessage = payload.message || m.content || undefined;
+        }
+      } catch { entry.content += m.content ?? ''; }
+    } else if (m.kind === 'error') {
+      ensureAssistant().errorText = m.content ?? '请求失败';
+      current = undefined;
+    } else if (m.role === 'assistant' && m.content) {
+      ensureAssistant().content += m.content;
+      current = undefined;
+    }
+  }
   return out;
 }
-function normalizeSessions(list: AiSession[]): AiSession[] {
-  const seen = new Set<string>(); const out: AiSession[] = [];
-  for (const item of list ?? []) {
-    if (!item?.id || seen.has(item.id)) continue;
-    seen.add(item.id); out.push({ ...item, chatEntries: normalizeEntries(item.chatEntries) });
-  }
-  return out.slice(0, 30);
-}
-function persistSessions() {
-  try { localStorage.setItem(SESSION_KEY, JSON.stringify(sessions.value.slice(0, 30))); } catch { /* 本地存储不可用时忽略 */ }
-}
-function snapshotSession() {
-  const title = (chatEntries.value.find(e => e.role === 'user')?.content || prompt.value || '新对话').slice(0, 24);
-  const current: AiSession = { id: activeSessionId.value || String(Date.now()), title,
-    updatedAt: Date.now(), mode: activeTab.value, prompt: prompt.value,
-    // 过程行详情截断后落本地，避免长工具输出撑爆 localStorage；页面内仍看完整版。
-    chatEntries: normalizeEntries((JSON.parse(JSON.stringify(chatEntries.value)) as ChatEntry[])
-      .map(e => ({ ...e, process: (e.process ?? []).map(line =>
-        ({ ...line, detail: line.detail ? line.detail.slice(0, 4000) : undefined })) }))) };
-  activeSessionId.value = current.id;
-  sessions.value = [current, ...sessions.value.filter(s => s.id !== current.id)].slice(0, 30);
-  persistSessions();
-}
 function newSession() {
-  restoringSession = true;
-  activeSessionId.value = String(Date.now());
+  activeSessionId.value = '';
   chatEntries.value = []; chatInput.value = ''; prompt.value = '';
   searchResult.value = undefined; searchCards.value = []; proposal.value = undefined; taskPanelClosed.value = false;
   activeTab.value = 'chat';
-  void nextTick(() => { restoringSession = false; });
 }
-function openSession(session: AiSession) {
-  restoringSession = true; // 恢复期间不触发快照，避免会话被重复保存/置顶
-  activeSessionId.value = session.id;
-  activeTab.value = session.mode;
-  prompt.value = session.prompt || '';
-  chatEntries.value = normalizeEntries(JSON.parse(JSON.stringify(session.chatEntries || [])) as ChatEntry[]);
-  searchResult.value = undefined; searchCards.value = []; proposal.value = undefined;
-  void nextTick(() => { restoringSession = false; void scrollChatToBottom(); });
+async function openSession(session: AiSession) {
+  try {
+    const detail = await aiRaceApi.conversation(session.id);
+    activeSessionId.value = detail.id;
+    activeTab.value = 'chat';
+    chatEntries.value = entriesFromStored(detail.messages);
+    searchResult.value = undefined; searchCards.value = []; proposal.value = undefined;
+    void scrollChatToBottom();
+  } catch (e) { toast.error(errorMessage(e)); }
 }
-function removeSession(id: string) {
-  sessions.value = sessions.value.filter(s => s.id !== id);
-  persistSessions();
-  if (activeSessionId.value === id) newSession();
+async function removeSession(id: string) {
+  try {
+    await aiRaceApi.deleteConversation(id);
+    sessions.value = sessions.value.filter(s => s.id !== id);
+    if (activeSessionId.value === id) newSession();
+  } catch (e) { toast.error(errorMessage(e)); }
 }
-watch([chatEntries, prompt, activeTab], () => { if (!restoringSession && (chatEntries.value.length || prompt.value)) snapshotSession(); }, { deep: true });
 
 // ================= 快捷卡片 =================
 const quickCards = [
@@ -472,7 +545,7 @@ function renderMarkdown(text: string): string {
 }
 
 onMounted(() => {
-  try { sessions.value = normalizeSessions(JSON.parse(localStorage.getItem(SESSION_KEY) || '[]') as AiSession[]); } catch { sessions.value = []; }
+  void loadSessions(true); // 恢复最近对话，隔天回来接着聊
   void loadModel(); void loadRaces(); void loadLogs();
 });
 </script>
@@ -494,7 +567,7 @@ onMounted(() => {
           <button class="session-open" @click="openSession(s)"><span class="dot" />{{ s.title }}</button>
           <button class="session-remove" title="删除会话" @click="removeSession(s.id)">×</button>
         </div>
-        <p v-if="!sessions.length" class="session-empty">暂无历史对话，发送第一条指令后会自动保存。</p>
+        <p v-if="!sessions.length" class="session-empty">暂无历史对话，发送第一条指令后会保存在后端。</p>
       </div>
     </aside>
 
@@ -507,6 +580,9 @@ onMounted(() => {
         </div>
         <span v-if="model" class="tag" :class="configured ? 'success' : 'warn'">
           {{ configured ? '模型已配置' + (selectedModel ? ' · 当前 ' + selectedModel : model.model ? ' · ' + model.model : '') : '模型未配置' }}
+        </span>
+        <span class="tag" :class="linkConnected ? 'success' : 'neutral'">
+          {{ linkConnected ? '链接已连接' : '链接已断开（闲置）· 发消息自动重连' }}
         </span>
       </div>
 
@@ -628,12 +704,12 @@ onMounted(() => {
               <div class="msg-name">跑虫 AI <span v-if="entry.streaming" class="thinking"><i /><i /><i /></span></div>
               <div v-if="entry.process?.length" class="process-lines">
                 <template v-for="line in entry.process" :key="line.id">
-                  <details v-if="line.detail" class="process-line" :class="line.kind">
-                    <summary><span class="process-mark">{{ line.kind === 'tool' ? '▸' : line.kind === 'tool_result' ? '✓' : '›' }}</span>{{ line.text }}</summary>
+                  <details v-if="line.detail" class="process-line" :class="[line.kind, { done: line.done }]">
+                    <summary><span class="process-mark">{{ line.done || line.kind === 'tool_result' ? '✓' : line.kind === 'tool' ? '▸' : '›' }}</span>{{ line.text }}</summary>
                     <pre>{{ line.detail }}</pre>
                   </details>
-                  <div v-else class="process-line" :class="line.kind">
-                    <span class="process-mark">{{ line.kind === 'tool' ? '▸' : line.kind === 'tool_result' ? '✓' : '›' }}</span>{{ line.text }}
+                  <div v-else class="process-line" :class="[line.kind, { done: line.done }]">
+                    <span class="process-mark">{{ line.done || line.kind === 'tool_result' ? '✓' : line.kind === 'tool' ? '▸' : '›' }}</span>{{ line.text }}
                   </div>
                 </template>
               </div>
@@ -811,6 +887,8 @@ onMounted(() => {
 .process-line{display:block}
 .process-line.tool{color:var(--text)}
 .process-line.tool_result{color:var(--green)}
+.process-line.done{color:var(--muted)}
+.process-line.done .process-mark{color:var(--green)}
 .process-mark{display:inline-block;width:16px;flex-shrink:0}
 details.process-line summary{cursor:pointer;list-style:none}
 details.process-line summary::-webkit-details-marker{display:none}

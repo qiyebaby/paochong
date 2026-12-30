@@ -101,7 +101,7 @@ public class AiModelService {
             throw new ApiException(503, "AI 模型未配置（"
                 + (config == null ? "尚未填写接口地址、API Key 与模型名称" : config.missingReason())
                 + "），请先在系统配置的「AI 模型」里填写后再用");
-        Options options = new Options(jsonMode, true, true);
+        Options options = initialOptions(config, jsonMode);
         int maxAttempts = config.maxRetries() + 1;
         Exception lastError = null;
         for (int attempt = 1; attempt <= maxAttempts; ) {
@@ -110,6 +110,8 @@ public class AiModelService {
             try {
                 response = sendLogged("对话", config, request);
             } catch (Exception error) {
+                if (error instanceof InterruptedException || Thread.currentThread().isInterrupted())
+                    throw new ApiException(499, "AI 请求已取消（页面关闭或闲置断开），中转连接已释放");
                 lastError = error;
                 log.warn("AI 模型请求失败（第 {}/{} 次）: {}", attempt, maxAttempts, describe(error));
                 if (attempt >= maxAttempts) break;
@@ -134,6 +136,7 @@ public class AiModelService {
                 if (!downgraded.equals(options)) {
                     log.warn("AI 模型接口返回 400（{}），降级可选字段后重试：{}", detail, downgraded);
                     options = downgraded;
+                    rememberDowngrade(config, options);
                     continue;
                 }
             }
@@ -314,19 +317,54 @@ public class AiModelService {
         return models;
     }
 
-    /** 可选请求字段开关：中转站不支持时逐项关闭。 */
-    record Options(boolean responseFormat, boolean temperature, boolean maxTokens) {
-        boolean any() { return responseFormat || temperature || maxTokens; }
+    /** 可选请求字段开关：中转站/模型不支持时逐项关闭（400 指向哪个参数就去掉哪个重试）。 */
+    record Options(boolean responseFormat, boolean temperature, boolean maxTokens,
+                   boolean stream, boolean toolChoice) {
+        Options(boolean responseFormat, boolean temperature, boolean maxTokens) {
+            this(responseFormat, temperature, maxTokens, true, true);
+        }
+        boolean any() { return responseFormat || temperature || maxTokens || stream || toolChoice; }
+        /** 400 详情指向具体参数时只关那一项；指向不明的未知 400 一次关全部可选字段。 */
         Options downgrade(String detail) {
             String d = detail == null ? "" : detail.toLowerCase();
-            if (responseFormat && (d.contains("response_format") || d.contains("text.format") || d.contains("json_object") || d.contains("json mode")))
-                return new Options(false, temperature, maxTokens);
             if (temperature && d.contains("temperature"))
-                return new Options(responseFormat, false, maxTokens);
+                return new Options(responseFormat, false, maxTokens, stream, toolChoice);
+            if (responseFormat && (d.contains("response_format") || d.contains("text.format") || d.contains("json_object") || d.contains("json mode")))
+                return new Options(false, temperature, maxTokens, stream, toolChoice);
             if (maxTokens && (d.contains("max_tokens") || d.contains("max_completion_tokens") || d.contains("max_output_tokens") || d.contains("max output")))
-                return new Options(responseFormat, temperature, false);
-            return new Options(false, false, false);
+                return new Options(responseFormat, temperature, false, stream, toolChoice);
+            if (toolChoice && d.contains("tool_choice"))
+                return new Options(responseFormat, temperature, maxTokens, stream, false);
+            if (stream && d.contains("stream"))
+                return new Options(responseFormat, temperature, maxTokens, false, toolChoice);
+            return new Options(false, false, false, false, false);
         }
+        Options intersect(Options other) {
+            return new Options(responseFormat && other.responseFormat, temperature && other.temperature,
+                maxTokens && other.maxTokens, stream && other.stream, toolChoice && other.toolChoice);
+        }
+    }
+
+    /** 已确认不支持的可选参数（按接口形式+地址+模型记住，后续请求直接不传，不再每轮先吃一个 400）。 */
+    private static final Map<String, Options> UNSUPPORTED_OPTIONS = new ConcurrentHashMap<>();
+
+    private static String optionsKey(Config config) {
+        return config.format() + "|" + AiModelSettingsService.normalizeBase(config.baseUrl())
+            + "|" + config.model();
+    }
+
+    /** 初始可选字段：温度配置为空不传；已确认不支持的参数直接关掉。 */
+    static Options initialOptions(Config config, boolean jsonMode) {
+        Options options = new Options(jsonMode, config.temperature() != null, true);
+        Options cached = UNSUPPORTED_OPTIONS.get(optionsKey(config));
+        return cached == null ? options : options.intersect(cached);
+    }
+
+    /** 测试隔离：清掉已记住的不支持参数。 */
+    static void clearUnsupportedOptions() { UNSUPPORTED_OPTIONS.clear(); }
+
+    private static void rememberDowngrade(Config config, Options options) {
+        UNSUPPORTED_OPTIONS.merge(optionsKey(config), options, Options::intersect);
     }
 
     /** 测试连接结果：不含 Key，只回状态、耗时、实际请求地址与中转站返回摘要。 */
@@ -343,11 +381,24 @@ public class AiModelService {
                 "尚未配置完整：" + (config == null ? "接口地址、API Key 与模型名称" : config.missingReason()));
         String endpoint = endpoint(config.baseUrl(), config.format());
         try {
-            Request request = buildRequest(config,
-                List.of(Message.user("ping，请只回复 pong")), new Options(false, false, true), 16, json);
-            Request timed = new Request("POST", request.url(), request.headers(), request.body(),
-                PROBE_BUDGET_SECONDS, true);
-            Response response = sendLogged("测试连接", config, timed);
+            Options options = initialOptions(config, false);
+            // 测试连接不带 temperature（探活只验连通），其余可选字段 400 时降级重试。
+            options = new Options(false, false, options.maxTokens(), options.stream(), options.toolChoice());
+            Request request;
+            Response response;
+            while (true) {
+                request = buildRequest(config,
+                    List.of(Message.user("ping，请只回复 pong")), options, 16, json);
+                Request timed = new Request("POST", request.url(), request.headers(), request.body(),
+                    PROBE_BUDGET_SECONDS, true);
+                response = sendLogged("测试连接", config, timed);
+                if (response.status() != 400 || !options.any()) break;
+                Options downgraded = options.downgrade(errorDetail(response.body(), json));
+                if (downgraded.equals(options)) break;
+                log.warn("测试连接 400，降级可选字段后重试：{}", downgraded);
+                options = downgraded;
+                rememberDowngrade(config, options);
+            }
             long elapsed = System.currentTimeMillis() - began;
             if (response.status() >= 200 && response.status() < 300) {
                 String text = parseResponse(config.format(), response.body(), json);
@@ -379,6 +430,14 @@ public class AiModelService {
         String d = detail == null ? "" : detail.toLowerCase();
         return d.contains("no available channel") || d.contains("model_not_found")
             || d.contains("not configured for any group");
+    }
+
+    /** 400 是否指向可选请求参数（指向则去掉该参数重试，而不是直接失败/放弃工具）。 */
+    static boolean mentionsOptionalParam(String detail) {
+        String d = detail == null ? "" : detail.toLowerCase();
+        return d.contains("temperature") || d.contains("response_format") || d.contains("text.format")
+            || d.contains("max_tokens") || d.contains("max_completion_tokens")
+            || d.contains("max_output_tokens") || d.contains("tool_choice") || d.contains("stream");
     }
 
     private static String httpHint(int status) {
@@ -455,28 +514,45 @@ public class AiModelService {
             throw new ApiException(503, "AI 模型未配置，请先在系统配置的「AI 模型」里填写后再用");
         if (!AiModelSettingsService.FORMAT_RESPONSES.equals(config.format()) || tools == null || tools.isEmpty())
             return new AgentReply(chat(messages, false, modelOverride), List.of(), true);
-        Request request = buildRequest(config, messages, new Options(false, true, true), MAX_TOKENS, json, tools);
-        Response response;
-        try { response = sendLogged("Agent", config, request); }
-        catch (Exception error) {
-            throw new ApiException(502, "AI 中转请求异常\n请求地址：" + request.url()
-                + "\n模型：" + config.model() + "\n异常原文：" + redact(exceptionChain(error), config));
+        Options options = initialOptions(config, false);
+        while (true) {
+            Request request = buildRequest(config, messages, options, MAX_TOKENS, json, tools);
+            Response response;
+            try { response = sendLogged("Agent", config, request); }
+            catch (Exception error) {
+                if (error instanceof InterruptedException || Thread.currentThread().isInterrupted())
+                    throw new ApiException(499, "AI 请求已取消（页面关闭或闲置断开），中转连接已释放");
+                throw new ApiException(502, "AI 中转请求异常\n请求地址：" + request.url()
+                    + "\n模型：" + config.model() + "\n异常原文：" + redact(exceptionChain(error), config));
+            }
+            int status = response.status();
+            if (status >= 200 && status < 300) {
+                List<ToolCall> calls = parseToolCalls(response.body(), json);
+                String text = null;
+                try { text = parseResponse(config.format(), response.body(), json); } catch (Exception ignored) {}
+                return new AgentReply(text, calls, false);
+            }
+            String detail = errorDetail(response.body(), json);
+            // 400 指向可选参数（如 temperature 不支持）：去掉该参数重试，并记住后续轮次直接不传。
+            // 必须排在 tools 不支持判定之前：tool_choice 也是可选参数，先降级它再谈放弃 function calling。
+            if (status == 400 && options.any()
+                    && mentionsOptionalParam(detail)) {
+                Options downgraded = options.downgrade(detail);
+                if (!downgraded.equals(options)) {
+                    log.warn("Agent 接口返回 400（{}），降级可选字段后重试：{}", detail, downgraded);
+                    options = downgraded;
+                    rememberDowngrade(config, options);
+                    continue;
+                }
+            }
+            if (status == 400 && detail.toLowerCase().matches(".*(tool|function).*")) {
+                log.warn("中转不支持 function calling（{}），降级 JSON 工具协议", detail);
+                return new AgentReply(null, List.of(), true);
+            }
+            throw new ApiException(502, "中转站返回 HTTP " + status
+                + "\n请求地址：" + request.url() + "\n模型：" + config.model()
+                + "\n中转返回原文：" + redact(response.body(), config) + httpHint(status));
         }
-        int status = response.status();
-        if (status >= 200 && status < 300) {
-            List<ToolCall> calls = parseToolCalls(response.body(), json);
-            String text = null;
-            try { text = parseResponse(config.format(), response.body(), json); } catch (Exception ignored) {}
-            return new AgentReply(text, calls, false);
-        }
-        String detail = errorDetail(response.body(), json);
-        if (status == 400 && detail.toLowerCase().matches(".*(tool|function).*")) {
-            log.warn("中转不支持 function calling（{}），降级 JSON 工具协议", detail);
-            return new AgentReply(null, List.of(), true);
-        }
-        throw new ApiException(502, "中转站返回 HTTP " + status
-            + "\n请求地址：" + request.url() + "\n模型：" + config.model()
-            + "\n中转返回原文：" + redact(response.body(), config) + httpHint(status));
     }
 
     /** 解析 Responses function_call：SSE 的 output_item.done / response.completed 与非流式 output 数组。 */
@@ -535,8 +611,8 @@ public class AiModelService {
             headers.put("OpenAI-Beta", "responses=v1");
         ObjectNode body = json.createObjectNode();
         body.put("model", config.model());
-        if (options.temperature()) body.put("temperature", config.temperature());
-        body.put("stream", true); // 中转站可能只放行流式，流式接收后聚合完整文本
+        if (options.temperature() && config.temperature() != null) body.put("temperature", config.temperature());
+        body.put("stream", options.stream()); // 中转站可能只放行流式，流式接收后聚合完整文本；不支持时 400 降级关掉
         if (AiModelSettingsService.FORMAT_ANTHROPIC.equals(config.format())) {
             // 双带兼容中转站：官方认 x-api-key，不少中转只认 Bearer。
             headers.put("x-api-key", config.apiKey());
@@ -578,7 +654,7 @@ public class AiModelService {
                 };
                 arr.addObject().put("role", role).put("content", m.content());
             }
-            if (tools != null && !tools.isEmpty()) { body.set("tools", tools); body.put("tool_choice", "auto"); }
+            if (tools != null && !tools.isEmpty()) { body.set("tools", tools); if (options.toolChoice()) body.put("tool_choice", "auto"); }
             if (options.responseFormat())
                 body.putObject("text").putObject("format").put("type", "json_object");
             if (options.maxTokens() && maxTokens < MAX_TOKENS) body.put("max_output_tokens", maxTokens);
@@ -876,12 +952,46 @@ public class AiModelService {
                 .setReadTimeout(timeout);
             if (!"GET".equalsIgnoreCase(request.method()))
                 http.body(request.body() == null ? "" : request.body());
-            try (cn.hutool.http.HttpResponse response = http.execute()) {
-                Map<String, String> responseHeaders = new LinkedHashMap<>();
-                response.headers().forEach((name, values) ->
-                    responseHeaders.put(name, String.join(", ", values)));
-                return new Response(response.getStatus(), response.body(), responseHeaders);
-            } catch (Exception error) {
+            // 可取消传输：工作线程发请求读响应，主线程轮询中断信号；
+            // 页面关闭/闲置断开时中断主线程，这里关闭响应断开中转连接，不再一直占用。
+            java.util.concurrent.atomic.AtomicReference<cn.hutool.http.HttpResponse> live =
+                new java.util.concurrent.atomic.AtomicReference<>();
+            java.util.concurrent.atomic.AtomicReference<Response> result =
+                new java.util.concurrent.atomic.AtomicReference<>();
+            java.util.concurrent.atomic.AtomicReference<Exception> failure =
+                new java.util.concurrent.atomic.AtomicReference<>();
+            Thread worker = new Thread(() -> {
+                try (cn.hutool.http.HttpResponse response = http.executeAsync()) {
+                    live.set(response);
+                    Map<String, String> responseHeaders = new LinkedHashMap<>();
+                    response.headers().forEach((name, values) ->
+                        responseHeaders.put(name, String.join(", ", values)));
+                    result.set(new Response(response.getStatus(), response.body(), responseHeaders));
+                } catch (Exception error) {
+                    failure.set(error);
+                }
+            }, "ai-relay-http");
+            worker.setDaemon(true);
+            worker.start();
+            try {
+                while (worker.isAlive()) {
+                    worker.join(100);
+                    if (Thread.currentThread().isInterrupted()) {
+                        cn.hutool.http.HttpResponse response = live.get();
+                        if (response != null) try { response.close(); } catch (Exception ignored) {}
+                        worker.interrupt();
+                        log.info("AI 中转请求已取消，连接已断开释放：{}", request.url());
+                        throw new InterruptedException("AI 请求已取消");
+                    }
+                }
+            } catch (InterruptedException cancelled) {
+                cn.hutool.http.HttpResponse response = live.get();
+                if (response != null) try { response.close(); } catch (Exception ignored) {}
+                worker.interrupt();
+                throw cancelled;
+            }
+            if (failure.get() != null) {
+                Exception error = failure.get();
                 // 解包 Hutool 异常：握手/超时/连接异常原样抛出，供降级与分类。
                 for (Throwable t = error; t != null; t = t.getCause()) {
                     if (t instanceof SSLHandshakeException handshake) throw handshake;
@@ -893,6 +1003,7 @@ public class AiModelService {
                 }
                 throw error;
             }
+            return result.get();
         }
 
         private HttpClient client(URI uri, TlsProfile profile, boolean probe) throws Exception {

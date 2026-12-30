@@ -12,11 +12,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /** AI 模型层：两种接口形式请求构造/响应解析（mock transport）、JSON 提取容错、未配置报错、重试。 */
 class AiModelServiceTest {
     private final ObjectMapper json = new ObjectMapper();
+
+    @BeforeEach void clearOptionCache() { AiModelService.clearUnsupportedOptions(); }
 
     private Config openAi(String baseUrl) {
         return new Config("OPENAI", baseUrl, "sk-test", "gpt-x", 30, 2, 0.2);
@@ -389,5 +392,42 @@ class AiModelServiceTest {
             "content-type", "text/event-stream", "set-cookie", "session=abc"));
         assertTrue(headers.contains("text/event-stream"));
         assertFalse(headers.contains("session=abc"));
+    }
+
+    @Test void agentTemperatureUnsupportedDowngradesAndRemembers() throws Exception {
+        // Clark 实测：gpt-6.1-sol Responses 400 Unsupported parameter temperature。
+        // Agent 路径须去掉 temperature 重试，且记住后下一轮直接不传。
+        List<Request> sent = new ArrayList<>();
+        AiModelService service = new AiModelService(
+            () -> new Config("RESPONSES", "https://relay-temp.example.com", "sk-test",
+                "gpt-temp-unsupported", 900, 0, 0.2), json,
+            request -> {
+                sent.add(request);
+                if (request.body().contains("\"temperature\""))
+                    return new Response(400, "{\"error\":{\"message\":\"Unsupported parameter: 'temperature' is not supported with this model.\",\"type\":\"invalid_request_error\",\"param\":\"temperature\",\"code\":null}}");
+                return new Response(200,
+                    "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\ndata: [DONE]\n");
+            });
+        var tools = json.createArrayNode();
+        tools.addObject().put("type", "function").put("name", "list_races");
+        var reply = service.chatAgent(List.of(Message.user("hi")), tools, null);
+        assertEquals("ok", reply.text());
+        assertEquals(2, sent.size(), "400 后去掉 temperature 重试一次");
+        assertFalse(json.readTree(sent.get(1).body()).has("temperature"));
+        service.chatAgent(List.of(Message.user("again")), tools, null);
+        assertEquals(3, sent.size(), "记住不支持后下一轮直接不传，不再先吃 400");
+        assertFalse(json.readTree(sent.get(2).body()).has("temperature"));
+    }
+
+    @Test void nullTemperatureNotSentByDefault() throws Exception {
+        List<Request> sent = new ArrayList<>();
+        AiModelService service = new AiModelService(
+            () -> new Config("RESPONSES", "https://relay-temp.example.com", "sk-test",
+                "gpt-temp-null", 900, 0, null), json,
+            request -> { sent.add(request); return new Response(200,
+                "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\ndata: [DONE]\n"); });
+        assertEquals("ok", service.chat(List.of(Message.user("hi")), false));
+        assertFalse(json.readTree(sent.get(0).body()).has("temperature"),
+            "温度配置为空时请求不带 temperature");
     }
 }

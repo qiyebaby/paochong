@@ -7,12 +7,12 @@ export type AiModelFormat = 'OPENAI' | 'RESPONSES' | 'ANTHROPIC';
 
 export interface AiModelSettings {
   format: AiModelFormat; baseUrl: string; configured: boolean; model: string;
-  timeoutSeconds: number; maxRetries: number; temperature: number; userAgent: string;
+  timeoutSeconds: number; maxRetries: number; temperature: number | null; userAgent: string;
   revision: number; updatedAt: string | null;
 }
 export interface AiModelSettingsInput {
   format: AiModelFormat; baseUrl: string; apiKey: string; clearKey?: boolean; model: string;
-  timeoutSeconds: number; maxRetries: number; temperature: number; userAgent: string; revision: number;
+  timeoutSeconds: number; maxRetries: number; temperature: number | null; userAgent: string; revision: number;
 }
 
 export interface AiRaceSource { title: string; url: string; official: boolean }
@@ -128,14 +128,28 @@ export const aiRaceApi = {
   chat: (messages: AiChatMessage[], model?: string) =>
     send<AiChatResult>('POST', '/admin/ai-race/chat', { messages, model: model || undefined }, { timeout: AI_TIMEOUT }),
   logs: (limit = 20) => get<AiRaceLog[]>('/admin/ai-race/logs?limit=' + limit),
+  // 对话记忆：后端持久化会话与消息，刷新/隔天恢复同一对话。
+  conversations: (limit = 30) => get<AiConversationSummary[]>('/admin/ai-race/conversations?limit=' + limit),
+  conversation: (id: string) => get<AiConversationDetail>('/admin/ai-race/conversations/' + encodeURIComponent(id)),
+  deleteConversation: (id: string) => send<boolean>('DELETE', '/admin/ai-race/conversations/' + encodeURIComponent(id)),
 };
+
+export interface AiConversationSummary { id: string; title: string; updatedAt: string; messageCount: number }
+export interface AiStoredMessage {
+  id: string; role: string; kind: string; toolName?: string | null;
+  content?: string | null; detail?: string | null; createdAt: string;
+}
+export interface AiConversationDetail {
+  id: string; title: string; updatedAt: string; messages: AiStoredMessage[];
+}
 
 /** AI 接管 Agent 流式事件（POST /api/admin/ai-race/agent/stream，SSE）。 */
 export interface AiAgentProposal {
   proposalToken: string; raceId: number; message: string; rows: AiProposalRow[];
 }
 export interface AiAgentEvent {
-  type: 'step' | 'tool' | 'tool_result' | 'text' | 'proposal' | 'search' | 'error' | 'done';
+  type: 'step' | 'tool' | 'tool_result' | 'text' | 'proposal' | 'search' | 'error' | 'done' | 'conversation' | 'heartbeat';
+  conversationId?: string;
   text?: string; tool?: string; summary?: string; detail?: string;
   proposal?: AiAgentProposal; search?: AiSearchResult;
 }
@@ -150,6 +164,7 @@ export async function agentStream(
   model: string | undefined,
   onEvent: (event: AiAgentEvent) => void,
   signal?: AbortSignal,
+  conversationId?: string,
 ): Promise<void> {
   const csrfRes = await fetch('/api/auth/csrf', { credentials: 'include', headers: { Accept: 'application/json' }, signal });
   const csrf = await csrfRes.json().catch(() => null) as
@@ -164,7 +179,7 @@ export async function agentStream(
       Accept: 'text/event-stream',
       [csrf.data.headerName]: csrf.data.token,
     },
-    body: JSON.stringify({ messages, model: model || undefined }),
+    body: JSON.stringify({ messages, model: model || undefined, conversationId: conversationId || undefined }),
   });
   if (res.status === 401) window.dispatchEvent(new Event('studio-session-expired'));
   if (res.status === 403) window.dispatchEvent(new Event('studio-permissions-changed'));

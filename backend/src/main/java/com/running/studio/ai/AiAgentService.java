@@ -30,37 +30,122 @@ public class AiAgentService {
 
     /** 流式事件：step/tool/tool_result/text/proposal/search/error/done。 */
     public record AgentEvent(String type, String text, String tool, String summary,
-                             String detail, Object proposal, Object search) {
+                             String detail, Object proposal, Object search, String conversationId) {
         static AgentEvent of(String type, String text) {
-            return new AgentEvent(type, text, null, null, null, null, null);
+            return new AgentEvent(type, text, null, null, null, null, null, null);
+        }
+        static AgentEvent conversation(long id) {
+            return new AgentEvent("conversation", null, null, null, null, null, null, String.valueOf(id));
         }
     }
 
     private final AiModelService model;
     private final AiRaceService aiRace;
     private final ObjectMapper json;
+    private final AiConversationService conversations;
 
     public AiAgentService(AiModelService model, AiRaceService aiRace, ObjectMapper json) {
+        this(model, aiRace, json, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public AiAgentService(AiModelService model, AiRaceService aiRace, ObjectMapper json,
+                          AiConversationService conversations) {
         this.model = model;
         this.aiRace = aiRace;
         this.json = json;
+        this.conversations = conversations;
     }
 
     public void run(List<Message> messages, long actor, String modelOverride,
                     Consumer<AgentEvent> emit) {
+        run(messages, actor, modelOverride, null, emit);
+    }
+
+    /**
+     * 带对话记忆运行：会话与消息后端持久化，每轮上下文 = 后端完整历史（超长摘要+近期）
+     * + 本轮新消息；工具调用/结果、确认卡、检索候选、错误原文全部落库，刷新/隔天恢复。
+     * conversationId 为空新建会话（前端传来的历史一并导入，兼容旧本地会话迁移）。
+     */
+    public void run(List<Message> messages, long actor, String modelOverride,
+                    Long conversationId, Consumer<AgentEvent> emit) {
+        long convId = -1;
+        Consumer<AgentEvent> out = emit;
         try {
-            runLoop(messages, actor, modelOverride, emit);
+            List<Message> contextInput = messages;
+            if (conversations != null) {
+                boolean created = conversationId == null;
+                convId = created ? conversations.create(actor, firstUserText(messages)) : conversationId;
+                if (!created) conversations.requireOwned(actor, convId);
+                emit.accept(AgentEvent.conversation(convId));
+                if (created) {
+                    for (Message m : messages == null ? List.<Message>of() : messages)
+                        if (m != null && m.content() != null && !m.content().isBlank()
+                                && ("user".equals(m.role()) || "assistant".equals(m.role())))
+                            conversations.append(convId, m.role(), "text", null, m.content(), null);
+                } else {
+                    String latest = lastUserText(messages);
+                    if (latest == null || latest.isBlank()) throw new ApiException(400, "请先输入问题");
+                    conversations.append(convId, "user", "text", null, latest, null);
+                }
+                contextInput = conversations.contextMessages(actor, convId);
+                final long persistId = convId;
+                out = event -> { persist(persistId, event); emit.accept(event); };
+            }
+            String finalText = runLoop(contextInput, actor, modelOverride, out);
+            if (conversations != null && finalText != null && !finalText.isBlank())
+                conversations.append(convId, "assistant", "text", null, finalText, null);
         } catch (ApiException error) {
-            emit.accept(AgentEvent.of("error", error.getMessage()));
+            if (error.getStatus() == 499 || Thread.currentThread().isInterrupted()) {
+                log.info("AI Agent 已取消（页面关闭或闲置断开），停止执行并释放中转连接");
+                return;
+            }
+            out.accept(AgentEvent.of("error", error.getMessage()));
         } catch (Exception error) {
             log.error("AI Agent 执行异常", error);
-            emit.accept(AgentEvent.of("error", "AI 执行异常\n异常原文：" + AiModelService.exceptionChain(error)));
+            out.accept(AgentEvent.of("error", "AI 执行异常\n异常原文：" + AiModelService.exceptionChain(error)));
         } finally {
             emit.accept(AgentEvent.of("done", ""));
         }
     }
 
-    private void runLoop(List<Message> messages, long actor, String modelOverride,
+    /** 事件落库：工具/结果/确认卡/候选/错误进消息表，恢复时原样重现并参与后续上下文。 */
+    private void persist(long convId, AgentEvent event) {
+        try {
+            switch (event.type()) {
+                case "tool" -> conversations.append(convId, "assistant", "tool", event.tool(),
+                    event.text(), event.detail());
+                case "tool_result" -> conversations.append(convId, "tool", "tool_result", event.tool(),
+                    event.summary(), event.detail());
+                case "proposal" -> conversations.append(convId, "assistant", "proposal", event.tool(),
+                    event.summary(), json.writeValueAsString(event.proposal()));
+                case "search" -> conversations.append(convId, "assistant", "search", event.tool(),
+                    event.summary(), json.writeValueAsString(event.search()));
+                case "error" -> conversations.append(convId, "assistant", "error", null,
+                    event.text(), null);
+                default -> { /* step/text/done 不落库：过程行恢复时由工具消息重现，正文单独存 */ }
+            }
+        } catch (Exception error) {
+            log.warn("AI 对话消息落库失败（不阻断对话）: {}", AiModelService.exceptionChain(error));
+        }
+    }
+
+    private static String firstUserText(List<Message> messages) {
+        if (messages != null) for (Message m : messages)
+            if (m != null && "user".equals(m.role()) && m.content() != null && !m.content().isBlank())
+                return m.content();
+        return "新对话";
+    }
+
+    private static String lastUserText(List<Message> messages) {
+        if (messages != null) for (int i = messages.size() - 1; i >= 0; i--) {
+            Message m = messages.get(i);
+            if (m != null && "user".equals(m.role())) return m.content();
+        }
+        return null;
+    }
+
+    private String runLoop(List<Message> messages, long actor, String modelOverride,
                          Consumer<AgentEvent> emit) throws Exception {
         if (messages == null || messages.isEmpty()) throw new ApiException(400, "请先输入问题");
         List<Message> context = AiModelService.truncate(messages, 12, 24000);
@@ -75,6 +160,8 @@ public class AiAgentService {
         boolean nativeTools = true;
         boolean usedTool = false;
         for (int round = 1; round <= MAX_ROUNDS; round++) {
+            if (Thread.currentThread().isInterrupted())
+                throw new ApiException(499, "AI 请求已取消");
             emit.accept(AgentEvent.of("step", round == 1 ? "AI 正在思考…" : "AI 根据工具结果继续处理（第 " + round + " 轮）…"));
             AgentReply reply = model.chatAgent(prompt, nativeTools ? toolDefinitions() : null, modelOverride);
             if (reply.toolsUnsupported() && nativeTools) {
@@ -98,7 +185,7 @@ public class AiAgentService {
             if (calls.isEmpty()) {
                 if (text.isBlank()) text = "（模型未返回内容）";
                 emitText(text, emit);
-                return;
+                return text;
             }
             for (ToolCall call : calls) {
                 usedTool = true;
@@ -112,8 +199,10 @@ public class AiAgentService {
             }
         }
         emit.accept(AgentEvent.of("step", "已达到工具调用轮次上限（" + MAX_ROUNDS + " 轮），停止继续调用"));
-        emitText(usedTool ? "已完成多轮工具查询，细节见上方过程。如需继续，请再发一条指令。"
-            : "未能完成处理，请换个说法重试。", emit);
+        String finalText = usedTool ? "已完成多轮工具查询，细节见上方过程。如需继续，请再发一条指令。"
+            : "未能完成处理，请换个说法重试。";
+        emitText(finalText, emit);
+        return finalText;
     }
 
     /** 最终文本分段推送，前端逐段追加（终端式）。 */
@@ -129,7 +218,7 @@ public class AiAgentService {
         if (args == null) args = json.createObjectNode();
         String label = toolLabel(call.name());
         emit.accept(new AgentEvent("tool", "调用工具：" + label, call.name(), null,
-            call.arguments(), null, null));
+            call.arguments(), null, null, null));
         Object result;
         String summary;
         try {
@@ -159,7 +248,7 @@ public class AiAgentService {
                         "newCount", outcome.newCount(), "existingCount", outcome.existingCount(),
                         "races", outcome.races());
                     summary = outcome.message();
-                    emit.accept(new AgentEvent("search", null, call.name(), summary, null, null, outcome));
+                    emit.accept(new AgentEvent("search", null, call.name(), summary, null, null, outcome, null));
                 }
                 case "propose_complete" -> {
                     long raceId = resolveRaceId(args);
@@ -168,7 +257,7 @@ public class AiAgentService {
                         "message", proposal.message(), "rows", proposal.rows(),
                         "note", "补全方案已生成并展示确认卡，管理员勾选确认后才会写入，未确认前不要声称已更新");
                     summary = proposal.message();
-                    emit.accept(new AgentEvent("proposal", null, call.name(), summary, null, proposal, null));
+                    emit.accept(new AgentEvent("proposal", null, call.name(), summary, null, proposal, null, null));
                 }
                 default -> {
                     result = Map.of("error", "未知工具 " + call.name());
@@ -179,14 +268,14 @@ public class AiAgentService {
             result = Map.of("error", error.getMessage());
             summary = "工具执行失败：" + firstLine(error.getMessage());
             emit.accept(new AgentEvent("tool_result", null, call.name(), summary,
-                error.getMessage(), null, null));
+                error.getMessage(), null, null, null));
             return result;
         }
         String detail;
         try { detail = json.writerWithDefaultPrettyPrinter().writeValueAsString(result); }
         catch (Exception e) { detail = String.valueOf(result); }
         if (detail.length() > 6000) detail = detail.substring(0, 6000) + "…";
-        emit.accept(new AgentEvent("tool_result", null, call.name(), summary, detail, null, null));
+        emit.accept(new AgentEvent("tool_result", null, call.name(), summary, detail, null, null, null));
         return result;
     }
 

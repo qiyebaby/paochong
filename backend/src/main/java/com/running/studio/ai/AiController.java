@@ -10,7 +10,9 @@ import jakarta.validation.constraints.Size;
 import java.util.List;
 import java.util.Map;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -30,13 +32,15 @@ public class AiController {
     private final AiRaceService aiRace;
     private final AiModelService modelService;
     private final AiAgentService agent;
+    private final AiConversationService conversations;
 
     public AiController(AiModelSettingsService settings, AiRaceService aiRace, AiModelService modelService,
-                        AiAgentService agent) {
+                        AiAgentService agent, AiConversationService conversations) {
         this.settings = settings;
         this.aiRace = aiRace;
         this.modelService = modelService;
         this.agent = agent;
+        this.conversations = conversations;
     }
 
     public record SettingsUpdate(@Size(max = 20) String format, @Size(max = 300) String baseUrl,
@@ -50,7 +54,7 @@ public class AiController {
         String effectiveToken() { return token != null && !token.isBlank() ? token : proposalToken; }
     }
     public record CreateInput(Map<String, String> fields) {}
-    public record ChatInput(List<Message> messages, @Size(max = 100) String model) {}
+    public record ChatInput(List<Message> messages, @Size(max = 100) String model, String conversationId) {}
 
     private StudioPrincipal admin(Authentication auth, String permission) {
         if (auth == null || !(auth.getPrincipal() instanceof StudioPrincipal actor))
@@ -150,20 +154,63 @@ public class AiController {
     public SseEmitter agentStream(Authentication auth, @RequestBody ChatInput input) {
         StudioPrincipal actor = admin(auth, "race:admin");
         SseEmitter emitter = new SseEmitter(960_000L);
-        Executors.newCachedThreadPool().execute(() -> {
+        var executor = Executors.newCachedThreadPool();
+        java.util.concurrent.Future<?> task = executor.submit(() -> {
             try {
                 agent.run(input == null ? null : input.messages(), actor.getId(),
-                    input == null ? null : input.model(),
+                    input == null ? null : input.model(), parseConversationId(input),
                     event -> {
                         try { emitter.send(SseEmitter.event().name(event.type()).data(event)); }
-                        catch (Exception ignored) { /* 前端断开则静默 */ }
+                        catch (Exception ignored) { /* 前端断开由 onCompletion 取消任务 */ }
                     });
                 emitter.complete();
             } catch (Exception error) {
                 emitter.completeWithError(error);
+            } finally {
+                executor.shutdown();
             }
         });
+        // 心跳探活：长等待中转时前端关窗口，靠心跳发送失败及时发现断开并取消任务。
+        var heartbeat = Executors.newSingleThreadScheduledExecutor();
+        heartbeat.scheduleAtFixedRate(() -> {
+            try { emitter.send(SseEmitter.event().name("heartbeat").data("")); }
+            catch (Exception disconnected) { task.cancel(true); heartbeat.shutdown(); }
+        }, 20, 20, java.util.concurrent.TimeUnit.SECONDS);
+        // 关闭窗口/离开页面/闲置断开：前端断开 SSE 后取消任务，中止中转调用释放连接。
+        Runnable cancel = () -> { task.cancel(true); heartbeat.shutdown(); };
+        emitter.onCompletion(cancel);
+        emitter.onTimeout(cancel);
+        emitter.onError(error -> cancel.run());
         return emitter;
+    }
+
+    /** 对话记忆：会话列表（后端持久化，刷新/隔天回来恢复同一对话）。 */
+    @GetMapping("/api/admin/ai-race/conversations")
+    public ApiResponse<List<AiConversationService.ConversationSummary>> conversations(
+            Authentication auth, @RequestParam(defaultValue = "30") int limit) {
+        StudioPrincipal actor = admin(auth, "race:admin");
+        return ApiResponse.success(conversations.list(actor.getId(), limit));
+    }
+
+    @GetMapping("/api/admin/ai-race/conversations/{id}")
+    public ApiResponse<AiConversationService.ConversationDetail> conversation(
+            Authentication auth, @PathVariable long id) {
+        StudioPrincipal actor = admin(auth, "race:admin");
+        return ApiResponse.success(conversations.get(actor.getId(), id));
+    }
+
+    @DeleteMapping("/api/admin/ai-race/conversations/{id}")
+    public ApiResponse<Boolean> deleteConversation(Authentication auth, @PathVariable long id) {
+        StudioPrincipal actor = admin(auth, "race:admin");
+        conversations.delete(actor.getId(), id);
+        return ApiResponse.success(true);
+    }
+
+    private static Long parseConversationId(ChatInput input) {
+        if (input == null || input.conversationId() == null || input.conversationId().isBlank())
+            return null;
+        try { return Long.parseLong(input.conversationId().trim()); }
+        catch (NumberFormatException error) { throw new ApiException(400, "对话标识不合法"); }
     }
 
     @GetMapping("/api/admin/ai-race/logs")
