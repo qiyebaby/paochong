@@ -81,7 +81,7 @@ export interface AiBatchExecuteResult {
   conflict: number; failed: number; message: string;
 }
 export interface AiApplyResult { raceId: number; appliedFields: string[]; alreadyApplied: boolean }
-export interface AiCreateResult { raceId: number; duplicate: boolean }
+export interface AiCreateResult { raceId: number; duplicate: boolean; updated?: boolean; changedFields?: string[]; message?: string }
 export interface AiChatMessage { role: 'user' | 'assistant' | 'system'; content: string }
 export interface AiChatResult {
   reply: string; action: string | null; proposalToken: string | null;
