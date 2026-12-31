@@ -5,6 +5,7 @@
 import { get, send } from './client';
 import { PACE_ROUTE_COLORS, paceRouteColor, paceRouteRange } from '../utils/pace-route';
 export { PACE_ROUTE_COLORS };
+import '../assets/poster-condensed.css';
 import posterMaleBg from '../assets/images/poster-male.svg';
 import posterFemaleBg from '../assets/images/poster-female.svg';
 import posterCartoonBg from '../assets/images/poster-cartoon.svg';
@@ -70,6 +71,8 @@ export const POSTER_FIELDS: { code: string; label: string; unit: string }[] = [
 export interface PosterFontPreset { code: string; name: string; desc: string;
   apply: Partial<PosterElement>; }
 export const POSTER_FONT_PRESETS: PosterFontPreset[] = [
+  { code: 'sport-condensed', name: '运动窄体', desc: '窄体数字（1 不占宽）+白单位，运动手表分享图风',
+    apply: { fontFamily: 'condensed', fontWeight: 'bold', fontStyle: 'normal', color: '#FFFFFF', textShadow: true, unitColor: '#FFFFFF', labelColor: '#D8DEE6' } },
   { code: 'sport-italic', name: '运动粗斜', desc: '超大粗斜数字+荧光绿单位',
     apply: { fontFamily: 'sans', fontWeight: 'bold', fontStyle: 'italic', color: '#FFFFFF', textShadow: true, unitColor: '#A6FF00', labelColor: '#E8F5E9' } },
   { code: 'clean-bold', name: '清爽粗体', desc: '白色粗体+浅绿标签',
@@ -119,6 +122,8 @@ export function mockPosterData(): PosterData {
 }
 
 const FONT_STACK: Record<string, string> = {
+  // 运动窄体：内嵌 Poster Condensed（Barlow Condensed SemiBold 子集），中文回退黑体
+  condensed: '"Poster Condensed",Bahnschrift,"Arial Narrow","Roboto Condensed","Noto Sans Condensed","PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif',
   sans: '"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif',
   serif: '"Songti SC","SimSun","Noto Serif SC",serif',
   mono: '"SF Mono",Consolas,"Courier New",monospace',
@@ -132,6 +137,13 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
 export async function renderPoster(canvas: HTMLCanvasElement, config: PosterConfig, data: PosterData,
                                    backgroundOverride?: string | null, showBrand = true): Promise<void> {
   const W = config.width, H = config.height;
+  // 窄体字体先就绪再绘制，避免预览/导出落到回退字体导致数字宽度不一致
+  if (config.elements.some(el => el.fontFamily === 'condensed') && typeof document !== 'undefined' && document.fonts) {
+    try { await Promise.all([
+      document.fonts.load('400 100px "Poster Condensed"', '0123456789'),
+      document.fonts.load('700 100px "Poster Condensed"', '0123456789'),
+    ]); } catch { /* 加载失败自动回退系统窄体/黑体 */ }
+  }
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d'); if (!ctx) return;
   const bg = config.background;
@@ -356,7 +368,7 @@ export function parsePosterImport(text: string): PosterImportResult {
       x: num(e.x, 80, -width, width * 2), y: num(e.y, 100, -height, height * 2),
       width: num(e.width, 600, 10, width * 2), height: num(e.height, 110, 2, height * 2),
       fontSize: num(e.fontSize, 56, 10, 400),
-      fontFamily: ['sans', 'serif', 'mono'].includes(e.fontFamily) ? e.fontFamily : 'sans',
+      fontFamily: ['condensed', 'sans', 'serif', 'mono'].includes(e.fontFamily) ? e.fontFamily : 'sans',
       fontWeight: e.fontWeight === 'bold' || e.fontWeight === 'normal' ? e.fontWeight : 'bold',
       color: color(e.color, '#FFFFFF', warnings, `元素 ${id} `),
       textAlign: ['left', 'center', 'right'].includes(e.textAlign) ? e.textAlign : 'left',

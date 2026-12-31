@@ -108,7 +108,7 @@ image 的 url 只接受两种，其它（外链、base64、相对路径）会被
 | x / y | 左上角坐标（80 / 100）；超出画布会警告且可能看不见 |
 | width / height | 宽（600）/ 高（110）；ROUTE 建议 920×380 |
 | fontSize | 字号（56），范围 10–400 |
-| fontFamily | `sans`（默认，黑体）/ `serif`（宋体）/ `mono`（等宽）；写错按 sans |
+| fontFamily | `condensed`（运动窄体，内嵌字体，数字窄、1 不占宽，数据数字推荐）/ `sans`（默认，黑体）/ `serif`（宋体）/ `mono`（等宽）；写错按 sans。condensed 只有数字/字母/标点，中文自动回退黑体 |
 | fontWeight | `bold`（默认）/ `normal`；写错按 bold |
 | fontStyle | `normal`（默认）/ `italic` 斜体，粗斜数字用 bold+italic |
 | color | 文字/轨迹/线条颜色，`#RGB`/`#RRGGBB`/`#RRGGBBAA`，不合法用默认并警告 |
@@ -134,6 +134,7 @@ image 的 url 只接受两种，其它（外链、base64、相对路径）会被
 
 | 预设 | fontFamily | fontWeight | fontStyle | color | unitColor | labelColor | textShadow |
 |---|---|---|---|---|---|---|---|
+| 运动窄体 | condensed | bold | normal | #FFFFFF | #FFFFFF | #D8DEE6 | true |
 | 运动粗斜 | sans | bold | italic | #FFFFFF | #A6FF00 | #E8F5E9 | true |
 | 清爽粗体 | sans | bold | normal | #FFFFFF | #CDE8D2 | #CDE8D2 | true |
 | 荧光点缀 | sans | bold | italic | #A6FF00 | #FFFFFF | #FFFFFF | true |
@@ -179,11 +180,11 @@ image 的 url 只接受两种，其它（外链、base64、相对路径）会被
       "background": { "type": "gradient", "from": "#0B2E1F", "to": "#2E7D46", "angle": 150, "overlay": 0.2 },
       "elements": [
         { "elementId": "brand", "elementType": "TEXT", "text": "跑虫 PAOCHONG", "x": 80, "y": 70, "width": 600, "height": 60, "fontSize": 40, "fontFamily": "sans", "fontWeight": "bold", "color": "#FFFFFF", "textAlign": "left", "opacity": 1, "zIndex": 3, "showLabel": false, "textShadow": true },
-        { "elementId": "distance", "elementType": "DATA", "fieldCode": "distance", "x": 80, "y": 250, "width": 920, "height": 240, "fontSize": 170, "fontFamily": "sans", "fontWeight": "bold", "fontStyle": "italic", "color": "#FFFFFF", "textAlign": "left", "opacity": 1, "zIndex": 3, "showLabel": true, "label": "运动距离", "labelSize": 30, "labelColor": "#E8F5E9", "showUnit": true, "unitSize": 64, "unitColor": "#A6FF00", "textShadow": true },
+        { "elementId": "distance", "elementType": "DATA", "fieldCode": "distance", "x": 80, "y": 250, "width": 920, "height": 240, "fontSize": 170, "fontFamily": "condensed", "fontWeight": "bold", "fontStyle": "italic", "color": "#FFFFFF", "textAlign": "left", "opacity": 1, "zIndex": 3, "showLabel": true, "label": "运动距离", "labelSize": 30, "labelColor": "#E8F5E9", "showUnit": true, "unitSize": 64, "unitColor": "#A6FF00", "textShadow": true },
         { "elementId": "route", "elementType": "ROUTE", "x": 80, "y": 540, "width": 920, "height": 340, "fontSize": 56, "fontFamily": "sans", "fontWeight": "bold", "color": "#A6FF00", "textAlign": "left", "opacity": 1, "zIndex": 2, "lineWidth": 7, "routeColorMode": "pace" },
-        { "elementId": "duration", "elementType": "DATA", "fieldCode": "duration", "x": 80, "y": 940, "width": 293, "height": 120, "fontSize": 60, "fontFamily": "sans", "fontWeight": "bold", "fontStyle": "italic", "color": "#FFFFFF", "textAlign": "left", "opacity": 1, "zIndex": 3, "showLabel": true, "label": "总用时", "labelSize": 26, "labelColor": "#CDE8D2", "showUnit": false, "textShadow": true },
-        { "elementId": "avgPace", "elementType": "DATA", "fieldCode": "avgPace", "x": 393, "y": 940, "width": 293, "height": 120, "fontSize": 60, "fontFamily": "sans", "fontWeight": "bold", "fontStyle": "italic", "color": "#FFFFFF", "textAlign": "left", "opacity": 1, "zIndex": 3, "showLabel": true, "label": "平均配速", "labelSize": 26, "labelColor": "#CDE8D2", "showUnit": true, "unitSize": 26, "unitColor": "#A6FF00", "textShadow": true },
-        { "elementId": "avgHeartRate", "elementType": "DATA", "fieldCode": "avgHeartRate", "x": 706, "y": 940, "width": 293, "height": 120, "fontSize": 60, "fontFamily": "sans", "fontWeight": "bold", "fontStyle": "italic", "color": "#FFFFFF", "textAlign": "left", "opacity": 1, "zIndex": 3, "showLabel": true, "label": "平均心率", "labelSize": 26, "labelColor": "#CDE8D2", "showUnit": true, "unitSize": 26, "unitColor": "#A6FF00", "textShadow": true },
+        { "elementId": "duration", "elementType": "DATA", "fieldCode": "duration", "x": 80, "y": 940, "width": 293, "height": 120, "fontSize": 60, "fontFamily": "condensed", "fontWeight": "bold", "fontStyle": "italic", "color": "#FFFFFF", "textAlign": "left", "opacity": 1, "zIndex": 3, "showLabel": true, "label": "总用时", "labelSize": 26, "labelColor": "#CDE8D2", "showUnit": false, "textShadow": true },
+        { "elementId": "avgPace", "elementType": "DATA", "fieldCode": "avgPace", "x": 393, "y": 940, "width": 293, "height": 120, "fontSize": 60, "fontFamily": "condensed", "fontWeight": "bold", "fontStyle": "italic", "color": "#FFFFFF", "textAlign": "left", "opacity": 1, "zIndex": 3, "showLabel": true, "label": "平均配速", "labelSize": 26, "labelColor": "#CDE8D2", "showUnit": true, "unitSize": 26, "unitColor": "#A6FF00", "textShadow": true },
+        { "elementId": "avgHeartRate", "elementType": "DATA", "fieldCode": "avgHeartRate", "x": 706, "y": 940, "width": 293, "height": 120, "fontSize": 60, "fontFamily": "condensed", "fontWeight": "bold", "fontStyle": "italic", "color": "#FFFFFF", "textAlign": "left", "opacity": 1, "zIndex": 3, "showLabel": true, "label": "平均心率", "labelSize": 26, "labelColor": "#CDE8D2", "showUnit": true, "unitSize": 26, "unitColor": "#A6FF00", "textShadow": true },
         { "elementId": "sportDate", "elementType": "DATA", "fieldCode": "sportDate", "x": 80, "y": 1120, "width": 460, "height": 60, "fontSize": 34, "fontFamily": "sans", "fontWeight": "normal", "color": "#E8F5E9", "textAlign": "left", "opacity": 1, "zIndex": 3, "showLabel": false, "showUnit": false, "textShadow": true },
         { "elementId": "slogan", "elementType": "TEXT", "text": "每一步都算数", "x": 80, "y": 1290, "width": 920, "height": 60, "fontSize": 40, "fontFamily": "serif", "fontWeight": "bold", "color": "#FFFFFF", "textAlign": "center", "opacity": 1, "zIndex": 3, "showLabel": false, "letterSpacing": 6, "textShadow": true }
       ]
