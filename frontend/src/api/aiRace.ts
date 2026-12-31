@@ -28,6 +28,8 @@ export interface AiRaceFields {
   officialWebsite?: AiRaceFieldValue; registrationUrl?: AiRaceFieldValue; sourceUrl?: AiRaceFieldValue;
   courseIntro?: AiRaceFieldValue; elevationGain?: AiRaceFieldValue; cutoffTime?: AiRaceFieldValue;
   intro?: AiRaceFieldValue; imageUrl?: AiRaceFieldValue; routeMapUrl?: AiRaceFieldValue;
+  routePageUrl?: AiRaceFieldValue; routeDescription?: AiRaceFieldValue;
+  fullRouteTrackUrl?: AiRaceFieldValue; halfRouteTrackUrl?: AiRaceFieldValue;
   landmark?: AiRaceFieldValue; countryRegion?: AiRaceFieldValue; statusNote?: AiRaceFieldValue;
   seriesKey?: AiRaceFieldValue;
   [key: string]: AiRaceFieldValue;
@@ -106,7 +108,10 @@ export const AI_RACE_FIELDS: { key: string; label: string }[] = [
   { key: 'entryFee', label: '报名费' }, { key: 'officialWebsite', label: '组委会官网' },
   { key: 'registrationUrl', label: '官方报名链接' }, { key: 'sourceUrl', label: '核实来源' },
   { key: 'intro', label: '赛事简介' }, { key: 'imageUrl', label: '宣传主图' },
-  { key: 'routeMapUrl', label: '官方路线图' }, { key: 'landmark', label: '地标' },
+  { key: 'routeMapUrl', label: '官方路线图' }, { key: 'routePageUrl', label: '官网比赛路线页' },
+  { key: 'routeDescription', label: '官方路线文字' },
+  { key: 'fullRouteTrackUrl', label: '全马官方轨迹文件' }, { key: 'halfRouteTrackUrl', label: '半马官方轨迹文件' },
+  { key: 'landmark', label: '地标' },
   { key: 'elevationGain', label: '累计爬升' },
   { key: 'cutoffTime', label: '关门时间' }, { key: 'seriesKey', label: '系列标识' },
 ];
@@ -115,6 +120,8 @@ export const aiRaceFieldLabel = (key: string) =>
 
 /** 图片字段（宣传主图/官方路线图）：确认卡与清单卡显示预览而非长链接。 */
 export const isAiImageField = (key: string) => key === 'imageUrl' || key === 'routeMapUrl';
+/** 轨迹文件字段：确认卡显示下载链接，确认后后端下载解析入轨。 */
+export const isAiTrackField = (key: string) => key === 'fullRouteTrackUrl' || key === 'halfRouteTrackUrl';
 export const isImageValue = (value: unknown): value is string =>
   typeof value === 'string' && /^(https?:\/\/|data:image\/)/.test(value.trim());
 

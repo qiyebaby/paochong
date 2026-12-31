@@ -72,4 +72,25 @@ class RaceSplitsLogicTest {
         assertEquals(11.0, cleaned.get(0).get(2), 0.01);
         assertEquals(2, cleaned.get(1).size());
     }
+
+    @Test void parseOfficialKmlAndGpxTrack() {
+        StringBuilder coords = new StringBuilder();
+        for (int i = 0; i < 30; i++) coords.append(i * 0.0009).append(",0,").append(10 + i).append(' ');
+        String kml = "<?xml version=\"1.0\"?><kml><Placemark><LineString><coordinates>"
+            + coords + "</coordinates></LineString></Placemark></kml>";
+        var pts = RaceRouteService.parseTrackBytes("https://example.com/route.kml",
+            kml.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals(30, pts.size());
+        assertEquals(0.0, pts.get(0).get(0), 1e-9); // lat 在前
+        assertTrue(RaceRouteService.trackDistanceM(pts) > 2800);
+        StringBuilder trk = new StringBuilder("<?xml version=\"1.0\"?><gpx><trk><trkseg>");
+        for (int i = 0; i < 30; i++)
+            trk.append("<trkpt lat=\"0\" lon=\"").append(i * 0.0009).append("\"><ele>").append(10 + i).append("</ele></trkpt>");
+        trk.append("</trkseg></trk></gpx>");
+        var gpx = RaceRouteService.parseTrackBytes("https://example.com/route.gpx",
+            trk.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals(30, gpx.size());
+        assertThrows(Exception.class, () -> RaceRouteService.parseTrackBytes(
+            "https://example.com/route.html", "<html></html>".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    }
 }

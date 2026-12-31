@@ -28,7 +28,7 @@ class AiBatchTest {
             null, null, "全程马拉松", 20000, null, null, "待官方确认",
             registrationStart == null ? null : LocalDate.parse(registrationStart), null, null, null,
             null, null, null, null, null, null, null, null, null, false, null, null,
-            null, null, null, false, null, null);
+            null, null, null, false, null, null, null, null, null, null);
     }
 
     private static Candidate candidate(Map<String, String> fields, String confidence,

@@ -67,6 +67,10 @@ public class AiRaceService {
         FIELDS.put("officialWebsite", "官方网站");
         FIELDS.put("registrationUrl", "报名链接");
         FIELDS.put("routeMapUrl", "官方路线图");
+        FIELDS.put("routePageUrl", "官网比赛路线页");
+        FIELDS.put("routeDescription", "官方路线文字");
+        FIELDS.put("fullRouteTrackUrl", "全马官方轨迹文件");
+        FIELDS.put("halfRouteTrackUrl", "半马官方轨迹文件");
         FIELDS.put("statusNote", "状态备注");
         FIELDS.put("sourceUrl", "来源链接");
         FIELDS.put("landmark", "地标");
@@ -99,12 +103,17 @@ public class AiRaceService {
         + "不要输出 courseIntro 赛道介绍（已下线）；"
         + "officialWebsite/registrationUrl/sourceUrl 完整 http(s) 链接（≤500字）；"
         + "imageUrl 宣传主图、routeMapUrl 官方路线图只给官网图片直链（jpg/png/webp），不要网页链接；"
+        + "【比赛路线必查】必须专门搜索并打开官网「比赛路线/赛道/路线图」页：routePageUrl 该页完整链接；"
+        + "routeDescription 逐路文字路线原文分段「全程马拉松：起点—…—终点\n半程马拉松：起点—…—终点」（只写官网原文路名顺序，≤4000字，官网无文字路线则不要输出，严禁按路名推测或编造）；"
+        + "fullRouteTrackUrl/halfRouteTrackUrl 仅当官网或公开页有 GPX/KML/FIT/TCX 轨迹文件下载直链时才给（链接须以 .gpx/.kml/.fit/.tcx 结尾可带参数），"
+        + "没有轨迹文件就不要输出这两个字段，严禁把路线图图片/网页链接当轨迹文件、严禁编造 GPS 坐标；"
         + "statusNote 状态备注一句话（≤500字）。查不到的字段不要输出，不要编造、不要用往年数据冒充本届。";
 
     private static final Set<String> DATE_FIELDS = Set.of(
         "raceDate", "registrationStart", "registrationEnd", "lotteryDate", "paymentDeadline");
     private static final Set<String> URL_FIELDS = Set.of(
-        "officialWebsite", "registrationUrl", "routeMapUrl", "sourceUrl", "imageUrl");
+        "officialWebsite", "registrationUrl", "routeMapUrl", "sourceUrl", "imageUrl",
+        "routePageUrl", "fullRouteTrackUrl", "halfRouteTrackUrl");
     static final Set<String> CONFIDENCES = Set.of("官方确认", "多源一致", "单一可靠", "非官方", "冲突", "暂无");
     private static final Set<String> PROVINCES = Set.of(
         "河北", "山西", "辽宁", "吉林", "黑龙江", "江苏", "浙江", "安徽", "福建", "江西", "山东", "河南",
@@ -354,7 +363,7 @@ public class AiRaceService {
     }
 
     /**
-     * 单场补全：优先 AI 自带联网（搜索+打开官网提取全部字段含简介/宣传图/路线图）；
+     * 单场补全：优先 AI 自带联网（搜索+打开官网提取全部字段含简介/宣传图/路线图/逐路文字/轨迹文件）；
      * 中转不支持 web_search 或联网未提取到字段时，降级后端规则检索+模型提取兜底。
      */
     public CompleteOutcome complete(long raceId, long actor, String modelOverride,
@@ -383,7 +392,7 @@ public class AiRaceService {
                 + "只提取这一场赛事（注意年份/届次不要串到其他年份）；查不到的字段不要输出。"),
             Message.user("现有赛事数据：" + current + "（宣传主图：" + (hasImage ? "已有" : "无") + "）"
                 + "\n请联网搜索 " + year + " 年「" + name + "」并打开组委会官网/田协/政府体育局官方页面，"
-                + "对照赛事表全部字段尽量查全（含赛事简介、宣传主图、官方路线图），不要凭记忆作答。")),
+                + "对照赛事表全部字段尽量查全（含赛事简介、宣传主图、官方路线图、官网比赛路线页逐路文字与官方轨迹文件），不要凭记忆作答。")),
             modelOverride, onEvent);
         if (web.webSearchUsed()) {
             Extracted extracted = extractedOf(web.node(), Map.of(), "");
@@ -528,7 +537,7 @@ public class AiRaceService {
                 Message.user("请联网搜索 " + year + " 年「" + in.name().trim() + "」"
                     + (in.city() == null || in.city().isBlank() ? "" : "（" + in.city() + "）")
                     + "，打开组委会官网/田协/政府体育局官方页面，对照赛事表全部字段尽量查全"
-                    + "（含赛事简介、宣传主图、官方路线图），不要凭记忆作答。")),
+                    + "（含赛事简介、宣传主图、官方路线图、官网比赛路线页逐路文字与官方轨迹文件），不要凭记忆作答。")),
                 modelOverride, null);
         } catch (ApiException error) {
             // AI 调用失败不阻断检索检查：降级后端检索并在 note 说明。
@@ -618,6 +627,7 @@ public class AiRaceService {
             str(row.get("series_key"))));
         if (confirmed.contains("routeMapUrl"))
             writeRouteOfficial(raceId, finalFields, prep.routeOfficialValue(), imageNotes);
+        writeOfficialTracks(raceId, finalFields, new LinkedHashSet<>(confirmed), imageNotes);
         Map<String, String> after = rowFields(raceRow(raceId));
         List<String> changed = new ArrayList<>();
         for (String field : confirmed) {
@@ -664,6 +674,7 @@ public class AiRaceService {
                 str(row.get("series_key"))));
             if (clean.containsKey("routeMapUrl"))
                 writeRouteOfficial(duplicateId, merged, prep.routeOfficialValue(), imageNotes);
+            writeOfficialTracks(duplicateId, merged, clean.keySet(), imageNotes);
             Map<String, String> after = rowFields(raceRow(duplicateId));
             List<String> changed = new ArrayList<>();
             for (String field : FIELDS.keySet()) {
@@ -686,6 +697,7 @@ public class AiRaceService {
         long raceId = races.adminCreate(toInput(clean, prep.imageValue(),
             seriesKey == null || seriesKey.isBlank() ? null : seriesKey.trim()));
         writeRouteOfficial(raceId, clean, prep.routeOfficialValue(), imageNotes);
+        writeOfficialTracks(raceId, clean, clean.keySet(), imageNotes);
         Map<String, String> after = rowFields(raceRow(raceId));
         for (String field : FIELDS.keySet()) {
             String value = after.getOrDefault(field, "");
@@ -766,6 +778,20 @@ public class AiRaceService {
                 notes.add("官方路线图写组别「" + category + "」失败（"
                     + AiModelService.abbreviate(error.getMessage(), 60) + "），链接已保留");
             }
+        }
+    }
+
+    /** 确认后官方轨迹文件下载解析入轨（全马→全程、半马→半程）；失败只记 note，链接保留。 */
+    void writeOfficialTracks(long raceId, Map<String, String> fields, Set<String> onlyFields,
+                             List<String> notes) {
+        if (routes == null) return;
+        if (onlyFields.contains("fullRouteTrackUrl") && isHttp(fields.get("fullRouteTrackUrl"))) {
+            String note = routes.importOfficialTrack(raceId, "全程", fields.get("fullRouteTrackUrl"));
+            if (note != null) notes.add(note);
+        }
+        if (onlyFields.contains("halfRouteTrackUrl") && isHttp(fields.get("halfRouteTrackUrl"))) {
+            String note = routes.importOfficialTrack(raceId, "半程", fields.get("halfRouteTrackUrl"));
+            if (note != null) notes.add(note);
         }
     }
 
@@ -1134,6 +1160,7 @@ public class AiRaceService {
                 str(row.get("series_key"))));
             if (actionableFields.contains("routeMapUrl"))
                 writeRouteOfficial(target.id(), finalFields, prep.routeOfficialValue(), imageNotes);
+            writeOfficialTracks(target.id(), finalFields, actionableFields, imageNotes);
             Map<String, String> after = rowFields(raceRow(target.id()));
             List<String> changed = new ArrayList<>();
             for (Row r : actionable) {
@@ -1178,6 +1205,8 @@ public class AiRaceService {
         put(map, "landmark", r.landmark()); put(map, "courseIntro", r.courseIntro());
         put(map, "elevationGain", r.elevationGain()); put(map, "cutoffTime", r.cutoffTime());
         put(map, "intro", r.intro());
+        put(map, "routePageUrl", r.routePageUrl()); put(map, "routeDescription", r.routeDescription());
+        put(map, "fullRouteTrackUrl", r.fullRouteTrackUrl()); put(map, "halfRouteTrackUrl", r.halfRouteTrackUrl());
         // 宣传图现值可能是 data URI，不进比对原文；占位表示已有，批量更新默认保留人工图不覆盖。
         if (!blank(r.imageUrl())) map.put("imageUrl", "（已有宣传图）");
         return map;
@@ -1459,6 +1488,7 @@ public class AiRaceService {
         if (blank(r.intro())) missing.add("赛事简介");
         if (blank(r.imageUrl())) missing.add("宣传主图");
         if (blank(r.routeMapUrl())) missing.add("官方路线图");
+        if (blank(r.routeDescription())) missing.add("官方路线文字");
         return missing;
     }
 
@@ -1628,6 +1658,16 @@ public class AiRaceService {
         if (out.containsKey("cutoffTime")) out.put("cutoffTime", RaceFieldFormat.normalizeCutoff(out.get("cutoffTime")));
         if (out.containsKey("entryFee")) out.put("entryFee", RaceFieldFormat.normalizeEntryFee(out.get("entryFee")));
         if (out.containsKey("intro")) out.put("intro", RaceFieldFormat.normalizeIntro(out.get("intro")));
+        if (out.containsKey("routeDescription") && out.get("routeDescription").length() > 4000)
+            out.put("routeDescription", out.get("routeDescription").substring(0, 4000));
+        for (String field : List.of("fullRouteTrackUrl", "halfRouteTrackUrl")) {
+            if (!out.containsKey(field)) continue;
+            String path = out.get(field).split("[?#]")[0].toLowerCase(java.util.Locale.ROOT);
+            if (!(path.endsWith(".gpx") || path.endsWith(".kml") || path.endsWith(".fit") || path.endsWith(".tcx"))) {
+                notes.add(FIELDS.get(field) + "不是 GPX/KML/FIT/TCX 轨迹文件直链，已丢弃");
+                out.remove(field);
+            }
+        }
         return new Validated(out, notes);
     }
 
@@ -1767,6 +1807,7 @@ public class AiRaceService {
             : "你是马拉松赛事数据提取器，只能依据下面给出的联网来源提取，来源里没有的字段一律不要输出、不要编造、不要用往年数据冒充本届。")
             + "对照赛事表全部字段尽量查全，按下面字段映射的格式、示例与长度上限返回：" + FIELD_MAPPING
             + "intro 依据官网介绍概括，官网无介绍则不要输出；图片只给官网直链、不要搜索缩略图。"
+            + "比赛路线必须打开官网比赛路线页核实：路线图图片、逐路文字、轨迹文件下载链接三样分别提取，查不到留空，绝不按路名拼造 GPS。"
             + "每个字段在 fieldSources 里标注来源 URL 与可信度：官方确认（组委会官网/田协/政府）/多源一致/单一可靠/非官方/冲突/暂无；"
             + "不同来源说法不一致时把冲突写进 conflicts 并选官方来源的值。只输出 JSON，不要解释。今天是 " + today() + "。";
     }
@@ -1837,6 +1878,10 @@ public class AiRaceService {
         put(map, "elevationGain", row.get("elevation_gain"));
         put(map, "cutoffTime", row.get("cutoff_time"));
         put(map, "intro", row.get("intro"));
+        put(map, "routePageUrl", row.get("route_page_url"));
+        put(map, "routeDescription", row.get("route_description"));
+        put(map, "fullRouteTrackUrl", row.get("full_route_track_url"));
+        put(map, "halfRouteTrackUrl", row.get("half_route_track_url"));
         return map;
     }
 
@@ -1857,7 +1902,8 @@ public class AiRaceService {
             f.get("officialWebsite"), f.get("registrationUrl"), f.get("routeMapUrl"),
             f.get("statusNote"), f.get("sourceUrl"), imageUrl, f.get("landmark"),
             f.get("courseIntro"), f.get("elevationGain"), f.get("cutoffTime"), seriesKey,
-            f.get("intro"));
+            f.get("intro"), f.get("routePageUrl"), f.get("routeDescription"),
+            f.get("fullRouteTrackUrl"), f.get("halfRouteTrackUrl"));
     }
 
     static Map<String, String> rawFields(JsonNode node) {

@@ -7,6 +7,7 @@ export interface Race {
   levelWa?: string; levelCaa?: string; status: string;
   registrationStart?: string; registrationEnd?: string; lotteryDate?: string; paymentDeadline?: string;
   entryFee?: string; officialWebsite?: string; registrationUrl?: string; routeMapUrl?: string;
+  routePageUrl?: string; routeDescription?: string; fullRouteTrackUrl?: string; halfRouteTrackUrl?: string;
   statusNote?: string; sourceUrl?: string; imageUrl?: string; landmark?: string; sourceVerifiedAt?: string; favorite: boolean;
   courseIntro?: string; intro?: string; elevationGain?: string; cutoffTime?: string; hasRoute?: boolean; seriesKey?: string;
 }
