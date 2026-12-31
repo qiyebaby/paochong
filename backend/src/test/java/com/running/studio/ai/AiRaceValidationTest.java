@@ -96,7 +96,7 @@ class AiRaceValidationTest {
     private RaceService.Race race(long id, String name, String city, LocalDate date) {
         return new RaceService.Race(id, name, null, null, date, null, "广东", city, null, "中国大陆",
             null, null, null, null, null, null, "待官方确认", null, null, null, null, null, null,
-            null, null, null, null, null, null, null, false, null, null, null, null, null, false, null, null);
+            null, null, null, null, null, null, null, false, null, null, null, null, null, false, null, null, null, null, null, null);
     }
 
     @Test void dedupeKeepsSameCityMultipleRaces() {
@@ -126,5 +126,22 @@ class AiRaceValidationTest {
         assertEquals("query", AiRaceService.classifyIntent("今年有多少场全马"));
         assertTrue(AiRaceService.isGreeting("hi！"));
         assertFalse(AiRaceService.isGreeting("hi，查一下上海马拉松"));
+    }
+
+    @Test void routeFieldsWuxiSample() {
+        // 无锡官网比赛路线页样本：逐路文字+路线页保留，轨迹文件只认 GPX/KML/FIT/TCX 直链
+        var v = AiRaceService.validate(Map.of(
+            "name", "2027海澜之家无锡马拉松", "events", "全程马拉松、半程马拉松",
+            "routePageUrl", "https://wuximarathon.com/page/4NeEAkw0R9yGjv9x3WJM.html",
+            "routeDescription", "全程马拉松：太湖大道隐秀路路口（起点）—太湖大道—鸿桥路—无锡太湖国际博览中心（终点）\n半程马拉松：太湖大道隐秀路路口（起点）—太湖大道—江南大学体育中心（终点）",
+            "routeMapUrl", "https://stor.ihuipao.com/image/route.jpg",
+            "fullRouteTrackUrl", "https://example.com/wuxi-full.gpx?dl=1",
+            "halfRouteTrackUrl", "https://example.com/wuxi-half.html"), null, null, null, null, false);
+        assertEquals("https://wuximarathon.com/page/4NeEAkw0R9yGjv9x3WJM.html", v.fields().get("routePageUrl"));
+        assertTrue(v.fields().get("routeDescription").contains("太湖大道"));
+        assertEquals("https://example.com/wuxi-full.gpx?dl=1", v.fields().get("fullRouteTrackUrl"));
+        assertFalse(v.fields().containsKey("halfRouteTrackUrl")); // 网页链接不当轨迹文件
+        assertTrue(AiRaceService.FIELD_MAPPING.contains("比赛路线必查"));
+        assertTrue(AiRaceService.FIELD_MAPPING.contains("严禁按路名推测"));
     }
 }

@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { Button, Table, TableColumn } from 'ant-design-vue';
 import {
-  aiRaceFieldLabel, formatConfidence, isAiImageField, isImageValue, isTrustedRow, type AiProposalRow,
+  aiRaceFieldLabel, formatConfidence, isAiImageField, isAiTrackField, isImageValue, isTrustedRow, type AiProposalRow,
 } from '../../api/aiRace';
 
 const props = withDefaults(defineProps<{
@@ -65,6 +65,9 @@ const statusClass = (status: string) => {
               <img :src="record.suggested" :alt="record.label || aiRaceFieldLabel(record.field)" />
               <a :href="record.suggested" target="_blank" rel="noopener noreferrer">查看原图 ↗</a>
             </span>
+            <span v-else-if="record.suggested && record.field === 'routeDescription'" class="suggested route-text">{{ record.suggested }}</span>
+            <a v-else-if="record.suggested && isAiTrackField(record.field)" class="suggested track-link"
+              :href="record.suggested" target="_blank" rel="noopener noreferrer">轨迹文件 ↗（确认后下载解析入轨）</a>
             <span v-else-if="record.suggested" class="suggested">{{ record.suggested }}</span>
             <span v-else class="muted">未查到，留空</span>
           </span>
@@ -104,6 +107,8 @@ const statusClass = (status: string) => {
 .image-suggested{display:inline-flex;flex-direction:column;gap:6px;padding:8px}
 .image-suggested img{max-width:280px;max-height:160px;object-fit:contain;border-radius:8px;background:var(--surface)}
 .image-suggested a{font-size:12px;font-weight:500}
+.route-text{display:block;max-height:120px;overflow-y:auto;font-weight:500;line-height:1.7}
+.track-link{text-decoration:none}
 .conf{display:inline-block;border-radius:99px;padding:2px 10px;font-size:12px;font-weight:600;background:var(--soft);color:var(--muted);white-space:nowrap}
 .proposal :deep(.tag){white-space:nowrap}
 .conf.high{background:var(--green-soft);color:var(--green)}

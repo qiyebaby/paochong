@@ -11,7 +11,7 @@ class RaceSortTest {
     private static RaceService.Race race(long id, LocalDate date, boolean hasRoute) {
         return new RaceService.Race(id, "赛事" + id, null, null, date, null, null, null, null, null,
             null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-            null, null, null, null, null, null, false, null, null, null, null, null, hasRoute, null, null);
+            null, null, null, null, null, null, false, null, null, null, null, null, hasRoute, null, null, null, null, null, null);
     }
 
     @Test void upcomingFirstNearestFirstRouteTieBreak() {

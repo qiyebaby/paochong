@@ -65,18 +65,19 @@ public class RaceRouteService {
         List<CategoryRoute> result = new ArrayList<>();
         for (RaceMatchService.Category category : categories) {
             var approved = jdbc.queryForList(
-                "SELECT id,user_id,activity_id,points_json FROM race_route_sample WHERE race_id=? AND category=? AND status='APPROVED' "
-                    + "ORDER BY (source='ADMIN') DESC, created_at ASC, id ASC", raceId, category.label());
+                "SELECT id,user_id,activity_id,points_json,source FROM race_route_sample WHERE race_id=? AND category=? AND status='APPROVED' "
+                    + "ORDER BY (source='OFFICIAL') DESC, (source='ADMIN') DESC, created_at ASC, id ASC", raceId, category.label());
+            var measured = approved.stream().filter(s -> !"OFFICIAL".equals(str(s.get("source")))).toList();
             List<List<Double>> raw = approved.isEmpty() ? List.of()
                 : withElevationBackfill(approved.get(0));
             // 地图只下发 [lat,lng]；海拔只进分圈聚合与剖面，不随轨迹点下发
             List<List<Double>> points = raw.stream().map(pt -> List.of(pt.get(0), pt.get(1))).toList();
             List<Split> splits = raw.isEmpty() ? List.of() : computeSplits(raw);
             List<List<Double>> profile = raw.isEmpty() ? List.of() : elevationProfile(raw);
-            result.add(new CategoryRoute(category.label(), category.distanceM(), approved.size(), points,
+            result.add(new CategoryRoute(category.label(), category.distanceM(), measured.size(), points,
                 official.getOrDefault(category.label(), fallbackOfficial),
                 mine.stream().filter(c -> category.label().equals(c.category())).toList(), myShare(userId, raceId, category.label()),
-                splits, profile, !profile.isEmpty(), measuredSummary(approved)));
+                splits, profile, !profile.isEmpty(), measuredSummary(measured)));
         }
         return new RouteView(raceId, result);
     }
@@ -175,6 +176,153 @@ public class RaceRouteService {
     @Transactional
     public void adminDeleteOfficial(long raceId, String category) {
         jdbc.update("DELETE FROM race_route_official WHERE race_id=? AND category=?", raceId, category);
+    }
+
+    /**
+     * AI 查到的官方轨迹文件（GPX/KML/FIT/TCX 直链）下载解析入轨：
+     * SSRF 公网校验+逐跳重定向复检、大小上限、距离须与组别匹配（容差同自动识别），
+     * 通过才存为 OFFICIAL 样本（同组别旧官方样本替换）；任何失败返回说明不抛异常、不编造坐标。
+     */
+    @Transactional
+    public String importOfficialTrack(long raceId, String category, String url) {
+        if (url == null || url.isBlank()) return null;
+        try {
+            requireCategory(raceId, category);
+            byte[] bytes = downloadTrack(url.trim());
+            List<List<Double>> points = parseTrackBytes(url.trim(), bytes);
+            List<List<Double>> clean = cleanPoints(points);
+            if (clean.size() < 10) return category + "官方轨迹文件轨迹点太少，未入轨（链接已保留）";
+            double distanceM = trackDistanceM(clean);
+            double expected = RaceMatchService.categories(str(raceRow(raceId).get("events"))).stream()
+                .filter(c -> c.label().equals(category)).findFirst().map(RaceMatchService.Category::distanceM)
+                .orElse(0.0);
+            if (expected <= 0 || !RaceMatchService.distanceMatches(distanceM, expected))
+                return category + "官方轨迹距离 " + Math.round(distanceM / 100) / 10.0
+                    + "km 与组别不符，未入轨（链接已保留）";
+            jdbc.update("DELETE FROM race_route_sample WHERE race_id=? AND category=? AND source='OFFICIAL'",
+                raceId, category);
+            insertSample(raceId, category, "OFFICIAL", null, null, clean, "APPROVED");
+            return category + "官方轨迹已下载解析入轨（" + clean.size() + " 点，"
+                + Math.round(distanceM / 100) / 10.0 + "km）";
+        } catch (Exception error) {
+            return category + "官方轨迹入轨失败（"
+                + RaceSearchService.describeError(error) + "，链接已保留）";
+        }
+    }
+
+    /** 轨迹文件下载：手动跟随重定向逐跳 SSRF 复检，流式限长 30MB，浏览器 UA。 */
+    static byte[] downloadTrack(String url) throws Exception {
+        String current = url;
+        var client = java.net.http.HttpClient.newBuilder()
+            .connectTimeout(java.time.Duration.ofSeconds(5))
+            .followRedirects(java.net.http.HttpClient.Redirect.NEVER).build();
+        for (int hop = 0; hop <= 4; hop++) {
+            RaceSearchService.assertPublicUrl(current);
+            var request = java.net.http.HttpRequest.newBuilder(java.net.URI.create(current))
+                .timeout(java.time.Duration.ofSeconds(30))
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36")
+                .header("Accept", "application/gpx+xml,application/vnd.google-earth.kml+xml,application/octet-stream,*/*")
+                .GET().build();
+            var response = client.send(request, java.net.http.HttpResponse.BodyHandlers.ofInputStream());
+            int status = response.statusCode();
+            if (status >= 300 && status < 400) {
+                String location = response.headers().firstValue("Location").orElse(null);
+                try (var in = response.body()) { in.readAllBytes(); } catch (Exception ignored) {}
+                if (location == null || location.isBlank()) throw new ApiException(400, "轨迹链接重定向无地址");
+                current = java.net.URI.create(current).resolve(location).toString();
+                continue;
+            }
+            if (status < 200 || status >= 300) {
+                try (var in = response.body()) { in.readAllBytes(); } catch (Exception ignored) {}
+                throw new ApiException(400, "轨迹文件下载失败 HTTP " + status);
+            }
+            try (var in = response.body()) {
+                byte[] body = in.readNBytes(30 * 1024 * 1024 + 1);
+                if (body.length > 30 * 1024 * 1024) throw new ApiException(400, "轨迹文件过大（上限 30MB）");
+                if (body.length == 0) throw new ApiException(400, "轨迹文件为空");
+                return body;
+            }
+        }
+        throw new ApiException(400, "轨迹链接重定向次数过多");
+    }
+
+    /** 按扩展名/内容嗅探解析 GPX/KML/TCX/FIT 为 [lat,lng(,海拔)] 点。 */
+    static List<List<Double>> parseTrackBytes(String url, byte[] bytes) {
+        String path = url.split("[?#]")[0].toLowerCase(Locale.ROOT);
+        String head = new String(bytes, 0, Math.min(bytes.length, 4096),
+            java.nio.charset.StandardCharsets.UTF_8).toLowerCase(Locale.ROOT);
+        FitRouteParser.Route route = null;
+        if (path.endsWith(".kml") || head.contains("<kml")) return parseKml(bytes);
+        if (path.endsWith(".fit")) route = new FitRouteParser().parse(bytes);
+        else if (path.endsWith(".tcx") || head.contains("trainingcenterdatabase"))
+            route = new XmlRouteParser().parseTcx(bytes);
+        else if (path.endsWith(".gpx") || head.contains("<gpx")) {
+            // 官方路线 GPX 常无时间戳，手动导入解析器要求时间；先直解析 trkpt/rtept 坐标+海拔
+            List<List<Double>> gpx = parseGpxPoints(bytes);
+            if (gpx.size() >= 10) return gpx;
+            route = new XmlRouteParser().parseGpx(bytes);
+        }
+        else throw new ApiException(400, "不是 GPX/KML/FIT/TCX 轨迹文件");
+        List<List<Double>> points = new ArrayList<>();
+        for (var smp : route.samples())
+            if (smp.latitude() != null && smp.longitude() != null)
+                points.add(smp.altitudeM() == null ? List.of(smp.latitude(), smp.longitude())
+                    : List.of(smp.latitude(), smp.longitude(), smp.altitudeM()));
+        if (points.size() < 10) {
+            points.clear();
+            for (var segment : route.segments())
+                for (var pt : segment) points.add(List.of(pt.latitude(), pt.longitude()));
+        }
+        return points;
+    }
+
+    /** GPX 坐标直解析：trkpt/rtept/wpt 的 lat/lon 属性与 ele 子元素（无时间也可）。 */
+    static List<List<Double>> parseGpxPoints(byte[] bytes) {
+        String xml = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+        List<List<Double>> points = new ArrayList<>();
+        var tag = java.util.regex.Pattern.compile(
+            "(?is)<(?:trkpt|rtept|wpt)\\b([^>]*?)(?:/>|>(.*?)</(?:trkpt|rtept|wpt)>)").matcher(xml);
+        var lat = java.util.regex.Pattern.compile("(?is)\\blat=\"([-0-9.eE+]+)\"");
+        var lon = java.util.regex.Pattern.compile("(?is)\\blon=\"([-0-9.eE+]+)\"");
+        var ele = java.util.regex.Pattern.compile("(?is)<ele>\\s*([-0-9.eE+]+)\\s*</ele>");
+        while (tag.find()) {
+            var la = lat.matcher(tag.group(1)); var lo = lon.matcher(tag.group(1));
+            if (!la.find() || !lo.find()) continue;
+            double laV = Double.parseDouble(la.group(1)), loV = Double.parseDouble(lo.group(1));
+            var e = tag.group(2) == null ? null : ele.matcher(tag.group(2));
+            points.add(e != null && e.find()
+                ? List.of(laV, loV, Double.parseDouble(e.group(1))) : List.of(laV, loV));
+        }
+        return points;
+    }
+
+    /** KML 解析：LineString/Track 的 coordinates（lng,lat[,海拔] 空格分隔）与 gx:coord。 */
+    static List<List<Double>> parseKml(byte[] bytes) {
+        String xml = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+        List<List<Double>> points = new ArrayList<>();
+        var blocks = java.util.regex.Pattern.compile(
+            "(?is)<coordinates>(.*?)</coordinates>").matcher(xml);
+        while (blocks.find()) {
+            for (String token : blocks.group(1).trim().split("\s+")) {
+                String[] parts = token.split(",");
+                if (parts.length < 2) continue;
+                try {
+                    double lng = Double.parseDouble(parts[0]), lat = Double.parseDouble(parts[1]);
+                    points.add(parts.length > 2
+                        ? List.of(lat, lng, Double.parseDouble(parts[2])) : List.of(lat, lng));
+                } catch (NumberFormatException ignored) {}
+            }
+        }
+        if (points.size() < 10) {
+            var gx = java.util.regex.Pattern.compile(
+                "(?is)<gx:coord>\s*([-0-9.eE+]+)\s+([-0-9.eE+]+)(?:\s+([-0-9.eE+]+))?\s*</gx:coord>").matcher(xml);
+            while (gx.find()) {
+                double lng = Double.parseDouble(gx.group(1)), lat = Double.parseDouble(gx.group(2));
+                points.add(gx.group(3) == null ? List.of(lat, lng)
+                    : List.of(lat, lng, Double.parseDouble(gx.group(3))));
+            }
+        }
+        return points;
     }
 
     /** 管理端上传 GPX/FIT/TCX 解析轨迹点（复用手动导入解析器），直接公开。 */

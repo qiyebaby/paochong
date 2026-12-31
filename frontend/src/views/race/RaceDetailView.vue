@@ -298,6 +298,16 @@ watch(() => props.id, () => { shareOpen.value = false; load(); });
             <span class="kv-label">{{ item.label }}</span>
             <strong class="kv-value" :class="{ 'kv-value-center': item.center, compact: item.compact }"><span class="kv-value-block"><span v-for="(line, i) in item.value.split('\n')" :key="i">{{ line }}</span></span></strong>
           </div>
+          <div v-if="race.routeDescription" class="kv-row wide route-desc-row">
+            <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons.route ?? icons.globe" /></svg></span>
+            <span class="kv-label">官方路线</span>
+            <strong class="kv-value route-desc">{{ race.routeDescription }}</strong>
+          </div>
+          <div v-if="race.routePageUrl" class="kv-row">
+            <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons.globe" /></svg></span>
+            <span class="kv-label">比赛路线页</span>
+            <strong class="kv-value"><a :href="race.routePageUrl" target="_blank" rel="noopener">官网路线</a></strong>
+          </div>
           <div v-if="race.officialWebsite" class="kv-row">
           <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons.globe" /></svg></span>
           <span class="kv-label">组委会官网</span>
@@ -411,6 +421,7 @@ h2{margin:0;font-size:18px}
 .kv-row{display:flex;align-items:flex-start;gap:9px;min-height:44px;padding:8px 0;border-bottom:1px solid var(--border,#eef1ee);min-width:0}
 .kv-row.wide{grid-column:1/-1;align-items:center;min-height:40px}
 .kv-row.wide .kv-value{white-space:normal}
+.route-desc{white-space:pre-line;font-weight:500;line-height:1.75;font-size:13.5px;max-height:168px;overflow-y:auto}
 .kv-value.compact{font-size:clamp(13px,1.55vw,15px);white-space:nowrap}
 
 .kv-icon{margin-top:2px;flex:0 0 20px;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;color:#2e7d4f}
