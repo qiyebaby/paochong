@@ -599,7 +599,7 @@ const boxStyle = (el: PosterElement) => ({
                   <h5>文字样式</h5>
                   <div class="grid2">
                     <label>字体<Select v-model:value="selected.fontFamily" style="width:100%"
-                      :options="[{ value: 'sans', label: '无衬线' }, { value: 'serif', label: '衬线' }, { value: 'mono', label: '等宽' }]" /></label>
+                      :options="[{ value: 'condensed', label: '运动窄体' }, { value: 'sans', label: '无衬线' }, { value: 'serif', label: '衬线' }, { value: 'mono', label: '等宽' }]" /></label>
                     <label>字号<InputNumber v-model:value="selected.fontSize" :min="12" :max="300" /></label>
                     <label>字体粗细<Select v-model:value="selected.fontWeight" style="width:100%"
                       :options="[{ value: 'normal', label: '常规' }, { value: 'bold', label: '加粗' }]" /></label>
