@@ -24,6 +24,7 @@ const paths: Record<string, string> = {
   copy:'M9 9h11v11H9zM5 15H4V4h11v1', trash:'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6',
   play:'M7 4l13 8-13 8z', save:'M5 3h12l4 4v14H5zM8 3v5h8V3M8 21v-8h8v8', x:'M6 6l12 12M18 6L6 18',
   server: 'M3 3h18v7H3zM3 14h18v7H3zM7 6h.1M7 17h.1',
+  download: 'M12 3v12m0 0 5-5m-5 5-5-5M4 17v3h16v-3',
 };
 </script>
 <template><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths[name]" /></svg></template>

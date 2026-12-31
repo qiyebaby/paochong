@@ -7,6 +7,8 @@ import { posterApi, parseConfig, renderPoster, mockPosterData, newElement, build
 import { errorMessage } from '../../api/client';
 import { imageGenApi, waitImageJob } from '../../api/imagegen';
 import StudioIcon from '../../components/StudioIcon.vue';
+// 海报开发规定唯一源：参数/映射变更必须同步改这个 MD，后台下载按钮直接下它
+import posterSpecMd from '../../assets/poster-spec.md?raw';
 import type { StudioIconName } from '../../types/icon';
 
 const loading = ref(false); const list = ref<PosterTemplate[]>([]);
@@ -282,6 +284,12 @@ const importModal = ref(false); const importText = ref(''); const importError = 
 const importResult = ref<PosterImportResult | null>(null); const importCanvas = ref<HTMLCanvasElement>();
 const importTarget = ref<'list' | 'editor'>('list'); const importing = ref(false);
 
+function downloadPosterSpec() {
+  const url = URL.createObjectURL(new Blob([posterSpecMd], { type: 'text/markdown;charset=utf-8' }));
+  const a = document.createElement('a'); a.href = url; a.download = '跑虫海报开发规定.md'; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  message.success('海报开发规定已下载，可发给任意 AI 或设计者照此产出模板 JSON');
+}
 function downloadJson(code: string, text: string) {
   const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
   const a = document.createElement('a'); a.href = url; a.download = `海报模板_${code}.json`; a.click();
@@ -385,6 +393,7 @@ const boxStyle = (el: PosterElement) => ({
         <span style="flex:1"></span>
         <Button danger :disabled="!selectedKeys.length" @click="removeSelected">批量删除{{ selectedKeys.length ? `（${selectedKeys.length}）` : '' }}</Button>
         <Button @click="openImport('list')">导入 JSON</Button>
+        <Button @click="downloadPosterSpec"><StudioIcon name="download" class="btn-icon" />海报开发规定</Button>
         <Button type="primary" @click="startCreate">新增模板</Button>
       </div>
       <Spin :spinning="loading">
@@ -720,6 +729,7 @@ const boxStyle = (el: PosterElement) => ({
 </template>
 <style scoped>
 .poster-admin{padding:4px}.toolbar{display:flex;gap:10px;align-items:center;margin-bottom:10px;flex-wrap:wrap;flex-shrink:0}
+.toolbar .btn-icon{width:15px;height:15px;vertical-align:-2px;margin-right:5px}
 .poster-admin.list{display:flex;flex-direction:column;height:calc(100dvh - 196px);min-height:480px}
 .poster-admin.list :deep(.ant-spin-nested-loading){flex:1;min-height:0}
 .poster-admin.list :deep(.ant-spin-container){height:100%;display:flex;flex-direction:column}

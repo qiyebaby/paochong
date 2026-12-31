@@ -1,3 +1,7 @@
+/**
+ * 海报模板参数/字段映射/校验的对外规定见 assets/poster-spec.md（后台「海报开发规定」下载的就是它）。
+ * 本文件或 ActivityDetailView 的 posterData 映射有任何变更，必须同步更新该 MD。
+ */
 import { get, send } from './client';
 import { PACE_ROUTE_COLORS, paceRouteColor, paceRouteRange } from '../utils/pace-route';
 export { PACE_ROUTE_COLORS };
