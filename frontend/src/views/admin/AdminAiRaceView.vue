@@ -862,16 +862,16 @@ onMounted(() => {
       <!-- 操作日志 -->
       <section v-if="showLogs" class="panel section">
         <div class="chat-head"><strong>操作日志</strong><Button size="small" :loading="logsLoading" @click="loadLogs">刷新</Button></div>
-        <Table :data-source="logs" row-key="id" size="small" :loading="logsLoading"
+        <Table class="log-table" :data-source="logs" row-key="id" size="small" :loading="logsLoading"
           :pagination="{ pageSize: 10, showSizeChanger: true, pageSizeOptions: ['10', '20', '50'], showTotal: (t: number) => '共 ' + t + ' 条' }"
-          :scroll="{ x: 980 }" :locale="{ emptyText: '暂无 AI 操作记录' }">
-          <TableColumn title="时间" width="160"><template #default="{ record }">{{ record.createdAt?.replace('T', ' ').slice(0, 16) }}</template></TableColumn>
-          <TableColumn title="操作" data-index="action" width="130" />
-          <TableColumn title="赛事" width="90"><template #default="{ record }">{{ record.raceId ? '#' + record.raceId : '-' }}</template></TableColumn>
-          <TableColumn title="字段" width="120"><template #default="{ record }">{{ record.fieldName ? aiRaceFieldLabel(record.fieldName) : '-' }}</template></TableColumn>
-          <TableColumn title="变更" width="260"><template #default="{ record }"><span v-if="record.oldValue || record.newValue" class="log-change">{{ record.oldValue || '（空）' }} → {{ record.newValue || '（空）' }}</span><span v-else class="muted">-</span></template></TableColumn>
-          <TableColumn title="说明"><template #default="{ record }"><span class="log-detail">{{ record.detail || '-' }}</span></template></TableColumn>
-          <TableColumn title="来源" width="110"><template #default="{ record }"><a v-if="record.sourceUrl" :href="record.sourceUrl" target="_blank" rel="noopener noreferrer">查看 ↗</a><span v-else class="muted">-</span></template></TableColumn>
+          :locale="{ emptyText: '暂无 AI 操作记录' }">
+          <TableColumn title="时间" width="13%"><template #default="{ record }">{{ record.createdAt?.replace('T', ' ').slice(0, 16) }}</template></TableColumn>
+          <TableColumn title="操作" data-index="action" width="11%" />
+          <TableColumn title="赛事" width="8%"><template #default="{ record }">{{ record.raceId ? '#' + record.raceId : '-' }}</template></TableColumn>
+          <TableColumn title="字段" width="11%"><template #default="{ record }">{{ record.fieldName ? aiRaceFieldLabel(record.fieldName) : '-' }}</template></TableColumn>
+          <TableColumn title="变更" width="24%"><template #default="{ record }"><span v-if="record.oldValue || record.newValue" class="log-change">{{ record.oldValue || '（空）' }} → {{ record.newValue || '（空）' }}</span><span v-else class="muted">-</span></template></TableColumn>
+          <TableColumn title="说明" width="23%"><template #default="{ record }"><span class="log-detail">{{ record.detail || '-' }}</span></template></TableColumn>
+          <TableColumn title="来源" width="10%"><template #default="{ record }"><a v-if="record.sourceUrl" :href="record.sourceUrl" target="_blank" rel="noopener noreferrer">查看 ↗</a><span v-else class="muted">-</span></template></TableColumn>
         </Table>
       </section>
 
@@ -925,8 +925,8 @@ onMounted(() => {
 .session-remove{background:none;border:none;cursor:pointer;color:var(--muted);padding:4px 8px;opacity:0}
 .session-item:hover .session-remove{opacity:1}
 .session-empty{font-size:12px;padding:4px 11px;color:var(--muted);line-height:1.6}
-/* 中间列：对话阅读宽度居中，宽屏不拉散 */
-.chat-main{min-width:0;width:100%;max-width:960px;margin:0 auto;height:100%;min-height:0;display:flex;flex-direction:column}
+/* 中间列：全宽利用空间，数据结果不留大片空白 */
+.chat-main{min-width:0;width:100%;height:100%;min-height:0;display:flex;flex-direction:column}
 .error-card{border:1px solid #f3b8b8;background:#fdf0f0;color:#c81e1e;border-radius:12px;padding:12px 16px;margin:10px 0;font-size:14px;line-height:1.7;word-break:break-word}.error-card p{margin:4px 0 0;white-space:pre-wrap;color:#c81e1e}:root[data-theme=dark] .error-card{background:#3a1717;border-color:#7f2d2d;color:#fca5a5}
 .chat-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:2px 6px 18px 2px;scrollbar-gutter:stable}
 .ai-heading{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:2px 0 14px;flex-shrink:0}
@@ -985,10 +985,10 @@ details.process-line pre{margin:5px 0 7px 16px;padding:9px 11px;background:var(-
 .md :deep(code){background:var(--soft);border:1px solid var(--border);border-radius:6px;padding:1px 6px;font-size:13px}
 .md :deep(pre){background:var(--soft);border:1px solid var(--border);border-radius:12px;padding:14px 16px;overflow:auto;margin:10px 0}
 .md :deep(pre code){background:none;border:none;padding:0}
-.md :deep(.md-table-wrap){overflow:auto;border:1px solid var(--border);border-radius:12px;margin:10px 0}
-.md :deep(table){border-collapse:collapse;width:100%;font-size:13.5px}
-.md :deep(th){background:var(--soft);text-align:left;padding:9px 13px;border-bottom:1px solid var(--border);white-space:nowrap}
-.md :deep(td){padding:9px 13px;border-bottom:1px solid var(--border)}
+.md :deep(.md-table-wrap){overflow:hidden;border:1px solid var(--border);border-radius:12px;margin:10px 0}
+.md :deep(table){border-collapse:collapse;width:100%;font-size:13.5px;table-layout:fixed}
+.md :deep(th){background:var(--soft);text-align:left;padding:9px 13px;border-bottom:1px solid var(--border);overflow-wrap:anywhere;word-break:break-word}
+.md :deep(td){padding:9px 13px;border-bottom:1px solid var(--border);overflow-wrap:anywhere;word-break:break-word}
 .md :deep(tr:last-child td){border-bottom:none}
 /* 步骤指示器：竖线串联 */
 .steps{list-style:none;margin:16px 0 0;padding:0;display:flex;flex-direction:column;font-size:14px}
@@ -1065,6 +1065,7 @@ details.process-line pre{margin:5px 0 7px 16px;padding:9px 11px;background:var(-
 .composer-hint{font-size:12px;margin-top:8px;text-align:center;color:var(--muted);flex-shrink:0}
 /* 右任务面板 */
 :root[data-theme=dark] :root[data-theme=dark] .log-change,.log-detail{overflow-wrap:anywhere;font-size:13px}
+.log-table :deep(table){table-layout:fixed;width:100%}.log-table :deep(th){white-space:nowrap}.log-table :deep(td){overflow-wrap:anywhere;word-break:break-word}
 .muted{color:var(--muted)}.small{font-size:12px}
 @media(max-width:1280px){.quick-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:980px){.ai-workspace{grid-template-columns:minmax(0,1fr);height:auto;min-height:0}.session-panel{height:auto}.session-list{max-height:180px;flex:none}.chat-main{max-width:none;height:calc(100dvh - 150px);min-height:480px}}

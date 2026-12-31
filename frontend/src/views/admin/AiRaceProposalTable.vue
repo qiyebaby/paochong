@@ -17,6 +17,7 @@ const selectable = (row: AiProposalRow) =>
   && String(row.current ?? '') !== String(row.suggested);
 const trustedFields = computed(() => props.rows.filter(isTrustedRow).map(r => r.field));
 const rowSelection = computed(() => ({
+  columnWidth: 44,
   selectedRowKeys: props.selected,
   preserveSelectedRowKeys: true,
   onChange: (keys: (string | number)[]) => emit('update:selected', keys.map(String)),
@@ -51,11 +52,11 @@ const statusClass = (status: string) => {
     </div>
     <Table :data-source="rows" row-key="field" size="small" :row-selection="rowSelection"
       :pagination="{ pageSize: 10, showSizeChanger: true, pageSizeOptions: ['10', '20', '50'], showTotal: (t: number) => '共 ' + t + ' 个字段' }"
-      :scroll="{ x: 920 }" :locale="{ emptyText: '暂无可补全的字段建议' }">
-      <TableColumn title="字段" width="130">
-        <template #default="{ record }">{{ record.label || aiRaceFieldLabel(record.field) }}</template>
+      :locale="{ emptyText: '暂无可补全的字段建议' }">
+      <TableColumn title="字段" width="14%">
+        <template #default="{ record }"><span class="field-name">{{ record.label || aiRaceFieldLabel(record.field) }}</span></template>
       </TableColumn>
-      <TableColumn title="原值 → 建议值" width="430">
+      <TableColumn title="原值 → 建议值" width="45%">
         <template #default="{ record }">
           <span class="change">
             <span class="old" :class="{ muted: !record.current }">{{ record.current || '（空）' }}</span>
@@ -69,15 +70,15 @@ const statusClass = (status: string) => {
           </span>
         </template>
       </TableColumn>
-      <TableColumn title="置信度" width="96">
+      <TableColumn title="置信度" width="11%">
         <template #default="{ record }"><span class="conf" :class="confidenceClass(record.confidence)">{{ formatConfidence(record.confidence) }}</span></template>
       </TableColumn>
-      <TableColumn title="状态" width="110">
+      <TableColumn title="状态" width="12%">
         <template #default="{ record }">
           <span class="tag" :class="statusClass(record.status)">{{ statusLabel[String(record.status ?? '').toUpperCase()] ?? record.status ?? '-' }}</span>
         </template>
       </TableColumn>
-      <TableColumn title="来源" width="150">
+      <TableColumn title="来源" width="12%">
         <template #default="{ record }">
           <a v-if="record.sourceUrl" :href="record.sourceUrl" target="_blank" rel="noopener noreferrer">查看来源 ↗</a>
           <span v-else class="muted">-</span>
@@ -91,8 +92,10 @@ const statusClass = (status: string) => {
 .proposal-bar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;font-size:13px;color:var(--muted)}
 .proposal-actions{display:flex;gap:8px}
 .proposal :deep(.ant-table){border:1px solid var(--border);border-radius:12px;overflow:hidden}
-.proposal :deep(.ant-table-thead>tr>th){background:var(--soft);font-size:12.5px;color:var(--muted);font-weight:600}
-.proposal :deep(.ant-table-tbody>tr>td){padding:11px 12px}
+.proposal :deep(.ant-table table){table-layout:fixed;width:100%}
+.proposal :deep(.ant-table-thead>tr>th){background:var(--soft);font-size:12.5px;color:var(--muted);font-weight:600;white-space:nowrap}
+.proposal :deep(.ant-table-tbody>tr>td){padding:11px 12px;overflow-wrap:anywhere;word-break:break-word}
+.field-name{white-space:nowrap;font-weight:550}
 .change{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .old{white-space:pre-line;color:var(--muted);text-decoration:line-through;text-decoration-color:#00000030;overflow-wrap:anywhere}
 .old.muted{text-decoration:none}
@@ -101,7 +104,8 @@ const statusClass = (status: string) => {
 .image-suggested{display:inline-flex;flex-direction:column;gap:6px;padding:8px}
 .image-suggested img{max-width:280px;max-height:160px;object-fit:contain;border-radius:8px;background:var(--surface)}
 .image-suggested a{font-size:12px;font-weight:500}
-.conf{display:inline-block;border-radius:99px;padding:2px 10px;font-size:12px;font-weight:600;background:var(--soft);color:var(--muted)}
+.conf{display:inline-block;border-radius:99px;padding:2px 10px;font-size:12px;font-weight:600;background:var(--soft);color:var(--muted);white-space:nowrap}
+.proposal :deep(.tag){white-space:nowrap}
 .conf.high{background:var(--green-soft);color:var(--green)}
 .conf.mid{background:#fff4e0;color:#b45309}
 :root[data-theme=dark] .conf.mid{background:#3a2c14;color:#fbbf24}
