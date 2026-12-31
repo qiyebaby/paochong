@@ -1,4 +1,6 @@
 import { get, send } from './client';
+import { PACE_ROUTE_COLORS, paceRouteColor, paceRouteRange } from '../utils/pace-route';
+export { PACE_ROUTE_COLORS };
 import posterMaleBg from '../assets/images/poster-male.svg';
 import posterFemaleBg from '../assets/images/poster-female.svg';
 import posterCartoonBg from '../assets/images/poster-cartoon.svg';
@@ -20,64 +22,22 @@ export interface PosterElement {
   fontStyle?: 'normal' | 'italic'; letterSpacing?: number; textShadow?: boolean;
   visible?: boolean; locked?: boolean;
   routeColorMode?: 'solid' | 'pace';
-  /** 配速渐变风格预设 code（见 POSTER_ROUTE_STYLES），默认 blue-orange。 */
+  /** 旧版字段（渐变风格/较快较慢两色），仅兼容旧 JSON 不报错；现统一用运动详情同款分段配速色阶，忽略其取值。 */
   routeStyle?: string;
-  /** 旧版字段（较快/较慢单色），仅兼容旧 JSON：无 routeStyle 时按两色插值成渐变；新版保存时同步为所选风格两端色。 */
   routeFastColor?: string; routeSlowColor?: string;
 }
 
-/** 配速动态颜色渐变风格：stops 为较快→较慢的色标，绘制时连续插值（真渐变，不是两色分段）。 */
-export interface PosterRouteStyle { code: string; name: string; desc: string; stops: string[]; }
-export const POSTER_ROUTE_STYLES: PosterRouteStyle[] = [
-  { code: 'blue-orange', name: '蓝橙渐变', desc: '快蓝慢橙，与运动详情同口径',
-    stops: ['#2589ed', '#31b2dd', '#43bca6', '#80c876', '#d4c958', '#ed9a42'] },
-  { code: 'neon-green', name: '荧光绿', desc: '荧光绿快、深蓝慢，夜跑醒目',
-    stops: ['#a6ff00', '#39ff6a', '#00e676', '#00bfa5', '#00acc1', '#2979ff'] },
-  { code: 'rainbow', name: '彩虹', desc: '紫蓝绿黄橙红全色谱',
-    stops: ['#7c4dff', '#2979ff', '#00c853', '#ffd600', '#ff6d00', '#ff1744'] },
-  { code: 'flame', name: '火焰', desc: '亮黄快、深红慢，热力感',
-    stops: ['#ffea00', '#ffc400', '#ff9100', '#ff6d00', '#ff3d00', '#d50000'] },
-  { code: 'sunset', name: '日落', desc: '紫粉到暖橙，晚霞氛围',
-    stops: ['#651fff', '#7c4dff', '#e040fb', '#ff4081', '#ff6e40', '#ffab40'] },
-  { code: 'ocean', name: '海洋', desc: '青蓝到深紫，清凉深邃',
-    stops: ['#00e5ff', '#00b0ff', '#2979ff', '#304ffe', '#651fff', '#aa00ff'] },
-];
-export const DEFAULT_ROUTE_STYLE = POSTER_ROUTE_STYLES[0]!;
-export const routeStyleOf = (code?: string) => POSTER_ROUTE_STYLES.find(s => s.code === code);
-
-const hexRgb = (hex: string): [number, number, number] | null => {
-  const m = /^#([0-9a-fA-F]{6})$/.exec(hex.trim());
-  if (!m) return null;
-  const n = parseInt(m[1]!, 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-};
-/** 在色标间按 t(0=较快,1=较慢) 连续插值取色。 */
-export function routeGradientColor(stops: string[], t: number): string {
-  const clamped = Math.max(0, Math.min(1, t));
-  const pos = clamped * (stops.length - 1);
-  const i = Math.min(stops.length - 2, Math.floor(pos));
-  const a = hexRgb(stops[i]!), b = hexRgb(stops[i + 1]!);
-  if (!a || !b) return stops[Math.round(pos)]!;
-  const f = pos - i;
-  const mix = (x: number, y: number) => Math.round(x + (y - x) * f);
-  return `rgb(${mix(a[0], b[0])},${mix(a[1], b[1])},${mix(a[2], b[2])})`;
-}
-/** 元素实际使用的渐变色标：优先风格预设；旧 JSON 只有较快/较慢两色时以两色为两端插值；都没有用默认蓝橙。 */
-export function routeStopsOf(el: PosterElement): string[] {
-  const style = routeStyleOf(el.routeStyle);
-  if (style) return style.stops;
-  const fast = el.routeFastColor, slow = el.routeSlowColor;
-  const isDefaultPair = (!fast || fast.toLowerCase() === '#2589ed') && (!slow || slow.toLowerCase() === '#ed9a42');
-  if (fast && slow && hexRgb(fast) && hexRgb(slow) && !isDefaultPair) return [fast, slow];
-  return DEFAULT_ROUTE_STYLE.stops;
-}
-/** 给轨迹元素补齐动态颜色默认值（老模板无此字段时编辑器/导出也有初始化颜色与默认选中风格）。 */
+/**
+ * 配速动态颜色与运动详情页完全一致（utils/pace-route）：6 档离散色阶，
+ * 每段按该段配速取色、相邻同色合并，不是整条渐变。旧版渐变风格字段只兼容不生效。
+ */
+/** 给轨迹元素补齐默认值：动态颜色默认关闭；旧风格字段统一收敛为详情色阶两端色，老模板不报错。 */
 export function normalizeRouteElement(el: PosterElement): PosterElement {
   if (el.elementType !== 'ROUTE') return el;
   el.routeColorMode = el.routeColorMode === 'pace' ? 'pace' : 'solid';
-  const stops = routeStopsOf(el);
-  if (!routeStyleOf(el.routeStyle) && stops === DEFAULT_ROUTE_STYLE.stops) el.routeStyle = DEFAULT_ROUTE_STYLE.code;
-  el.routeFastColor = stops[0]; el.routeSlowColor = stops[stops.length - 1];
+  el.routeStyle = 'detail';
+  el.routeFastColor = PACE_ROUTE_COLORS[0];
+  el.routeSlowColor = PACE_ROUTE_COLORS[PACE_ROUTE_COLORS.length - 1];
   return el;
 }
 export interface PosterBackground { type: 'gradient' | 'image'; from?: string; to?: string; angle?: number; url?: string; overlay?: number; }
@@ -267,21 +227,30 @@ function drawRoute(ctx: CanvasRenderingContext2D, el: PosterElement, segments: P
   const xy = (p: PosterRoutePoint) => [offX + (p.longitude - minLng) * scale, offY + (maxLat - p.latitude) * scale] as const;
   ctx.lineWidth = el.lineWidth ?? 6; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   ctx.shadowColor = el.color; ctx.shadowBlur = 12;
-  // 配速动态颜色（默认关）：10%~90% 分位归一化，按所选渐变风格连续插值着色；无配速数据回退默认色
-  const paces = pts.map(p => p.paceSeconds).filter((v): v is number => v != null && v > 0 && v <= 3600).sort((a, b) => a - b);
+  // 配速动态颜色（默认关）：与运动详情同口径——10%~90% 分位、6 档色阶分段着色，
+  // 相邻同色段合并成一条路径绘制，不做连续渐变、不加发光；无配速数据回退默认色
+  const paces = pts.map(p => p.paceSeconds).filter((v): v is number => v != null && v > 0 && v <= 3600);
   const paceMode = el.routeColorMode === 'pace' && paces.length > 2;
   if (paceMode) {
-    const low = paces[Math.floor(paces.length * 0.1)] ?? paces[0], high = paces[Math.floor(paces.length * 0.9)] ?? low + 1;
-    const stops = routeStopsOf(el);
-    const colorOf = (pace?: number | null) => pace == null || !(pace > 0) ? el.color
-      : routeGradientColor(stops, (pace - low) / Math.max(1, high - low));
+    ctx.shadowBlur = 0;
+    const { low, high } = paceRouteRange(paces);
+    const colorOf = (pace?: number | null) => pace == null || !(pace > 0) ? el.color : paceRouteColor(pace, low, high);
     for (const seg of segments) {
+      let runColor = ''; let run: (readonly [number, number])[] = [];
+      const flush = () => {
+        if (run.length > 1) {
+          ctx.strokeStyle = runColor; ctx.beginPath();
+          run.forEach(([x, y], i) => { if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+          ctx.stroke();
+        }
+        run = [];
+      };
       for (let i = 1; i < seg.length; i++) {
         const c = colorOf(seg[i].paceSeconds ?? seg[i - 1].paceSeconds);
-        ctx.strokeStyle = c; ctx.shadowColor = c;
-        const [x1, y1] = xy(seg[i - 1]), [x2, y2] = xy(seg[i]);
-        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+        if (c !== runColor) { const last = run[run.length - 1]; flush(); run = last ? [last, xy(seg[i])] : [xy(seg[i - 1]), xy(seg[i])]; runColor = c; }
+        else run.push(xy(seg[i]));
       }
+      flush();
     }
   } else {
     ctx.strokeStyle = el.color;
@@ -307,8 +276,8 @@ export function newElement(type: PosterElement['elementType'], fieldCode?: strin
     fontSize: 56, fontFamily: 'sans', fontWeight: 'bold', color: '#FFFFFF', textAlign: 'left',
     opacity: 1, zIndex: 2, showLabel: type === 'DATA', label: fieldLabel(fieldCode), labelSize: 26,
     labelColor: '#E8F5E9', showUnit: true, unitSize: 28, lineWidth: 6,
-    routeColorMode: 'solid', routeStyle: DEFAULT_ROUTE_STYLE.code,
-    routeFastColor: DEFAULT_ROUTE_STYLE.stops[0], routeSlowColor: DEFAULT_ROUTE_STYLE.stops[DEFAULT_ROUTE_STYLE.stops.length - 1],
+    routeColorMode: 'solid', routeStyle: 'detail',
+    routeFastColor: PACE_ROUTE_COLORS[0], routeSlowColor: PACE_ROUTE_COLORS[PACE_ROUTE_COLORS.length - 1],
   };
 }
 
@@ -398,13 +367,11 @@ export function parsePosterImport(text: string): PosterImportResult {
       fontStyle: e.fontStyle === 'italic' ? 'italic' : 'normal',
       letterSpacing: num(e.letterSpacing, 0, -5, 30), textShadow: e.textShadow === true,
       routeColorMode: e.routeColorMode === 'pace' ? 'pace' : 'solid',
-      // 渐变风格：合法 code 直接用；旧 JSON 只有较快/较慢两色时保留两色插值兼容；都没有默认蓝橙
-      routeStyle: routeStyleOf(e.routeStyle)?.code
-        ?? (e.routeFastColor || e.routeSlowColor ? undefined : DEFAULT_ROUTE_STYLE.code),
-      routeFastColor: e.routeFastColor ? color(e.routeFastColor, DEFAULT_ROUTE_STYLE.stops[0]!, warnings, `元素 ${id} 较快`) : undefined,
-      routeSlowColor: e.routeSlowColor ? color(e.routeSlowColor, DEFAULT_ROUTE_STYLE.stops[DEFAULT_ROUTE_STYLE.stops.length - 1]!, warnings, `元素 ${id} 较慢`) : undefined,
+      // 旧版渐变风格/两色字段只兼容不报错，现统一运动详情同款分段配速色阶（normalize 收敛）
+      routeStyle: typeof e.routeStyle === 'string' ? e.routeStyle : undefined,
+      routeFastColor: e.routeFastColor ? color(e.routeFastColor, PACE_ROUTE_COLORS[0], warnings, `元素 ${id} 较快`) : undefined,
+      routeSlowColor: e.routeSlowColor ? color(e.routeSlowColor, PACE_ROUTE_COLORS[PACE_ROUTE_COLORS.length - 1], warnings, `元素 ${id} 较慢`) : undefined,
     };
-    if (e.routeStyle && !routeStyleOf(e.routeStyle)) warnings.push(`元素 ${id} 轨迹风格「${e.routeStyle}」不存在，已忽略并用默认/旧版颜色`);
     normalizeRouteElement(el);
     if (type === 'DATA') {
       if (!fieldCodes.has(e.fieldCode)) throw new Error(`元素 ${id} 的 fieldCode「${e.fieldCode}」不支持，见字段编码表`);
