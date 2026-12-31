@@ -62,7 +62,8 @@ const statusClass = (status: string) => {
             <span class="old" :class="{ muted: !record.current }">{{ record.current || '（空）' }}</span>
             <span class="arrow">→</span>
             <span v-if="record.suggested && isAiImageField(record.field) && isImageValue(record.suggested)" class="suggested image-suggested">
-              <img :src="record.suggested" :alt="record.label || aiRaceFieldLabel(record.field)" />
+              <img v-if="record.preview || record.field !== 'routeMapUrl'" :src="record.preview || record.suggested" :alt="record.label || aiRaceFieldLabel(record.field)" />
+              <span v-if="record.previewNote" class="preview-note">{{ record.previewNote }}</span>
               <a :href="record.suggested" target="_blank" rel="noopener noreferrer">查看原图 ↗</a>
             </span>
             <span v-else-if="record.suggested && record.field === 'routeDescription'" class="suggested route-text">{{ record.suggested }}</span>
@@ -107,6 +108,7 @@ const statusClass = (status: string) => {
 .image-suggested{display:inline-flex;flex-direction:column;gap:6px;padding:8px}
 .image-suggested img{max-width:280px;max-height:160px;object-fit:contain;border-radius:8px;background:var(--surface)}
 .image-suggested a{font-size:12px;font-weight:500}
+.preview-note{font-size:12px;font-weight:500;color:#b45309;white-space:pre-line}
 .route-text{display:block;max-height:120px;overflow-y:auto;font-weight:500;line-height:1.7}
 .track-link{text-decoration:none}
 .conf{display:inline-block;border-radius:99px;padding:2px 10px;font-size:12px;font-weight:600;background:var(--soft);color:var(--muted);white-space:nowrap}

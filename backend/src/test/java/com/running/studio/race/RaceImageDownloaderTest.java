@@ -16,7 +16,7 @@ class RaceImageDownloaderTest {
     }
 
     private RaceImageDownloader downloader(RaceImageDownloader.FetchResponse response) {
-        return new RaceImageDownloader(url -> response);
+        return new RaceImageDownloader((url, referer) -> response);
     }
 
     @Test void validJpegBecomesDataUri() {
@@ -62,12 +62,77 @@ class RaceImageDownloaderTest {
     }
 
     @Test void redirectToIntranetRejected() {
-        RaceImageDownloader redirecting = new RaceImageDownloader(url ->
+        RaceImageDownloader redirecting = new RaceImageDownloader((url, referer) ->
             url.contains("example.cn")
                 ? new RaceImageDownloader.FetchResponse(302, "", new byte[0], "http://192.168.1.1/x.jpg")
                 : new RaceImageDownloader.FetchResponse(200, "image/jpeg", jpeg(100), null));
         var result = redirecting.download("https://www.example.cn/poster.jpg");
         assertFalse(result.ok(), "重定向逐跳复检，跳内网拒绝");
+    }
+
+    @Test void refererPassedForAntiHotlinkCdn() {
+        // 无锡 stor.ihuipao.com 实测：无 Referer 403、带官网页 Referer 200。
+        RaceImageDownloader d = new RaceImageDownloader((url, referer) ->
+            referer != null && referer.contains("wuximarathon.com")
+                ? new RaceImageDownloader.FetchResponse(200, "image/jpeg", jpeg(1347383), null)
+                : new RaceImageDownloader.FetchResponse(403, "text/html", new byte[0], null));
+        assertFalse(d.download("https://stor.ihuipao.com/image/route.jpg",
+            "https://example.com/").ok());
+        var ok = d.download("https://stor.ihuipao.com/image/route.jpg",
+            "https://wuximarathon.com/page/route.html");
+        assertTrue(ok.ok());
+        assertEquals(1347383, ok.bytes());
+    }
+
+    @Test void forbiddenWithoutRefererRetriesImageOrigin() {
+        RaceImageDownloader d = new RaceImageDownloader((url, referer) ->
+            "https://stor.ihuipao.com/".equals(referer)
+                ? new RaceImageDownloader.FetchResponse(200, "image/jpeg", jpeg(50000), null)
+                : new RaceImageDownloader.FetchResponse(403, "text/html", new byte[0], null));
+        assertTrue(d.download("https://stor.ihuipao.com/image/route.jpg").ok());
+    }
+
+    @Test void pickRouteMapFromOfficialPageWithReferer() {
+        // 无锡比赛路线页结构：页眉 png、路线图 jpg（哈希名无关键词）、赞助商 png。
+        String html = "<img src=\"https://stor.ihuipao.com/image/logo.png\" alt=\"无锡马拉松\" />"
+            + "<img src=\"//stor.ihuipao.com/image/banner.png?imageView2/2/w/1392\" alt=\"\" />"
+            + "<img src=\"//stor.ihuipao.com/image/2aada3e34c40b290bb2134525babb95b.jpg\"/>"
+            + "<img src=\"//stor.ihuipao.com/image/sponsor.png?imageView2/2/w/750\" title=\"赞助商合集\" />";
+        RaceImageDownloader d = new RaceImageDownloader((url, referer) -> {
+            if (referer == null || !referer.contains("wuximarathon.com"))
+                return new RaceImageDownloader.FetchResponse(403, "text/html", new byte[0], null);
+            if (url.endsWith(".jpg"))
+                return new RaceImageDownloader.FetchResponse(200, "image/jpeg", realJpeg(), null);
+            return new RaceImageDownloader.FetchResponse(200, "image/png", png(60000), null);
+        });
+        var found = d.pickRouteMap(html, "https://wuximarathon.com/page/route.html");
+        assertEquals("https://stor.ihuipao.com/image/2aada3e34c40b290bb2134525babb95b.jpg", found.url(),
+            "应挑中路线图 jpg 而非赞助商图");
+        assertNotNull(found.preview(), "确认卡预览缩略图应生成");
+        assertTrue(found.preview().startsWith("data:image/jpeg;base64,"));
+    }
+
+    private static byte[] realJpeg() {
+        try {
+            var img = new java.awt.image.BufferedImage(1240, 1650, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            var g = img.createGraphics();
+            g.setColor(java.awt.Color.WHITE); g.fillRect(0, 0, 1240, 1650);
+            g.setColor(java.awt.Color.GREEN); g.drawLine(100, 1500, 1100, 200); g.dispose();
+            var out = new java.io.ByteArrayOutputStream();
+            javax.imageio.ImageIO.write(img, "jpg", out);
+            byte[] body = out.toByteArray();
+            // 补足体积模拟真实路线图 1.3MB（JPEG 尾部填充不影响解码）。
+            byte[] padded = new byte[Math.max(body.length, 400_000)];
+            System.arraycopy(body, 0, padded, 0, body.length);
+            return padded;
+        } catch (Exception e) { throw new RuntimeException(e); }
+    }
+
+    private static byte[] png(int size) {
+        byte[] body = new byte[size];
+        Arrays.fill(body, (byte) 0x11);
+        body[0] = (byte) 0x89; body[1] = 'P'; body[2] = 'N'; body[3] = 'G';
+        return body;
     }
 
     @Test void httpErrorKeepsOriginalUrlNote() {
