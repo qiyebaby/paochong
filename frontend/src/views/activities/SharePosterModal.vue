@@ -101,10 +101,10 @@ async function download() {
         <div class="poster-right">
           <div class="poster-section-title">海报预览</div>
           <canvas ref="canvasRef" class="poster-preview" width="1080" height="1440"></canvas>
-          <div class="poster-actions">
-            <label class="brand-toggle"><StudioIcon name="brand" /><Switch v-model:checked="showBrand" size="small" />跑虫图标</label>
+          <div class="poster-actions" :class="{ compact: customBg }">
+            <label class="brand-toggle" title="跑虫图标"><StudioIcon name="brand" /><Switch v-model:checked="showBrand" size="small" /><span class="brand-text">跑虫图标</span></label>
             <label class="bg-upload"><StudioIcon name="image" />更换背景<input type="file" accept="image/*" hidden @change="pickBg"></label>
-            <Button v-if="customBg" @click="customBg = null">恢复背景</Button>
+            <Button v-if="customBg" class="restore-btn" title="恢复背景" aria-label="恢复背景" @click="customBg = null"><StudioIcon name="refresh" /></Button>
             <Button type="primary" class="download-btn" @click="download"><StudioIcon name="save" />下载 PNG</Button>
           </div>
         </div>
@@ -146,8 +146,14 @@ async function download() {
 .poster-pager :deep(.ant-pagination-item-active){background:var(--blue-soft,#e8f5e9);border-color:var(--accent,#16a34a)}
 .poster-pager :deep(.ant-pagination-item-active a){color:var(--blue-text,#15803d)}
 .poster-preview{flex:1;min-height:0;width:auto;max-width:100%;aspect-ratio:3/4;align-self:center;border-radius:12px;border:1px solid var(--border);display:block}
-.poster-actions{display:flex;gap:10px;margin-top:10px;align-items:stretch;flex-shrink:0}
-.poster-actions>*{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:38px;font-size:14px;border-radius:8px}
+.poster-actions{display:flex;gap:10px;margin-top:10px;align-items:stretch;flex-shrink:0;min-width:0}
+.poster-actions>*{flex:1 1 0;min-width:0;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:38px;font-size:14px;border-radius:8px;white-space:nowrap;overflow:hidden;padding:0 6px}
+/* 换背景后多一个恢复按钮：收紧按钮行（恢复改图标、品牌藏文字、下载保宽），预览尺寸不变 */
+.poster-actions.compact{gap:8px}
+.poster-actions.compact .brand-toggle{flex:0 0 72px}
+.poster-actions.compact .brand-text{display:none}
+.poster-actions.compact .restore-btn{flex:0 0 38px;padding:0}
+.poster-actions.compact .download-btn{flex:1.15 1 0}
 .poster-actions svg{width:17px;height:17px;flex-shrink:0}
 .brand-toggle{border:1px solid var(--border);cursor:pointer;white-space:nowrap}
 .bg-upload{border:1px solid var(--border);cursor:pointer;white-space:nowrap}
