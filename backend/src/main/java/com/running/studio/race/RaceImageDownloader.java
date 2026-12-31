@@ -8,6 +8,8 @@ import java.time.Duration;
 import java.util.Base64;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -71,6 +73,65 @@ public class RaceImageDownloader {
             log.warn("赛事图片下载失败 {}: {}", value, RaceSearchService.describeError(error));
             return Result.fail("图片下载失败（" + RaceSearchService.describeError(error) + "），已保留原链接");
         }
+    }
+
+
+    /**
+     * AI 只找到官网比赛路线页、没给路线图直链时，后端抓该页图片挑路线图：
+     * img 标签评分（alt/title/路径含路线/route/map 加分，logo/icon/banner 扣分），
+     * 逐个下载校验，体积>=30KB 的第一张胜出；抓不到返回 null，左区改显路线文字。
+     */
+    public String findRouteMapImage(String pageUrl) {
+        if (pageUrl == null || pageUrl.isBlank()) return null;
+        try {
+            String html = null; String current = pageUrl.trim();
+            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
+                .followRedirects(HttpClient.Redirect.NEVER).build();
+            for (int hop = 0; hop <= 4 && html == null; hop++) {
+                RaceSearchService.assertPublicUrl(current);
+                HttpResponse<byte[]> resp = client.send(HttpRequest.newBuilder(URI.create(current))
+                    .timeout(Duration.ofSeconds(10))
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36")
+                    .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8").GET().build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+                if (resp.statusCode() >= 300 && resp.statusCode() < 400) {
+                    String loc = resp.headers().firstValue("Location").orElse(null);
+                    if (loc == null || loc.isBlank()) return null;
+                    current = URI.create(current).resolve(loc).toString(); continue;
+                }
+                if (resp.statusCode() < 200 || resp.statusCode() >= 300) return null;
+                byte[] body = resp.body() == null ? new byte[0] : resp.body();
+                html = new String(body, 0, Math.min(body.length, 1_500_000), java.nio.charset.StandardCharsets.UTF_8);
+            }
+            if (html == null) return null;
+            java.util.List<String[]> candidates = new java.util.ArrayList<>();
+            Matcher m = Pattern.compile("<img[^>]+>", Pattern.CASE_INSENSITIVE).matcher(html);
+            while (m.find()) {
+                String tag = m.group();
+                Matcher sm = Pattern.compile("(?:src|data-src|data-original)\\s*=\\s*[\'\"]([^\'\"]+)[\'\"]", Pattern.CASE_INSENSITIVE).matcher(tag);
+                if (!sm.find()) continue;
+                String src = sm.group(1).trim();
+                String low = (tag + " " + src).toLowerCase(Locale.ROOT);
+                if (!low.matches(".*\\.(jpg|jpeg|png|webp)(\\?.*)?$") && !src.contains("image")) continue;
+                int score = 0;
+                if (low.contains("路线") || low.contains("route") || low.contains("赛道")) score += 50;
+                if (low.contains("map")) score += 20;
+                if (low.contains(".jpg") || low.contains(".jpeg")) score += 10;
+                if (low.contains("logo") || low.contains("icon") || low.contains("banner")
+                        || low.contains("head") || low.contains("qr") || low.contains("weixin")) score -= 60;
+                try { candidates.add(new String[]{URI.create(current).resolve(src).toString(), String.valueOf(score)}); }
+                catch (Exception ignored) {}
+            }
+            candidates.sort((a, b) -> Integer.compare(Integer.parseInt(b[1]), Integer.parseInt(a[1])));
+            for (String[] c : candidates.stream().limit(6).toList()) {
+                if (Integer.parseInt(c[1]) < 0) continue;
+                Result r = download(c[0]);
+                if (r.ok() && r.bytes() >= 30_000) return c[0];
+            }
+        } catch (Exception error) {
+            log.warn("官网比赛路线页抓路线图失败 {}: {}", pageUrl, RaceSearchService.describeError(error));
+        }
+        return null;
     }
 
     /** 内容校验：Content-Type 须为图片类型、大小上限、魔数与声明类型一致（防 HTML 冒充图片）。 */

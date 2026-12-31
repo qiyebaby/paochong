@@ -163,6 +163,8 @@ public class AiAgentService {
         boolean nativeTools = true;
         boolean usedTool = false;
         java.util.Set<String> failedCalls = new java.util.HashSet<>();
+        // 一次处理同场只出一张确认卡：模型多轮重复调用 propose_complete 同场时跳过（截图双卡根源）
+        java.util.Set<Long> proposedRaceIds = new java.util.HashSet<>();
         for (int round = 1; round <= MAX_ROUNDS; round++) {
             if (Thread.currentThread().isInterrupted())
                 throw new ApiException(499, "AI 请求已取消");
@@ -203,7 +205,7 @@ public class AiAgentService {
                         + "请换一种路径（如先 list_races/race_detail 核对，或缩小范围），"
                         + "仍不行就停止并向管理员说明失败原因，不要再次调用同一工具。");
                 } else {
-                    result = executeTool(call, actor, modelOverride, emit);
+                    result = executeTool(call, actor, modelOverride, emit, proposedRaceIds);
                     if (isToolFailure(result)) failedCalls.add(callKey);
                 }
                 String resultText = json.writeValueAsString(result);
@@ -238,7 +240,7 @@ public class AiAgentService {
     }
 
     private Object executeTool(ToolCall call, long actor, String modelOverride,
-                               Consumer<AgentEvent> emit) {
+                               Consumer<AgentEvent> emit, java.util.Set<Long> proposedRaceIds) {
         JsonNode args = parseJson(call.arguments());
         if (args == null) args = json.createObjectNode();
         String label = toolLabel(call.name());
@@ -290,10 +292,18 @@ public class AiAgentService {
                         throw new ApiException(400, "一次最多补全 " + AiRaceService.MAX_BATCH_COMPLETE + " 场，请分批进行");
                     List<Map<String, Object>> done = new ArrayList<>();
                     List<String> failures = new ArrayList<>();
-                    for (Long raceId : raceIds) {
+                    List<Long> freshIds = raceIds.stream().filter(id -> !proposedRaceIds.contains(id)).toList();
+                    if (freshIds.isEmpty()) {
+                        result = Map.of("proposals", done, "failures", failures,
+                            "note", "本轮已为该赛事生成过确认卡，不要重复生成，直接基于已有确认卡回复管理员");
+                        summary = "已生成过确认卡，跳过重复补全";
+                        break;
+                    }
+                    for (Long raceId : freshIds) {
                         try {
                             AiRaceService.CompleteOutcome proposal = aiRace.complete(raceId, actor, modelOverride,
                                 event -> emit.accept(webEvent(event)));
+                            proposedRaceIds.add(raceId);
                             emit.accept(new AgentEvent("proposal", null, call.name(), proposal.message(),
                                 null, proposal, null, null, null));
                             done.add(Map.of("raceId", raceId, "raceName", proposal.raceName(),
@@ -398,7 +408,7 @@ public class AiAgentService {
             + "你已启用 AI 自带联网搜索：需要最新官方信息时可自主搜索并打开官网核实；"
             + "但补全/检索入库仍必须走 propose_complete/web_search/batch_update 工具生成确认卡，不许绕过确认直接声称已更新。"
             + "管理员说查某场赛事（如横琴马拉松），先 list_races 或 race_detail 查库展示现有数据；"
-            + "说补全/完善某场，调用 propose_complete 生成方案（系统会展示确认卡，管理员确认才写入），"
+            + "说补全/完善某场，只调用一次 propose_complete 生成方案（系统会展示确认卡，管理员确认才写入，不要重复调用同一场），"
             + "你只需基于工具返回说明方案要点，不得声称已写入。"
             + "问候闲聊和通用问题直接自然回复，不必调用工具。"
             + "可用工具：list_races(keyword,year,province,limit) 查赛事列表；"
