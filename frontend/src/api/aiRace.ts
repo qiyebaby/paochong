@@ -37,6 +37,7 @@ export interface AiRaceFields {
 export interface AiFieldSource { sourceUrl?: string | null; confidence?: number | string | null }
 export interface AiSearchRace {
   fields: AiRaceFields;
+  routeMapPreview?: string | null;
   fieldSources: Record<string, AiFieldSource>;
   conflicts: string[];
   existingRaceId: number | null;
@@ -49,6 +50,7 @@ export interface AiSearchResult {
 export interface AiProposalRow {
   field: string; label: string; current: string | null; suggested: string | null;
   sourceUrl: string | null; confidence: number | string | null; status: string;
+  preview?: string | null; previewNote?: string | null;
 }
 export interface AiCompleteResult {
   proposalToken?: string; token?: string; raceId: number; raceName?: string; message: string;

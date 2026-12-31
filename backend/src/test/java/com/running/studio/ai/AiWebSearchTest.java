@@ -179,7 +179,7 @@ class AiWebSearchTest {
 
     @Test void prepareImagesStoresDataUriOrKeepsUrlOnFailure() {
         RaceImageDownloader okDownloader = new RaceImageDownloader() {
-            @Override public Result download(String url) {
+            @Override public Result download(String url, String referer) {
                 return new Result(true, "data:image/jpeg;base64,/9j/2Q==", "image/jpeg", 2048, null);
             }
         };
@@ -194,7 +194,7 @@ class AiWebSearchTest {
         assertEquals(2, notes.size());
 
         RaceImageDownloader failDownloader = new RaceImageDownloader() {
-            @Override public Result download(String url) {
+            @Override public Result download(String url, String referer) {
                 return new Result(false, null, null, 0, "图片下载失败（HTTP 404），已保留原链接");
             }
         };

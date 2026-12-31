@@ -103,6 +103,7 @@ public class AiRaceService {
         + "不要输出 courseIntro 赛道介绍（已下线）；"
         + "officialWebsite/registrationUrl/sourceUrl 完整 http(s) 链接（≤500字）；"
         + "imageUrl 宣传主图、routeMapUrl 官方路线图只给官网图片直链（jpg/png/webp），不要网页链接；"
+        + "routeMapUrl 必须从官网比赛路线页的路线图图片直链复制（页面 img 的 src 图片文件地址，搜索结果里看到图片 URL 就原样给出），路线页有路线图图片时不得省略、不得只给 routePageUrl；"
         + "【比赛路线必查】必须专门搜索并打开官网「比赛路线/赛道/路线图」页：routePageUrl 该页完整链接；"
         + "routeDescription 逐路文字路线原文分段「全程马拉松：起点—…—终点\n半程马拉松：起点—…—终点」（只写官网原文路名顺序，≤4000字，官网无文字路线则不要输出，严禁按路名推测或编造）；"
         + "fullRouteTrackUrl/halfRouteTrackUrl 仅当官网或公开页有 GPX/KML/FIT/TCX 轨迹文件下载直链时才给（链接须以 .gpx/.kml/.fit/.tcx 结尾可带参数），"
@@ -124,7 +125,11 @@ public class AiRaceService {
     public record FieldSource(String sourceUrl, String confidence) {}
     public record Candidate(Map<String, String> fields, Map<String, FieldSource> fieldSources,
                             List<String> conflicts, boolean announced, Long existingRaceId,
-                            List<String> notes) {
+                            List<String> notes, String routeMapPreview) {
+        Candidate(Map<String, String> fields, Map<String, FieldSource> fieldSources,
+                  List<String> conflicts, boolean announced, Long existingRaceId, List<String> notes) {
+            this(fields, fieldSources, conflicts, announced, existingRaceId, notes, null);
+        }
         /** 前端展示用：校验说明合并为一句。 */
         @JsonProperty public String note() { return notes == null ? "" : String.join("；", notes); }
     }
@@ -137,7 +142,13 @@ public class AiRaceService {
         @JsonProperty public int pendingCount() { return newCount; }
     }
     public record Row(String field, String label, String current, String suggested,
-                      String sourceUrl, String confidence, String status) {}
+                      String sourceUrl, String confidence, String status,
+                      String preview, String previewNote) {
+        Row(String field, String label, String current, String suggested,
+            String sourceUrl, String confidence, String status) {
+            this(field, label, current, suggested, sourceUrl, confidence, status, null, null);
+        }
+    }
     public record CompleteOutcome(String token, long raceId, String raceName, List<Row> rows,
                                   List<String> conflicts, List<Source> sources, String message,
                                   String expiresAt) {
@@ -352,8 +363,11 @@ public class AiRaceService {
             for (JsonNode c : conflictNode) if (!c.asText("").isBlank()) conflicts.add(c.asText().trim());
         Long existingId = findExistingId(existing, validated.fields().get("name"),
             validated.fields().get("raceDate"), validated.fields().get("city"));
-        return new Candidate(validated.fields(), fieldSources(item.get("fieldSources"), validated.fields()),
-            conflicts, item.path("announced").asBoolean(false), existingId, validated.notes());
+        EnrichResult enriched = enrichRouteMap(validated.fields());
+        List<String> notes = new ArrayList<>(validated.notes());
+        if (enriched.note() != null) notes.add(enriched.note());
+        return new Candidate(enriched.fields(), fieldSources(item.get("fieldSources"), enriched.fields()),
+            conflicts, item.path("announced").asBoolean(false), existingId, notes, enriched.preview());
     }
 
     // ================= 单场补全：生成方案 =================
@@ -448,7 +462,9 @@ public class AiRaceService {
             pathNote = ruleNote;
         }
 
-        suggested = enrichRouteMap(suggested);
+        EnrichResult enriched = enrichRouteMap(suggested);
+        suggested = enriched.fields();
+        if (enriched.note() != null) conflicts.add(enriched.note());
         Map<String, String> currentForRows = new LinkedHashMap<>(current);
         if (hasImage) currentForRows.put("imageUrl", "（已有宣传图）");
         List<Row> rows = new ArrayList<>();
@@ -458,7 +474,9 @@ public class AiRaceService {
             String cur = currentForRows.getOrDefault(field, "");
             String status = cur.isBlank() ? "补全" : cur.equals(suggestion) ? "一致" : "冲突";
             FieldSource fs = sourcesByField.getOrDefault(field, new FieldSource("", "暂无"));
-            rows.add(new Row(field, FIELDS.get(field), cur, suggestion, fs.sourceUrl(), fs.confidence(), status));
+            rows.add(new Row(field, FIELDS.get(field), cur, suggestion, fs.sourceUrl(), fs.confidence(), status,
+                "routeMapUrl".equals(field) ? enriched.preview() : null,
+                "routeMapUrl".equals(field) ? enriched.note() : null));
         }
 
         String token = UUID.randomUUID().toString();
@@ -487,17 +505,51 @@ public class AiRaceService {
     }
 
 
-    /** AI 给了比赛路线页但没给路线图直链时，后端抓路线页图片补 routeMapUrl（确认后下载保存左官方图区）。 */
-    Map<String, String> enrichRouteMap(Map<String, String> suggested) {
-        if (suggested == null || suggested.isEmpty() || images == null) return suggested;
-        String page = suggested.get("routePageUrl");
-        if (page == null || page.isBlank() || !suggested.getOrDefault("routeMapUrl", "").isBlank())
-            return suggested;
-        String found = images.findRouteMapImage(page);
-        if (found == null) return suggested;
+    /** 路线图补全结果：fields 为补全后字段，preview 为确认卡预览缩略图，note 为抓取失败原因（不静默）。 */
+    record EnrichResult(Map<String, String> fields, String preview, String note) {}
+
+    /**
+     * 官方路线图补全（检索/补全/批量/入库候选共用）：
+     * AI 给了直链就带官网页 Referer 下载校验并生成预览（官网图片 CDN 防盗链，
+     * 直链在确认卡浏览器里会被 403 挡住）；只给了比赛路线页就后端抓页挑图补直链+预览；
+     * 抓不到把原因带回界面说明，左区改显路线文字。
+     */
+    EnrichResult enrichRouteMap(Map<String, String> suggested) {
+        if (suggested == null || suggested.isEmpty())
+            return new EnrichResult(suggested == null ? Map.of() : suggested, null, null);
+        if (images == null) return new EnrichResult(suggested, null, null);
+        String page = firstHttp(suggested.get("routePageUrl"), suggested.get("officialWebsite"),
+            suggested.get("sourceUrl"));
+        String direct = suggested.getOrDefault("routeMapUrl", "");
+        if (!direct.isBlank() && isHttp(direct)) {
+            RaceImageDownloader.Result r = images.download(direct.trim(), page);
+            if (r.ok()) return new EnrichResult(suggested, RaceImageDownloader.previewOf(r), null);
+            // AI 直链下不来时再抓路线页挑图兜底，挑中替换直链。
+            if (page != null && isHttp(suggested.get("routePageUrl"))) {
+                RaceImageDownloader.RouteMapFound found = images.findRouteMap(suggested.get("routePageUrl"));
+                if (found.url() != null) {
+                    Map<String, String> out = new LinkedHashMap<>(suggested);
+                    out.put("routeMapUrl", found.url());
+                    return new EnrichResult(out, found.preview(),
+                        "AI 给的路线图直链下载失败（" + r.note() + "），已从官网比赛路线页抓到路线图替换");
+                }
+            }
+            return new EnrichResult(suggested, null, "官方路线图" + r.note());
+        }
+        if (page == null || !isHttp(suggested.get("routePageUrl")))
+            return new EnrichResult(suggested, null,
+                suggested.getOrDefault("routeDescription", "").isBlank() ? null
+                    : "AI 未给官网比赛路线页链接，未能抓官方路线图，左区将显示路线文字");
+        RaceImageDownloader.RouteMapFound found = images.findRouteMap(suggested.get("routePageUrl"));
+        if (found.url() == null) return new EnrichResult(suggested, null, found.note());
         Map<String, String> out = new LinkedHashMap<>(suggested);
-        out.put("routeMapUrl", found);
-        return out;
+        out.put("routeMapUrl", found.url());
+        return new EnrichResult(out, found.preview(), null);
+    }
+
+    private static String firstHttp(String... urls) {
+        for (String u : urls) if (isHttp(u)) return u.trim();
+        return null;
     }
 
     private record Extracted(Map<String, String> suggested,
@@ -570,12 +622,14 @@ public class AiRaceService {
                     + (fallback.note() == null ? "" : fallback.note()));
         }
         Extracted extracted = extractedOf(web.node(), Map.of(), "");
-        Map<String, String> fields = new LinkedHashMap<>(enrichRouteMap(extracted.suggested()));
+        EnrichResult enriched = enrichRouteMap(extracted.suggested());
+        Map<String, String> fields = new LinkedHashMap<>(enriched.fields());
         List<Source> sources = citationSources(web.citations());
         List<RaceSearchService.EngineStatus> engines = new ArrayList<>(List.of(
             new RaceSearchService.EngineStatus("AI联网", "成功",
                 "引用来源 " + sources.size() + " 个，提取字段 " + fields.size() + " 项")));
         String note = extracted.conflicts().isEmpty() ? "" : String.join("；", extracted.conflicts());
+        if (enriched.note() != null) note = note.isBlank() ? enriched.note() : note + "；" + enriched.note();
         if (fields.isEmpty()) {
             RaceSearchService.SearchResult fallback = raceSearch.search(in);
             fields.putAll(fallback.fields());
@@ -746,7 +800,8 @@ public class AiRaceService {
             String url = fields.get("imageUrl").trim();
             RaceImageDownloader.Result result = images == null
                 ? new RaceImageDownloader.Result(false, null, null, 0, "图片下载未启用，已保留原链接")
-                : images.download(url);
+                : images.download(url, firstHttp(fields.get("officialWebsite"), fields.get("sourceUrl"),
+                    fields.get("routePageUrl")));
             if (result.ok() && result.dataUri().length() <= 600_000) {
                 imageValue = result.dataUri();
                 notes.add("宣传主图已下载校验并保存（" + (result.bytes() / 1024) + "KB）");
@@ -762,7 +817,8 @@ public class AiRaceService {
             String url = fields.get("routeMapUrl").trim();
             RaceImageDownloader.Result result = images == null
                 ? new RaceImageDownloader.Result(false, null, null, 0, "图片下载未启用，已保留原链接")
-                : images.download(url);
+                : images.download(url, firstHttp(fields.get("routePageUrl"), fields.get("officialWebsite"),
+                    fields.get("sourceUrl")));
             if (result.ok() && result.dataUri().length() <= 2_000_000) {
                 routeOfficialValue = result.dataUri();
                 notes.add("官方路线图已下载校验并保存（" + (result.bytes() / 1024) + "KB）");

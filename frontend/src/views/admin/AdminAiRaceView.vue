@@ -691,7 +691,7 @@ onMounted(() => {
                 :class="{ wide: f.key === 'intro' || isAiImageField(f.key) }">
                 <small>{{ f.label }}</small>
                 <span v-if="isAiImageField(f.key) && isImageValue(f.value)" class="field-image">
-                  <img :src="f.value" :alt="f.label" />
+                  <img v-if="f.key !== 'routeMapUrl' || card.race.routeMapPreview" :src="(f.key === 'routeMapUrl' ? card.race.routeMapPreview : f.value) || undefined" :alt="f.label" />
                   <a :href="f.value" target="_blank" rel="noopener noreferrer">查看原图 ↗</a>
                 </span>
                 <span v-else class="field-value">{{ f.value }}</span>
