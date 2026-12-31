@@ -380,7 +380,7 @@ async function sendChat() {
       // 每场一张独立确认卡追加，不覆盖先前方案（修复多 proposal 互相覆盖 token/rows）。
       chatTaskActive.value = true;
       const card = toProposalCard(event.proposal);
-      if (!entry.proposals.some(c => c.token && c.token === card.token))
+      if (!entry.proposals.some(c => (c.token && c.token === card.token) || (card.raceId && c.raceId === card.raceId)))
         entry.proposals = [...entry.proposals, card];
     } else if (event.type === 'batch' && event.batch) {
       chatTaskActive.value = true;
@@ -475,7 +475,7 @@ function entriesFromStored(messages: import('../../api/aiRace').AiStoredMessage[
         if (m.kind === 'proposal') {
           // 恢复时每条 proposal 消息一张独立卡，不互相覆盖。
           const card = toProposalCard({ ...payload, message: payload.message || m.content || '' });
-          if (!entry.proposals.some(c => c.token && c.token === card.token))
+          if (!entry.proposals.some(c => (c.token && c.token === card.token) || (card.raceId && c.raceId === card.raceId)))
             entry.proposals = [...entry.proposals, card];
         } else if (m.kind === 'batch') {
           entry.batch = entry.batch

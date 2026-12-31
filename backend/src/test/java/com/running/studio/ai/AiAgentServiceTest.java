@@ -82,6 +82,34 @@ class AiAgentServiceTest {
         assertTrue(text.contains("查到了横琴马拉松"));
     }
 
+
+    @Test void duplicateProposeCompleteSameRaceOnlyOneCard() {
+        AtomicInteger completes = new AtomicInteger();
+        AiRaceService race = new AiRaceService(null, json, null, null, null) {
+            @Override public Map<String, Object> overview() { return Map.of("total", 1, "withMissingFields", 1); }
+            @Override public CompleteOutcome complete(long raceId, long actor, String modelOverride,
+                    java.util.function.Consumer<AiModelService.WebEvent> onEvent) {
+                completes.incrementAndGet();
+                return new CompleteOutcome("tok" + completes.get(), raceId, "2027无锡马拉松",
+                    List.of(), List.of(), List.of(), "已生成补全方案", "2027-01-01T00:00:00Z");
+            }
+        };
+        AtomicInteger calls = new AtomicInteger();
+        AiModelService model = new AiModelService(this::responses, json, request -> {
+            int n = calls.incrementAndGet();
+            if (n <= 2) return new Response(200, "event: response.output_item.done\n"
+                + "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\","
+                + "\"call_id\":\"c" + n + "\",\"name\":\"propose_complete\",\"arguments\":\"{\\\"raceId\\\":7}\"}}\n\n");
+            return new Response(200,
+                "data: {\"type\":\"response.output_text.delta\",\"delta\":\"确认卡已生成。\"}\n\n");
+        });
+        List<AgentEvent> events = new ArrayList<>();
+        new AiAgentService(model, race, json).run(
+            List.of(Message.user("补全无锡")), 1L, null, events::add);
+        assertEquals(1, completes.get(), "同场重复 propose_complete 只生成一次");
+        assertEquals(1, events.stream().filter(e -> e.type().equals("proposal")).count(), "只出一张确认卡");
+    }
+
     @Test void parseToolCallsFromCompletedEvent() {
         String body = "data: {\"type\":\"response.completed\",\"response\":{\"output\":["
             + "{\"type\":\"function_call\",\"call_id\":\"x\",\"name\":\"race_detail\",\"arguments\":\"{}\"}]}}\n\n";

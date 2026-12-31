@@ -30,9 +30,18 @@ const grouped = computed(() => announcementCategories.map(c => ({
 })));
 const currentRoute = computed(() =>
   routeCategories.value.find(c => c.category === activeCategory.value) ?? routeCategories.value[0]);
+// 官方路线文字按组别分段（全程/半程），左官方图区无图片时直接显示对应组别路线
+const officialRouteText = computed(() => {
+  const desc = race.value?.routeDescription?.trim();
+  if (!desc) return '';
+  const cat = currentRoute.value?.category;
+  const lines = desc.split(/\n+/).map(x => x.trim()).filter(Boolean);
+  const hit = lines.find(x => cat === '半程' ? /半程|半马/.test(x) : /全程|全马/.test(x));
+  return (hit ?? desc).replace(/^(全程马拉松|半程马拉松|全马|半马)\s*[:：]\s*/, '');
+});
 const categoryLabel = (c: string) => c === '全程' ? '全程马拉松' : c === '半程' ? '半程马拉松' : c;
 // 组别奖牌图标：全马 42 / 半马 21 / 其他按距离取整；有公开实测样本或官方图彩色、无轨迹灰色
-const categoryHasRoute = (c: RaceRouteCategory) => c.sampleCount > 0 || !!c.officialImageUrl || c.points.length > 0;
+const categoryHasRoute = (c: RaceRouteCategory) => c.sampleCount > 0 || !!c.officialImageUrl || c.points.length > 0 || !!race.value?.routeDescription;
 const categoryIconText = (c: RaceRouteCategory) =>
   c.category === '全程' ? '42' : c.category === '半程' ? '21' : String(Math.round(c.distanceM / 1000));
 const categoryIconClass = (c: RaceRouteCategory) =>
@@ -96,7 +105,7 @@ async function load() {
       activeCategory.value = routeCategories.value[0]?.category ?? '';
     // 当前组别无实测但有官方图时默认看官方图，反之默认实测
     const cur = routeCategories.value.find(c => c.category === activeCategory.value);
-    if (cur && !cur.points.length && cur.officialImageUrl) routeMode.value = 'official';
+    if (cur && !cur.points.length && (cur.officialImageUrl || race.value?.routeDescription)) routeMode.value = 'official';
   } catch (e) { message.error(errorMessage(e)); }
 }
 async function toggleFavorite() {
@@ -270,9 +279,18 @@ watch(() => props.id, () => { shareOpen.value = false; load(); });
           <div v-else-if="routeMode === 'measured'" class="route-empty">
             暂无实测轨迹{{ currentRoute.myCandidates.length ? '，把你的参赛轨迹分享出来，帮后来跑友看清路线' : '' }}
           </div>
-          <img v-else-if="currentRoute.officialImageUrl" class="official-img"
-            :src="currentRoute.officialImageUrl" alt="官方路线图" />
-          <div v-else class="route-empty">官方路线图暂未公布</div>
+          <template v-else>
+            <img v-if="currentRoute.officialImageUrl" class="official-img"
+              :src="currentRoute.officialImageUrl" alt="官方路线图" />
+            <div v-else-if="officialRouteText" class="official-text">
+              <h3>官方路线 · {{ categoryLabel(currentRoute.category) }}</h3>
+              <p>{{ officialRouteText }}</p>
+              <a v-if="race.routePageUrl" :href="race.routePageUrl" target="_blank" rel="noopener">官网比赛路线页 ↗</a>
+            </div>
+            <div v-else class="route-empty">官方路线图暂未公布</div>
+            <a v-if="currentRoute.officialImageUrl && race.routePageUrl" class="official-page-link"
+              :href="race.routePageUrl" target="_blank" rel="noopener">官网比赛路线页 ↗</a>
+          </template>
 
         </template>
         <div v-else class="route-empty">本赛事组别待官方确认，暂无轨迹</div>
@@ -297,16 +315,6 @@ watch(() => props.id, () => { shareOpen.value = false; load(); });
             <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons[item.icon]" /></svg></span>
             <span class="kv-label">{{ item.label }}</span>
             <strong class="kv-value" :class="{ 'kv-value-center': item.center, compact: item.compact }"><span class="kv-value-block"><span v-for="(line, i) in item.value.split('\n')" :key="i">{{ line }}</span></span></strong>
-          </div>
-          <div v-if="race.routeDescription" class="kv-row wide route-desc-row">
-            <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons.route ?? icons.globe" /></svg></span>
-            <span class="kv-label">官方路线</span>
-            <strong class="kv-value route-desc">{{ race.routeDescription }}</strong>
-          </div>
-          <div v-if="race.routePageUrl" class="kv-row">
-            <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons.globe" /></svg></span>
-            <span class="kv-label">比赛路线页</span>
-            <strong class="kv-value"><a :href="race.routePageUrl" target="_blank" rel="noopener">官网路线</a></strong>
           </div>
           <div v-if="race.officialWebsite" class="kv-row">
           <span class="kv-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons.globe" /></svg></span>
@@ -421,7 +429,6 @@ h2{margin:0;font-size:18px}
 .kv-row{display:flex;align-items:flex-start;gap:9px;min-height:44px;padding:8px 0;border-bottom:1px solid var(--border,#eef1ee);min-width:0}
 .kv-row.wide{grid-column:1/-1;align-items:center;min-height:40px}
 .kv-row.wide .kv-value{white-space:normal}
-.route-desc{white-space:pre-line;font-weight:500;line-height:1.75;font-size:13.5px;max-height:168px;overflow-y:auto}
 .kv-value.compact{font-size:clamp(13px,1.55vw,15px);white-space:nowrap}
 
 .kv-icon{margin-top:2px;flex:0 0 20px;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;color:#2e7d4f}
@@ -464,6 +471,11 @@ h2{margin:0;font-size:18px}
 .route-note{margin:8px 0;padding:5px 10px;border-left:3px solid #6d4fc2;background:rgba(109,79,194,.07);border-radius:0 8px 8px 0;color:var(--muted,#5b6f62);font-size:12px;line-height:1.5}
 .route-empty{flex:1;min-height:380px;display:flex;align-items:center;justify-content:center;color:var(--muted,#84938a);background:var(--soft,#f3f6f4);border-radius:10px;font-size:14px;padding:20px;text-align:center}
 .official-img{width:100%;max-height:560px;object-fit:contain;background:var(--soft,#f3f6f4);border-radius:10px}
+.official-text{flex:1;min-height:380px;background:var(--soft,#f3f6f4);border-radius:10px;padding:22px 24px;overflow-y:auto}
+.official-text h3{margin:0 0 14px;font-size:16px;color:#6d4fc2}
+.official-text p{margin:0;font-size:15px;line-height:2;white-space:pre-line;overflow-wrap:anywhere}
+.official-text a,.official-page-link{display:inline-block;margin-top:16px;font-size:13px;color:#2e7d4f}
+.official-page-link{margin-top:10px}
 .profile-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .profile-upload{display:flex;align-items:center;gap:8px;flex-shrink:0}
 .upload-btn{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 11px;border:1px solid #2e7d4f;border-radius:7px;background:#2e7d4f;color:#fff;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}

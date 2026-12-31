@@ -448,6 +448,7 @@ public class AiRaceService {
             pathNote = ruleNote;
         }
 
+        suggested = enrichRouteMap(suggested);
         Map<String, String> currentForRows = new LinkedHashMap<>(current);
         if (hasImage) currentForRows.put("imageUrl", "（已有宣传图）");
         List<Row> rows = new ArrayList<>();
@@ -483,6 +484,20 @@ public class AiRaceService {
             : "已生成补全方案：可补全 " + fill + " 项、与现有数据冲突 " + clash
                 + " 项，勾选确认后应用（方案 24 小时内有效）");
         return new CompleteOutcome(token, raceId, name, rows, conflicts, sources, message, expiresAt.toString());
+    }
+
+
+    /** AI 给了比赛路线页但没给路线图直链时，后端抓路线页图片补 routeMapUrl（确认后下载保存左官方图区）。 */
+    Map<String, String> enrichRouteMap(Map<String, String> suggested) {
+        if (suggested == null || suggested.isEmpty() || images == null) return suggested;
+        String page = suggested.get("routePageUrl");
+        if (page == null || page.isBlank() || !suggested.getOrDefault("routeMapUrl", "").isBlank())
+            return suggested;
+        String found = images.findRouteMapImage(page);
+        if (found == null) return suggested;
+        Map<String, String> out = new LinkedHashMap<>(suggested);
+        out.put("routeMapUrl", found);
+        return out;
     }
 
     private record Extracted(Map<String, String> suggested,
@@ -555,7 +570,7 @@ public class AiRaceService {
                     + (fallback.note() == null ? "" : fallback.note()));
         }
         Extracted extracted = extractedOf(web.node(), Map.of(), "");
-        Map<String, String> fields = new LinkedHashMap<>(extracted.suggested());
+        Map<String, String> fields = new LinkedHashMap<>(enrichRouteMap(extracted.suggested()));
         List<Source> sources = citationSources(web.citations());
         List<RaceSearchService.EngineStatus> engines = new ArrayList<>(List.of(
             new RaceSearchService.EngineStatus("AI联网", "成功",
